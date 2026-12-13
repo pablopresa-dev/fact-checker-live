@@ -1,0 +1,62 @@
+/**
+ * Detector eval: runs every utterance in eval/detector.es.jsonl through the detector alone,
+ * then reports precision/recall at the configured threshold and latency percentiles.
+ *   npm run eval:detector            (all lines)
+ *   npm run eval:detector -- 10      (first 10 lines, to save quota)
+ */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { config } from "../config.ts";
+import { detectClaims } from "../detector.ts";
+import { errorMessage } from "../gemini.ts";
+
+interface Row {
+  text: string;
+  checkable: boolean;
+}
+
+const file = fileURLToPath(new URL("../../../../eval/detector.es.jsonl", import.meta.url));
+const limit = Number(process.argv[2]) || Infinity;
+const rows: Row[] = readFileSync(file, "utf8")
+  .split("\n")
+  .filter((l) => l.trim())
+  .map((l) => JSON.parse(l) as Row)
+  .slice(0, limit);
+
+const pct = (xs: number[], p: number) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] ?? NaN;
+};
+
+let tp = 0, fp = 0, fn = 0, tn = 0, errors = 0;
+const latencies: number[] = [];
+const mistakes: string[] = [];
+
+for (const row of rows) {
+  const t0 = Date.now();
+  try {
+    const claims = await detectClaims({ context: "", fresh: row.text });
+    latencies.push(Date.now() - t0);
+    const best = Math.max(0, ...claims.map((c) => c.score));
+    const predicted = best >= config.detectThreshold;
+    if (predicted && row.checkable) tp++;
+    else if (predicted && !row.checkable) {
+      fp++;
+      mistakes.push(`FP ${best.toFixed(2)}  ${row.text}  →  ${claims[0]?.claim}`);
+    } else if (!predicted && row.checkable) {
+      fn++;
+      mistakes.push(`FN ${best.toFixed(2)}  ${row.text}`);
+    } else tn++;
+  } catch (err) {
+    errors++;
+    console.error("error:", errorMessage(err).slice(0, 200));
+    if (/429|RESOURCE_EXHAUSTED/i.test(errorMessage(err))) await new Promise((r) => setTimeout(r, 15_000));
+  }
+}
+
+const precision = tp / (tp + fp || 1);
+const recall = tp / (tp + fn || 1);
+console.log(`\nmodel=${config.detectorModel} threshold=${config.detectThreshold} n=${rows.length} errors=${errors}`);
+console.log(`precision=${(precision * 100).toFixed(0)}%  recall=${(recall * 100).toFixed(0)}%  (tp=${tp} fp=${fp} fn=${fn} tn=${tn})`);
+console.log(`latency p50=${pct(latencies, 50)} ms  p90=${pct(latencies, 90)} ms  max=${Math.max(...latencies)} ms`);
+if (mistakes.length) console.log("\n" + mistakes.join("\n"));

@@ -1,0 +1,263 @@
+import { ThinkingLevel, Type, type Schema } from "@google/genai";
+import type { ClaimKind } from "@fcl/shared";
+import { config } from "./config.ts";
+import { gemini, parseJsonObject } from "./gemini.ts";
+import { normalize, splitSentences } from "./text.ts";
+
+export interface DetectedClaim {
+  quote: string;
+  claim: string;
+  score: number;
+  kind: ClaimKind;
+}
+
+/** Falsifiability gate (adapted from careo). Only "falsable" goes on to verification. */
+export type Gate = "falsable" | "vaga" | "valoracion" | "mezcla" | "no_afirma";
+const GATES: Gate[] = ["falsable", "vaga", "valoracion", "mezcla", "no_afirma"];
+
+export interface DetectInput {
+  /** Earlier transcript, only to resolve references. Claims are NOT taken from here. */
+  context: string;
+  /** New text to scan for claims. */
+  fresh: string;
+  /** Lookahead from the unscanned tail of the current utterance. */
+  following?: string;
+  /** Button mode: the user doubts something; return the most checkable claim even if weak. */
+  forced?: boolean;
+  checkedClaims?: string[];
+  today?: string;
+}
+
+const KINDS: ClaimKind[] = ["cifra", "hecho", "cita", "ley", "ciencia", "otro"];
+
+const SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    claims: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          quote: { type: Type.STRING, description: "Trozo literal del FRAGMENTO NUEVO, copiado carácter a carácter" },
+          claim: { type: Type.STRING, description: "Afirmación reescrita para que se entienda sola" },
+          gate: { type: Type.STRING, enum: GATES },
+          score: { type: Type.NUMBER, description: "0 a 1" },
+          kind: { type: Type.STRING, enum: KINDS },
+        },
+        required: ["quote", "claim", "gate", "score", "kind"],
+        // The gate is decided before the score, so the score can lean on it.
+        propertyOrdering: ["quote", "claim", "gate", "score", "kind"],
+      },
+    },
+  },
+  required: ["claims"],
+};
+
+// Parts of this prompt (fidelity rules and the falsifiability gate) are adapted from careo
+// (https://github.com/BorjaGM1/careo, MIT, (c) 2026 Borja). See THIRD_PARTY_NOTICES.md.
+export const DETECTOR_SYSTEM = `Eres el filtro de un verificador de datos que escucha una sobremesa familiar en España.
+Recibes una transcripción automática con ruido: sin puntuación fiable, con frases cortadas y sin etiquetas de hablante. Usa los nombres y referencias que aparecen en el diálogo.
+
+Tu tarea: sacar del FRAGMENTO NUEVO las afirmaciones comprobables, cada una por separado: cada hecho concreto (algo que pasó, una ley, una votación, un nombramiento, una sentencia, lo que alguien hizo o dijo) y cada cifra (porcentajes, precios, fechas, rankings, comparaciones medibles). También los datos científicos o de salud.
+
+Recorre todas las frases del fragmento en orden. Si una frase contiene dos hechos comprobables por separado, extrae dos afirmaciones. Si dos cifras expresan el mismo dato (por ejemplo, la subida en euros y en porcentaje), conserva ambas en una sola afirmación. Conserva un hecho que el hablante afirma explícitamente aunque vaya precedido de «creo que» o seguido de una opinión. «Esto ha sido un desastre, el presupuesto cayó un 10 %» contiene un dato comprobable. Distingue un recuerdo personal de un acto público comprobable, como haber presentado una denuncia o entrevistado a una persona en un programa público.
+Omite opiniones, deseos, preguntas, promesas, pronósticos, chistes, experiencias privadas y frases ininteligibles. Lee el texto anterior y posterior para distinguir un ejemplo o una medida anunciada de un hecho que ya ocurrió. «Un trabajador que cumpla X no pagará la cuota» al enumerar medidas futuras es una promesa; «el decreto aprobado establece que…» es una afirmación sobre el decreto. Si no hay nada comprobable, devuelve {"claims": []}.
+
+Para cada afirmación:
+- quote: el trozo del FRAGMENTO NUEVO donde se dice, copiado tal cual, carácter a carácter. Incluye toda la expresión que delimita el dato: población, tipo, unidad, periodo y excepciones si aparecen. Un programa comprobará que está.
+- claim: eso mismo dicho entero, en una frase que se entienda sin leer nada más: quién, qué, cuándo, dónde. Resuelve «él», «esto», «entonces» o «aquí» con el CONTEXTO, y escribe bien los nombres que la transcripción haya estropeado. No añadas nada que no se haya dicho, ni lo suavices ni lo refuerces: si dicen que le echaron, la afirmación es que le echaron, aunque tú sepas que dimitió. Mantén las cifras, el alcance y el tipo de dato exactamente como se dijeron. Una subcategoría no equivale al total. Si el contexto acota inequívocamente la expresión, conserva ese alcance en la afirmación. Si para concretar tuvieras que suponer algo, déjala tan general como se dijo. Si no se puede saber a qué se refiere, no la saques. Cuando se discuten sucesos repetidos, conserva la ocasión y el año si se pueden deducir de las palabras que se oyeron; evita atribuir una declaración al interlocutor equivocado.
+- gate: piensa qué tendría que decir una fuente (un dato oficial, una noticia, un documento) para demostrar que es falsa, y elige:
+  - falsable: afirma algo concreto que una fuente podría desmentir.
+  - vaga: tan general que casi cualquier noticia relacionada parecería confirmarla y ninguna la desmentiría ("todos los políticos roban", "esto antes no pasaba").
+  - valoracion: opinión, juicio, promesa o predicción, aunque lleve un hecho dentro. Lo que alguien promete hacer es valoracion. Una medida propuesta o una condición hipotética sigue siéndolo aunque el hablante enumere sus efectos como si ya estuvieran decididos. No conviertas una frase nominal sin verbo o condición en un hecho consumado.
+  - mezcla: junta algo concreto con una valoración o algo vago, y una etiqueta al lado se leería como un juicio sobre todo.
+  - no_afirma: es una pregunta; repite lo que dijo otro para discutirlo o ponerlo en duda ("dice mi cuñado que…, menuda tontería"); es ironía; va dentro de una hipótesis o un ejemplo; o el hecho solo va dado por supuesto dentro de una opinión ("ha hecho bien en subir el salario mínimo" opina; no afirma la subida).
+- score: de 0 a 1, cuánto merece comprobarse. Más de 0,8 solo si es falsable y lleva un dato concreto (cifra, fecha, nombre, hecho específico). Si gate no es falsable, score como mucho 0,3.
+- kind: cifra, hecho, cita, ley, ciencia u otro.
+
+Una comparación medible cuenta aunque no incluya cifras: «creo que este Gobierno es el que más ha subido las pensiones desde que estamos en democracia» es una afirmación verificable de tipo cifra, aunque se diga de pasada entre opiniones o con muletillas. Prioriza comparaciones y récords históricos sobre hechos mencionados como contexto. Extrae también cada ley, noticia o medida concreta que se afirme en la misma intervención. Si una frase empezaba en el contexto y se completa ahora, reconstruye la afirmación con ambos textos y cita la parte nueva.
+Si el mismo dato se repite, devuélvelo una vez. Omite las reformulaciones de AFIRMACIONES YA DETECTADAS: cambiar de sujeto equivalente, orden o añadir adjetivos no es un hecho nuevo. Incluye cambios que sí alteren lo comprobable (otra cifra, periodo, medida o una negación).`;
+
+const FORCED_NOTE = `
+MODO BOTÓN: alguien en la mesa ha pulsado "¿Es verdad?" porque duda de algo dicho en el último minuto.
+Devuelve la afirmación falsable (o las dos) que más probablemente haya provocado la duda. Si de verdad solo hay opiniones o frases vagas, devuelve {"claims": []}.`;
+
+function buildPrompt({ context, fresh, following, today, checkedClaims }: DetectInput): string {
+  return `Fecha de hoy: ${today ?? new Date().toISOString().slice(0, 10)}
+
+CONTEXTO (solo para entender referencias; no saques afirmaciones de aquí):
+${context.trim() || "(vacío)"}
+
+AFIRMACIONES YA DETECTADAS:
+${checkedClaims?.join("\n") || "(ninguna)"}
+
+FRAGMENTO NUEVO:
+${fresh.trim()}
+
+TEXTO POSTERIOR PROVISIONAL (solo aclara el alcance, las correcciones o si se trata de una propuesta; no extraigas afirmaciones ni citas de aquí):
+${following?.trim() || "(vacío)"}`;
+}
+
+// ------------------------------------------------------------------ per-sentence mode
+// Careo marks candidate sentences first and decomposes them afterwards. A small model asked to
+// "list the claims" lists only the most salient ones; asked to judge every numbered sentence,
+// it cannot silently skip one. The code splits the sentences, so the quote is always literal.
+
+const SENTENCE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    frases: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          n: { type: Type.INTEGER, description: "Número de la frase" },
+          tipo: { type: Type.STRING, enum: ["hecho", "opinion", "promesa", "pregunta", "hipotesis", "relleno"] },
+          afirmaciones: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                quote: { type: Type.STRING, description: "Trozo literal de ESA frase, copiado carácter a carácter" },
+                claim: { type: Type.STRING, description: "Afirmación reescrita para que se entienda sola" },
+                gate: { type: Type.STRING, enum: GATES },
+                score: { type: Type.NUMBER },
+                kind: { type: Type.STRING, enum: KINDS },
+              },
+              required: ["quote", "claim", "gate", "score", "kind"],
+              propertyOrdering: ["quote", "claim", "gate", "score", "kind"],
+            },
+          },
+        },
+        required: ["n", "tipo", "afirmaciones"],
+        propertyOrdering: ["n", "tipo", "afirmaciones"],
+      },
+    },
+  },
+  required: ["frases"],
+};
+
+const SENTENCE_NOTE = `
+
+MODO FRASE A FRASE. El FRAGMENTO NUEVO viene partido en frases numeradas [1], [2]… Devuelve una entrada por CADA frase, en orden, sin saltarte ninguna:
+- tipo: hecho si quien habla afirma como cierto al menos un hecho o una cifra (aunque vaya mezclado con opinión, aunque sea fácil de confirmar o parezca poco importante: un viaje, una reunión, una petición, un cargo, una medida en vigor, una comparación como «más que nunca» o «el doble»). opinion, promesa, pregunta, hipotesis (ejemplo o supuesto) o relleno en otro caso.
+- afirmaciones: solo si tipo es hecho; una por hecho comprobable de esa frase (normalmente una, como mucho tres). quote es un trozo literal de esa misma frase. Las reglas de claim, gate, score y kind son las de arriba.
+Las afirmaciones del entrevistador cuentan igual que las del entrevistado.`;
+
+async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promise<DetectedClaim[]> {
+  const sentences = splitSentences(input.fresh);
+  if (!sentences.length) return [];
+  const numbered = sentences.map((s, i) => `[${i + 1}] ${s}`).join("\n");
+  const res = await gemini().models.generateContent({
+    model: config.detectorModel,
+    contents: buildPrompt({ ...input, fresh: numbered }),
+    config: {
+      systemInstruction: DETECTOR_SYSTEM + SENTENCE_NOTE,
+      responseMimeType: "application/json",
+      responseSchema: SENTENCE_SCHEMA,
+      temperature: 0,
+      maxOutputTokens: Math.max(2500, 220 * sentences.length),
+      thinkingConfig: { thinkingLevel: thinkingLevel() },
+      abortSignal: signal,
+    },
+  });
+  type Row = { n?: number; tipo?: string; afirmaciones?: (Partial<DetectedClaim> & { gate?: string })[] };
+  const parsed = parseJsonObject<{ frases?: Row[] }>(res.text ?? "");
+  const out: DetectedClaim[] = [];
+  for (const row of parsed?.frases ?? []) {
+    if (row.tipo !== "hecho") continue;
+    const sentence = sentences[(row.n ?? 0) - 1] ?? "";
+    for (const c of row.afirmaciones ?? []) {
+      if (typeof c.claim !== "string" || !c.claim.trim() || c.gate !== "falsable") continue;
+      let quote = String(c.quote ?? "").trim();
+      let score = clamp01(Number(c.score));
+      if (!quoteInText(quote, sentence)) {
+        if (quoteInText(quote, input.fresh)) {
+          // Quote from another sentence: keep it, it is still literal.
+        } else if (sentence) quote = sentence; // the code knows the literal sentence it came from
+        else score = Math.max(0, score - 0.25);
+      }
+      out.push({ quote, claim: c.claim.trim(), score, kind: KINDS.includes(c.kind as ClaimKind) ? (c.kind as ClaimKind) : "otro" });
+    }
+  }
+  return out;
+}
+
+export async function detectClaims(input: DetectInput, signal?: AbortSignal): Promise<DetectedClaim[]> {
+  if (!input.fresh.trim()) return [];
+  if (!input.forced && config.detectorStyle === "sentences") return detectBySentence(input, signal);
+  // A long final transcript can contain several minutes of speech. Leave room for
+  // more independent facts in that response without making another detector call.
+  const maxClaims = input.forced ? 2 : Math.min(12, Math.max(6, Math.ceil(input.fresh.length / 330)));
+  const systemInstruction = input.forced
+    ? DETECTOR_SYSTEM + FORCED_NOTE
+    : DETECTOR_SYSTEM + `
+Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes si hay más.`;
+  const res = await gemini().models.generateContent({
+    model: config.detectorModel,
+    contents: buildPrompt(input),
+    config: {
+      systemInstruction,
+      responseMimeType: "application/json",
+      responseSchema: SCHEMA,
+      temperature: 0,
+      maxOutputTokens: Math.max(1200, 200 * maxClaims),
+      thinkingConfig: { thinkingLevel: thinkingLevel() },
+      abortSignal: signal,
+    },
+  });
+  const parsed = parseJsonObject<{ claims?: (Partial<DetectedClaim> & { gate?: string })[] }>(res.text ?? "");
+  return (parsed?.claims ?? [])
+    .filter((c) => typeof c.claim === "string" && c.claim.trim().length > 0 && c.gate === "falsable")
+    .map((c) => {
+      const quote = String(c.quote ?? "").trim();
+      let score = clamp01(Number(c.score));
+      // The quote must really be in what was heard; if the model paraphrased it, trust the claim less.
+      if (!quoteInText(quote, input.fresh)) score = Math.max(0, score - 0.25);
+      return {
+        quote,
+        claim: c.claim!.trim(),
+        score,
+        kind: KINDS.includes(c.kind as ClaimKind) ? (c.kind as ClaimKind) : "otro",
+      };
+    })
+    .slice(0, maxClaims);
+}
+
+function stripFillers(s: string): string {
+  return normalize(s)
+    .replace(/\b(eh+|em+|mm+|ah+|este)\b/g, " ")
+    .replace(/\b(\w+)( \1\b)+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function quoteInText(quote: string, text: string): boolean {
+  const q = normalize(quote);
+  if (!q) return false;
+  if (normalize(text).includes(q)) return true;
+  const qClean = stripFillers(quote);
+  if (qClean.length >= 12 && stripFillers(text).includes(qClean)) return true;
+  // Token overlap fallback: if >= 80% of content words from quote appear in text, accept it.
+  const qTokens = qClean.split(" ").filter((w) => w.length >= 3);
+  if (qTokens.length >= 3) {
+    const tSet = new Set(stripFillers(text).split(" "));
+    const hits = qTokens.filter((w) => tSet.has(w)).length;
+    return hits / qTokens.length >= 0.8;
+  }
+  return false;
+}
+
+function thinkingLevel(): ThinkingLevel {
+  switch (config.detectorThinking) {
+    case "low": return ThinkingLevel.LOW;
+    case "medium": return ThinkingLevel.MEDIUM;
+    case "high": return ThinkingLevel.HIGH;
+    default: return ThinkingLevel.MINIMAL;
+  }
+}
+
+function clamp01(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
