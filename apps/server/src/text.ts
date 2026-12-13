@@ -104,3 +104,50 @@ export function quoteInPage(quote: string, page: string): boolean {
   if (q.length < 12) return false;
   return normalize(page).includes(q);
 }
+
+/** Whether two quotes are the same stretch of speech (a re-scan of the same words), not a later repetition. */
+export function sameUtterance(a: string, b: string): boolean {
+  const ta = contentTokens(a);
+  const tb = contentTokens(b);
+  const [short, long] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
+  if (short.size === 0) return normalize(a) === normalize(b);
+  let inter = 0;
+  for (const t of short) if (long.has(t)) inter++;
+  return inter / short.size >= 0.8;
+}
+
+/**
+ * Whether the detector's "this repeats claim N" is plausible: different figures, or no shared content at all,
+ * mean the claim is new and must be checked on its own.
+ */
+export function couldBeSameClaim(a: string, b: string): boolean {
+  const na = numbersIn(a);
+  const nb = numbersIn(b);
+  if (na.length && nb.length && !na.some((n) => nb.includes(n))) return false;
+  return jaccard(contentTokens(a), contentTokens(b)) >= 0.2;
+}
+
+/**
+ * How much of a final transcript was already scanned as interim text: the character index right after the last
+ * words of `scanned` in `text`, or 0 if they cannot be found. The final may correct a word, so the anchor (the last
+ * words scanned, ignoring words of one or two letters) may differ by one word; the match closest to where it should
+ * be wins.
+ */
+export function scannedPrefixEnd(text: string, scanned: string, anchorWords = 6): number {
+  const words = [...text.matchAll(/[\p{L}\p{N}]+/gu)]
+    .map((m) => ({ w: stripAccents(m[0].toLowerCase()), end: (m.index ?? 0) + m[0].length }))
+    .filter((x) => x.w.length > 2);
+  const done = (stripAccents(scanned.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2);
+  if (done.length < anchorWords || words.length < anchorWords) return 0;
+  const anchor = done.slice(-anchorWords);
+  const expected = done.length - anchorWords;
+  let best = -1;
+  for (let i = 0; i + anchorWords <= words.length; i++) {
+    let hits = 0;
+    for (let k = 0; k < anchorWords; k++) if (words[i + k]!.w === anchor[k]) hits++;
+    if (hits >= anchorWords - 1 && (best < 0 || Math.abs(i - expected) < Math.abs(best - expected))) best = i;
+  }
+  if (best < 0) return 0;
+  const end = words[best + anchorWords - 1]!.end;
+  return end + (/^[.!?…»"']*/.exec(text.slice(end))?.[0].length ?? 0);
+}

@@ -39,7 +39,10 @@ export const config = {
   detectThreshold: num("DETECT_THRESHOLD", 0.55),
   /** Detector score used when the button is pressed (more permissive). */
   buttonThreshold: num("BUTTON_THRESHOLD", 0.35),
+  /** Long-run rate of automatic checks. Each one is a paid Google Search grounding call. */
   maxVerifyPerMin: num("MAX_VERIFY_PER_MIN", 6),
+  /** Checks a quiet stretch can save up for a burst. The rate stays MAX_VERIFY_PER_MIN over any long stretch. */
+  verifyBurst: num("VERIFY_BURST", 12),
   maxVerifyPerSession: num("MAX_VERIFY_PER_SESSION", 150),
   /** Context window (ms of transcript) sent to the detector. */
   contextMs: num("CONTEXT_MS", 60_000),

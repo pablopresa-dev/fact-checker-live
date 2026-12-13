@@ -6,7 +6,9 @@
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "test": "tsx --test src/**/*.test.ts",
-    "eval:detector": "tsx --env-file-if-exists=.env src/eval/detector.ts"
+    "eval:detector": "tsx --env-file-if-exists=.env src/eval/detector.ts",
+    "eval:replay": "tsx --env-file-if-exists=.env src/eval/replay.ts",
+    "eval:reverify": "tsx --env-file-if-exists=.env src/eval/reverify.ts"
   },
   "dependencies": {
     "@fcl/shared": "*",

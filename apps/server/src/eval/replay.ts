@@ -1,0 +1,94 @@
+/**
+ * Offline replay: feeds the transcript events of a recorded live pass through a Session at the recorded pace, without
+ * audio or transcription, and records what the session sends in the same format as the audio harness
+ * (eval/careo-replays/herramientas/replay-audio.mts). It reuses the configured detector and verifier.
+ *
+ *   npm run eval:replay -- <captura.jsonl> <salida.jsonl> [--mode auto|manual] [--stub-verify] [--tail 16]
+ *
+ * --stub-verify swaps the verifier for a 6.5 s wait that returns "sin_datos": it measures detection and the queue
+ * without spending search quota. Detector calls still consume quota.
+ */
+import { createWriteStream, readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Mode, ServerMsg } from "@fcl/shared";
+import { detectClaims } from "../detector.ts";
+import { Session } from "../session.ts";
+import { verify, type VerifyOutcome } from "../verify/index.ts";
+
+interface Row {
+  elapsed: number;
+  media: number;
+  type: string;
+  kind?: "final" | "interim";
+  text?: string;
+  seq?: number;
+}
+
+const argv = process.argv.slice(2);
+const option = (name: string): string | undefined => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const positional = argv.filter((a, i) => !a.startsWith("--") && !["--mode", "--tail"].includes(argv[i - 1] ?? ""));
+const [input, output] = positional;
+if (!input || !output) {
+  console.error("uso: replay.ts <captura.jsonl> <salida.jsonl> [--mode auto|manual] [--stub-verify] [--tail 16]");
+  process.exit(2);
+}
+const mode = (option("--mode") ?? "auto") as Mode;
+const tailMs = Number(option("--tail") ?? 16) * 1000;
+const stub = argv.includes("--stub-verify");
+
+const rows = readFileSync(input, "utf8")
+  .split("\n")
+  .filter((l) => l.trim())
+  .map((l) => JSON.parse(l) as Row)
+  .filter((r) => r.type === "transcript" && typeof r.text === "string");
+if (!rows.length) throw new Error(`${input} no tiene eventos de transcripción`);
+
+const out = createWriteStream(output);
+const mediaStart = rows[0]!.media - rows[0]!.elapsed;
+let begun = Date.now();
+const write = (data: object) => {
+  const elapsed = (Date.now() - begun) / 1000;
+  out.write(JSON.stringify({ elapsed, media: mediaStart + elapsed, ...data }) + "\n");
+};
+
+let detectorCalls = 0;
+let detectorMs = 0;
+let verifierCalls = 0;
+const session = new Session(
+  (msg: ServerMsg) => {
+    if (msg.type === "claim" || msg.type === "notice") write(msg);
+  },
+  {
+    detect: async (...args) => {
+      detectorCalls++;
+      const t0 = Date.now();
+      try {
+        return await detectClaims(...args);
+      } finally {
+        detectorMs += Date.now() - t0;
+      }
+    },
+    verify: async (...args): Promise<VerifyOutcome> => {
+      verifierCalls++;
+      if (!stub) return verify(...args);
+      await sleep(6500);
+      return { label: "sin_datos", summary: "(replay sin verificador)", sources: [], verifier: "google" };
+    },
+  },
+);
+
+session.handle({ type: "hello", mode });
+begun = Date.now();
+for (const row of rows) {
+  await sleep(Math.max(0, begun + row.elapsed * 1000 - Date.now()));
+  const msg = { type: "transcript" as const, kind: row.kind ?? "final", text: row.text!, seq: row.seq ?? 0 };
+  write(msg);
+  session.handle(msg);
+}
+await sleep(tailMs);
+write({ type: "finished", audioSeconds: rows.at(-1)!.elapsed, detectorCalls, detectorMs, verifierCalls, stubVerify: stub });
+session.close();
+await new Promise<void>((ok) => out.end(ok));

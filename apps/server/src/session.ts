@@ -2,8 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { Claim, ClientMsg, Mode, ServerMsg } from "@fcl/shared";
 import { config, publicConfig } from "./config.ts";
 import { detectClaims, type DetectedClaim } from "./detector.ts";
-import { errorMessage } from "./gemini.ts";
-import { completedInterimText, isSameClaim, normalize, textAroundQuote } from "./text.ts";
+import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
+import {
+  completedInterimText,
+  couldBeSameClaim,
+  isSameClaim,
+  normalize,
+  sameUtterance,
+  scannedPrefixEnd,
+  textAroundQuote,
+} from "./text.ts";
 import { verify } from "./verify/index.ts";
 
 interface Segment {
@@ -11,11 +19,60 @@ interface Segment {
   text: string;
   /** Server time the segment arrived. */
   at: number;
+  /** Characters at the start of the text already scanned as interim text: context now, not new text. */
+  scanned: number;
+}
+
+interface DetectMeta {
+  trigger: Claim["trigger"];
+  segSeq: number;
+  speculative: boolean;
+  queueMs: number;
+  detectMs: number;
+}
+
+/** What the session calls out to. Replaced in tests and offline replays. */
+export interface SessionDeps {
+  detect: typeof detectClaims;
+  verify: typeof verify;
 }
 
 const DEDUPE_WINDOW_MS = 15 * 60_000;
 const MAX_PARALLEL_VERIFY = 3;
+/** Most checks the budget can save up. Never below the per-minute rate. */
+const verifyCapacity = () => Math.max(config.verifyBurst, config.maxVerifyPerMin);
+/** A model call that never answers must not stall the session: detection waits for one call at a time. */
+const DETECT_TIMEOUT_MS = 30_000;
+const VERIFY_TIMEOUT_MS = 45_000;
 const MAX_SEGMENTS = 400;
+/** Claims listed to the detector so it can say which one a sentence repeats. */
+const LISTED_CLAIMS = 25;
+const MAX_REPEATS = 5;
+
+class Timeout extends Error {
+  override name = "TimeoutError";
+}
+
+/** Runs a call with its own deadline on top of the session's abort signal; on timeout it rejects and aborts the call. */
+async function withDeadline<T>(ms: number, outer: AbortSignal, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctl = new AbortController();
+  const onAbort = () => ctl.abort(outer.reason);
+  outer.addEventListener("abort", onAbort, { once: true });
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Timeout(`sin respuesta en ${ms / 1000} s`);
+      ctl.abort(err);
+      reject(err);
+    }, ms);
+  });
+  try {
+    return await Promise.race([call(ctl.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+    outer.removeEventListener("abort", onAbort);
+  }
+}
 
 /**
  * One listening session (one WebSocket). Holds the transcript in memory only, schedules the detector,
@@ -28,21 +85,32 @@ export class Session {
   private interimTimer: NodeJS.Timeout | undefined;
   private lastScannedSeq = -1;
   private lastSpeculativeText = "";
+  /** Interim text being scanned right now, if any. */
+  private speculativeInFlight = "";
   private detecting = false;
   private detectAgain = false;
   private detectorCooldownUntil = 0;
+  private outOfCreditNoticed = false;
+  private detectTimeouts = 0;
   private claims = new Map<string, Claim>();
   private readonly verificationContext = new WeakMap<Claim, string>();
-  private verifyStarts: number[] = [];
+  /** Automatic-check budget: refills at maxVerifyPerMin a minute and saves up to verifyBurst for bursts. */
+  private verifyTokens = verifyCapacity();
+  private verifyTokensAt = Date.now();
   private verifyTotal = 0;
   private verifying = 0;
   private verifyQueue: Claim[] = [];
   private verifyBacklog: Claim[] = [];
+  /** When each claim joined the backlog. Its wait counts from here, not from when it was first heard with a low score. */
+  private readonly queuedAt = new WeakMap<Claim, number>();
   private backlogTimer: NodeJS.Timeout | undefined;
   private closed = false;
   private readonly abort = new AbortController();
 
-  constructor(private readonly send: (msg: ServerMsg) => void) {}
+  constructor(
+    private readonly send: (msg: ServerMsg) => void,
+    private readonly deps: SessionDeps = { detect: detectClaims, verify },
+  ) {}
 
   handle(msg: ClientMsg): void {
     switch (msg.type) {
@@ -83,7 +151,10 @@ export class Session {
   private onFinal(seq: number, text: string): void {
     const clean = text.trim();
     if (!clean) return;
-    this.segments.push({ seq, text: clean, at: Date.now() });
+    // A long utterance was already scanned sentence by sentence as interim text: only the rest is new.
+    const scannedText = this.speculativeInFlight || this.lastSpeculativeText;
+    const scanned = scannedText ? scannedPrefixEnd(clean, scannedText) : 0;
+    this.segments.push({ seq, text: clean, at: Date.now(), scanned });
     if (this.segments.length > MAX_SEGMENTS) this.segments.splice(0, this.segments.length - MAX_SEGMENTS);
     // The final for this utterance replaces the interim hypothesis.
     this.interim = undefined;
@@ -171,37 +242,76 @@ export class Session {
     // Live transcription can keep appending to one utterance for minutes.
     // Scan its new sentences and retain the preceding ones for references.
     const interimPrefix = interim?.text.startsWith(this.lastSpeculativeText) ? this.lastSpeculativeText : "";
-    const freshText = [...fresh.map((s) => s.text), ...(interim ? [interim.text.slice(interimPrefix.length)] : [])].join(" ");
+    const freshText = [
+      ...fresh.map((s) => s.text.slice(s.scanned).trim()),
+      ...(interim ? [interim.text.slice(interimPrefix.length)] : []),
+    ].filter(Boolean).join(" ");
+    if (!freshText.trim()) {
+      // Everything new had already been scanned as interim text.
+      this.lastScannedSeq = scannedUpTo;
+      if (interim) this.lastSpeculativeText = interim.text;
+      if (this.detectAgain) this.requestDetect();
+      return;
+    }
+    const alreadyScanned = fresh.map((s) => s.text.slice(0, s.scanned)).join(" ").trim();
     const context = [
       this.recentText(config.contextMs, { uptoSeq: this.lastScannedSeq }),
+      alreadyScanned.slice(-1200),
       interimPrefix.slice(-1200),
     ].filter(Boolean).join(" ");
-    const checkedClaims = [...this.claims.values()]
-      .filter((claim) => claim.status === "checking" || claim.status === "done")
-      .slice(-20)
-      .map((claim) => claim.claim);
+    // Every claim kept so far, queued ones included, so a repetition is recognized instead of checked twice.
+    const listed = [...this.claims.values()].slice(-LISTED_CLAIMS);
+    const checkedClaims = listed.map((claim) => claim.claim);
     const following = interim ? this.interim?.text.slice(interim.text.length, interim.text.length + 300) : undefined;
     const triggerAt = Math.min(...fresh.map((s) => s.at), interim?.at ?? Infinity);
     const segSeq = interim?.seq ?? scannedUpTo;
     const speculative = fresh.length === 0 && !!interim;
 
     const t0 = Date.now();
+    const finalsBefore = this.segments.at(-1)?.seq;
+    this.speculativeInFlight = interim?.text ?? "";
     try {
-      const found = await detectClaims({ context, fresh: freshText, following, checkedClaims }, this.abort.signal);
+      const found = await withDeadline(DETECT_TIMEOUT_MS, this.abort.signal, (signal) =>
+        this.deps.detect({ context, fresh: freshText, following, checkedClaims }, signal),
+      );
       const detectMs = Date.now() - t0;
+      this.outOfCreditNoticed = false;
+      this.detectTimeouts = 0;
       this.lastScannedSeq = scannedUpTo;
-      if (interim) this.lastSpeculativeText = interim.text;
+      // If the utterance ended meanwhile, its final already took this text as scanned.
+      if (interim && this.segments.at(-1)?.seq === finalsBefore) this.lastSpeculativeText = interim.text;
       // Comparisons get the first free slots and any remaining automatic quota.
       found.sort((a, b) => Number(b.kind === "cifra") - Number(a.kind === "cifra") || b.score - a.score);
       const transcript = [context.slice(-300), freshText, following].filter(Boolean).join(" ");
       for (const d of found) {
+        const meta: DetectMeta = { trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
+        const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
+        if (repeated && this.claims.has(repeated.id) && couldBeSameClaim(repeated.claim, d.claim)) {
+          this.noteRepeat(repeated, d, meta);
+          continue;
+        }
         const evidenceContext = textAroundQuote(transcript, d.quote, context.slice(-300).length);
-        this.addClaim(d, { trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs }, evidenceContext);
+        this.addClaim(d, meta, evidenceContext);
       }
     } catch (err) {
       if (this.closed) return;
+      // A final that arrived meanwhile took this interim text as scanned; it was not, so read the final whole.
+      for (const s of this.segments) if (finalsBefore === undefined || s.seq > finalsBefore) s.scanned = 0;
       const msg = errorMessage(err);
-      if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+      if (err instanceof Timeout) {
+        // The call never answered. Try the same text once more, then move on so the session keeps listening.
+        if (++this.detectTimeouts === 1) this.detectAgain = true;
+        else {
+          this.detectTimeouts = 0;
+          this.lastScannedSeq = scannedUpTo;
+          this.send({ type: "notice", level: "warn", text: "El detector no respondió a tiempo; sigo con lo siguiente." });
+        }
+      } else if (isOutOfCredit(msg)) {
+        // Not a rate limit: nothing works until the balance is topped up. Say so once and retry rarely.
+        this.detectorCooldownUntil = Date.now() + 60_000;
+        if (!this.outOfCreditNoticed) this.send({ type: "notice", level: "error", text: OUT_OF_CREDIT_TEXT });
+        this.outOfCreditNoticed = true;
+      } else if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
         this.detectorCooldownUntil = Date.now() + 15_000;
         this.send({ type: "notice", level: "warn", text: "Límite de peticiones del detector alcanzado; pauso 15 s." });
       } else {
@@ -210,20 +320,14 @@ export class Session {
       }
     } finally {
       this.detecting = false;
+      this.speculativeInFlight = "";
       this.send({ type: "detector_state", busy: false });
     }
     if (this.detectAgain) this.requestDetect();
   }
 
   /** Creates (or ignores, if duplicate) a claim and verifies it when the mode allows. */
-  private addClaim(
-    d: DetectedClaim,
-    meta: { trigger: Claim["trigger"]; segSeq: number; speculative: boolean; queueMs: number; detectMs: number },
-    evidenceContext: string,
-  ): Claim | undefined {
-    const threshold = meta.trigger === "button" || d.kind === "cifra" || d.kind === "ley"
-      ? config.buttonThreshold
-      : config.detectThreshold;
+  private addClaim(d: DetectedClaim, meta: DetectMeta, evidenceContext: string): Claim | undefined {
     if (d.score < config.buttonThreshold) return undefined;
 
     const now = Date.now();
@@ -234,11 +338,7 @@ export class Session {
       return isSameClaim(c.claim, d.claim, sameQuote);
     });
     if (dup) {
-      // Heard again: a pending candidate may now deserve a check.
-      if (dup.status === "candidate" && (meta.trigger === "button" || (d.score >= threshold && this.mode !== "manual"))) {
-        dup.trigger = meta.trigger;
-        this.enqueueVerify(dup);
-      }
+      this.noteRepeat(dup, d, meta);
       return dup;
     }
 
@@ -260,34 +360,99 @@ export class Session {
     this.claims.set(claim.id, claim);
     this.verificationContext.set(claim, evidenceContext);
 
-    const shouldVerify = meta.trigger === "button" || (d.score >= threshold && this.mode !== "manual");
-    if (shouldVerify) this.enqueueVerify(claim);
+    if (this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
     else this.emit(claim);
     return claim;
+  }
+
+  private shouldVerify(d: DetectedClaim, trigger: Claim["trigger"]): boolean {
+    if (trigger === "button") return true;
+    const threshold = d.kind === "cifra" || d.kind === "ley" ? config.buttonThreshold : config.detectThreshold;
+    return d.score >= threshold && this.mode !== "manual";
+  }
+
+  /**
+   * The same claim was said again. A re-scan of the same words changes nothing; a later repetition in other words is
+   * noted on the card, which keeps its verdict and is not checked again. A candidate that now passes is checked.
+   */
+  private noteRepeat(claim: Claim, d: DetectedClaim, meta: DetectMeta): void {
+    const heard = [claim.quote, ...(claim.repeats ?? []).map((r) => r.quote)];
+    const isNew = !heard.some((q) => sameUtterance(q, d.quote));
+    if (isNew && (claim.repeats?.length ?? 0) < MAX_REPEATS) {
+      claim.repeats = [...(claim.repeats ?? []), { quote: d.quote, segSeq: meta.segSeq, at: Date.now() }];
+    }
+    const waiting = this.verifyBacklog.includes(claim);
+    if (claim.status === "candidate" && (!waiting || meta.trigger === "button") && this.shouldVerify(d, meta.trigger)) {
+      claim.trigger = meta.trigger;
+      claim.score = Math.max(claim.score, d.score);
+      this.enqueueVerify(claim);
+    } else if (isNew) this.emit(claim);
   }
 
   // ---------------------------------------------------------------- verification
 
   private enqueueVerify(claim: Claim): void {
-    const now = Date.now();
-    this.verifyStarts = this.verifyStarts.filter((t) => now - t < 60_000);
-    const userAsked = claim.trigger === "button";
-    if (!userAsked && this.verifyTotal >= config.maxVerifyPerSession) {
-      claim.status = "candidate";
-      claim.note = "Sin comprobar: límite de comprobaciones de la sesión. Pulsa el botón para comprobarla.";
-      this.emit(claim);
+    if (claim.trigger === "button") {
+      // Someone is waiting for it: no budget applies.
+      this.verifyBacklog = this.verifyBacklog.filter((c) => c !== claim);
+      this.startVerify(claim);
       return;
     }
-    if (!userAsked && this.verifyStarts.length >= config.maxVerifyPerMin) {
-      // Over the per-minute budget: wait for a slot instead of dropping the claim.
+    // Automatic checks share the per-minute budget: this claim and the waiting ones compete for it, best first.
+    if (!this.verifyBacklog.includes(claim)) {
+      this.verifyBacklog.push(claim);
+      this.queuedAt.set(claim, Date.now());
+    }
+    this.drainBacklog();
+    if (this.verifyBacklog.includes(claim)) {
       claim.status = "candidate";
       claim.note = "En cola: esperando turno de comprobación.";
-      if (!this.verifyBacklog.includes(claim)) this.verifyBacklog.push(claim);
       this.emit(claim);
-      this.scheduleBacklog();
-      return;
     }
-    this.verifyStarts.push(now);
+  }
+
+  /**
+   * Starts the best waiting claims while the budget has checks left: all of them, not one per timer, so a burst
+   * drains as fast as the budget allows. Claims that waited too long are dropped; the rest wait for the next check
+   * to refill.
+   */
+  private drainBacklog(): void {
+    const now = Date.now();
+    this.refillVerifyTokens(now);
+    const stale = this.verifyBacklog.filter((c) => now - (this.queuedAt.get(c) ?? c.createdAt) > config.verifyBacklogMs);
+    for (const c of stale) {
+      c.note = "Sin comprobar: llegó tarde por el límite de comprobaciones por minuto. Pulsa el botón para comprobarla.";
+      this.emit(c);
+    }
+    this.verifyBacklog = this.verifyBacklog
+      .filter((c) => !stale.includes(c) && c.status === "candidate")
+      .sort((a, b) => Number(b.kind === "cifra") - Number(a.kind === "cifra") || b.score - a.score || a.createdAt - b.createdAt);
+    while (this.verifyBacklog.length && this.verifyTokens >= 1) {
+      const next = this.verifyBacklog.shift()!;
+      if (this.verifyTotal >= config.maxVerifyPerSession) {
+        next.note = "Sin comprobar: límite de comprobaciones de la sesión. Pulsa el botón para comprobarla.";
+        this.emit(next);
+        continue;
+      }
+      this.startVerify(next);
+    }
+    this.scheduleBacklog();
+  }
+
+  /**
+   * Adds the checks earned since the last refill. A quiet stretch saves up to verifyBurst checks, so the long-run
+   * rate stays at maxVerifyPerMin while a burst can briefly go above it.
+   */
+  private refillVerifyTokens(now: number): void {
+    const earned = (Math.max(0, now - this.verifyTokensAt) * config.maxVerifyPerMin) / 60_000;
+    this.verifyTokens = Math.min(verifyCapacity(), this.verifyTokens + earned);
+    this.verifyTokensAt = now;
+  }
+
+  /** Every check spends from the budget. A button press may overdraw it; automatic checks then wait longer. */
+  private startVerify(claim: Claim): void {
+    this.refillVerifyTokens(Date.now());
+    this.verifyTokens -= 1;
     this.verifyTotal++;
     claim.status = "checking";
     claim.note = undefined;
@@ -297,25 +462,13 @@ export class Session {
     this.pumpVerify();
   }
 
-  /** Retries waiting claims when the oldest verification of the last minute ages out. Best first, stale ones dropped. */
+  /** Wakes the backlog when the budget has refilled one check. */
   private scheduleBacklog(): void {
-    if (this.backlogTimer || this.closed || !this.verifyBacklog.length) return;
-    const now = Date.now();
-    const oldest = Math.min(...this.verifyStarts);
-    const wait = Number.isFinite(oldest) ? Math.max(50, oldest + 60_000 - now + 20) : 50;
+    if (this.backlogTimer || this.closed || !this.verifyBacklog.length || config.maxVerifyPerMin <= 0) return;
+    const wait = Math.max(50, Math.ceil(((1 - this.verifyTokens) * 60_000) / config.maxVerifyPerMin) + 20);
     this.backlogTimer = setTimeout(() => {
       this.backlogTimer = undefined;
-      const t = Date.now();
-      for (const c of this.verifyBacklog.filter((c) => t - c.createdAt > config.verifyBacklogMs)) {
-        c.note = "Sin comprobar: llegó tarde por el límite de comprobaciones por minuto. Pulsa el botón para comprobarla.";
-        this.emit(c);
-      }
-      this.verifyBacklog = this.verifyBacklog
-        .filter((c) => t - c.createdAt <= config.verifyBacklogMs && c.status === "candidate")
-        .sort((a, b) => Number(b.kind === "cifra") - Number(a.kind === "cifra") || b.score - a.score || a.createdAt - b.createdAt);
-      const next = this.verifyBacklog.shift();
-      if (next) this.enqueueVerify(next);
-      this.scheduleBacklog();
+      this.drainBacklog();
     }, wait);
   }
 
@@ -333,11 +486,8 @@ export class Session {
   private async runVerify(claim: Claim): Promise<void> {
     const t0 = Date.now();
     try {
-      const r = await verify({
-        claim: claim.claim,
-        quote: claim.quote,
-        context: this.verificationContext.get(claim),
-      }, this.abort.signal);
+      const input = { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim) };
+      const r = await withDeadline(VERIFY_TIMEOUT_MS, this.abort.signal, (signal) => this.deps.verify(input, signal));
       claim.status = "done";
       claim.label = r.label;
       claim.summary = r.summary;
@@ -350,7 +500,9 @@ export class Session {
     } catch (err) {
       if (this.closed) return;
       claim.status = "error";
-      claim.note = errorMessage(err).slice(0, 200);
+      claim.note = err instanceof Timeout
+        ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."
+        : errorMessage(err).slice(0, 200);
     }
     claim.timings.verifyMs = Date.now() - t0;
     claim.surface = this.surfaceWhenDone(claim);
@@ -397,7 +549,9 @@ export class Session {
     }
     const t0 = Date.now();
     try {
-      const found = await detectClaims({ context: "", fresh: text, forced: true }, this.abort.signal);
+      const found = await withDeadline(DETECT_TIMEOUT_MS, this.abort.signal, (signal) =>
+        this.deps.detect({ context: "", fresh: text, forced: true }, signal),
+      );
       const detectMs = Date.now() - t0;
       const made = found
         .sort((a, b) => b.score - a.score)

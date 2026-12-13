@@ -8,7 +8,7 @@ navegador ── micro → PCM 16 kHz (100 ms) ──WS + token temporal──�
     │            ◄── texto provisional / final ──┘
     └── texto ──WS──► servidor Node
                        ├─ detector (Gemini Flash-Lite, JSON): ¿hay un dato falsable? cita literal, nota 0–1
-                       ├─ duplicados, umbral, máx. N comprobaciones/min
+                       ├─ duplicados, umbral, N comprobaciones/min de media (hasta 12 ahorradas para ráfagas)
                        └─ verificador: Gemini + Google Search  (o Wikipedia, alternativa gratuita)
     ◄── tarjeta: etiqueta + resumen + fuente ──┘
 ```
@@ -51,7 +51,11 @@ npm run typecheck
 npm test                         # tests unitarios (normalizar, duplicados, citas literales)
 npm run eval:detector            # precisión/recall y latencia del detector con eval/detector.es.jsonl (gasta cuota)
 npm run eval:detector -- 10      # solo las 10 primeras
+npm run eval:replay -- <captura> <salida> --stub-verify   # repite una pasada grabada por la sesión, sin audio (gasta detector)
+npm run eval:reverify -- <captura> <salida>               # vuelve a verificar las afirmaciones de una pasada (gasta búsquedas)
 ```
+
+Las pasadas con audio real y su puntuación con Careo están en [eval/careo-replays/](eval/careo-replays/RESULTADOS.md).
 
 ## Coste y nivel gratuito (consultado el 11-12-2026)
 
@@ -61,6 +65,10 @@ npm run eval:detector -- 10      # solo las 10 primeras
 - **Google Search grounding**: **no está en el nivel gratuito** para Gemini 3.x. Con facturación activada incluye
   5.000 búsquedas al mes gratis (compartidas entre los modelos Gemini 3+). Después, 14 $ por 1.000 búsquedas, con un
   tope de 1.500 al día.
+- **Comprobaciones automáticas**: `MAX_VERIFY_PER_MIN` (6) es la media por minuto. Los ratos tranquilos ahorran hasta
+  `VERIFY_BURST` (12) para una ráfaga: un minuto puede llegar a 18 (las 12 ahorradas más las 6 que se recargan en
+  ese minuto) si los anteriores gastaron poco. El tope por sesión sigue en `MAX_VERIFY_PER_SESSION` (150). En un
+  tramo de 10 minutos el máximo pasa de 60 a 72 búsquedas.
 - En el nivel gratuito **Google puede usar el contenido para mejorar sus productos**. En el de pago, no. Son
   conversaciones privadas: tenlo en cuenta.
 

@@ -8,7 +8,9 @@
     "build": "npm run build -w apps/web",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/web",
     "test": "npm test -w apps/server",
-    "eval:detector": "npm run eval:detector -w apps/server"
+    "eval:detector": "npm run eval:detector -w apps/server",
+    "eval:replay": "npm run eval:replay -w apps/server --",
+    "eval:reverify": "npm run eval:reverify -w apps/server --"
   },
   "devDependencies": {
     "concurrently": "latest",

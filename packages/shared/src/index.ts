@@ -65,6 +65,8 @@ export interface Claim {
   timings: StageTimings;
   createdAt: number;
   note?: string;
+  /** Later times the same claim was said in other words. They share this card and are not checked again. */
+  repeats?: { quote: string; segSeq: number; at: number }[];
 }
 
 export interface PublicConfig {

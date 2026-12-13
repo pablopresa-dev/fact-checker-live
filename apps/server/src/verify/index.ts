@@ -1,5 +1,5 @@
 import { config } from "../config.ts";
-import { errorMessage } from "../gemini.ts";
+import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
 import { verifyWithGoogle } from "./google.ts";
 import { verifyWithWikipedia } from "./wikipedia.ts";
 import type { VerifyInput, VerifyResult } from "./types.ts";
@@ -32,6 +32,8 @@ export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<
   } catch (err) {
     if (signal?.aborted) throw err;
     const msg = errorMessage(err);
+    // Wikipedia's reader is a Gemini model too: without balance it fails the same way.
+    if (isOutOfCredit(msg)) throw new Error(OUT_OF_CREDIT_TEXT);
     const fallback = await verifyWithWikipedia(input, signal);
     if (isCapabilityError(msg)) {
       googleUnavailable = msg;

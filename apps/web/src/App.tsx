@@ -403,9 +403,21 @@ function Card({ claim: c, latencyMs, onDismiss }: { claim: Claim; latencyMs?: nu
 
       <div className="card-foot">
         <span className="heard">Oído: «{c.quote}»</span>
+        <Repeats claim={c} />
         {c.verifier ? <span className="engine-tag">{c.verifier === "google" ? "Google Search" : "Wikipedia"}</span> : null}
       </div>
     </article>
+  );
+}
+
+/** The same claim said again in other words: it shares this card and was not checked again. */
+function Repeats({ claim: c }: { claim: Claim }) {
+  const n = c.repeats?.length ?? 0;
+  if (!n) return null;
+  return (
+    <span className="heard">
+      Repetido {n === 1 ? "una vez" : `${n} veces`}: «{c.repeats![n - 1]!.quote}»
+    </span>
   );
 }
 
@@ -468,6 +480,7 @@ function History(props: {
               <p className="timeline-claim">{c.claim}</p>
               {c.summary ? <p className="timeline-summary">{c.summary}</p> : null}
               {c.explanation ? <p className="timeline-explanation">{c.explanation}</p> : null}
+              <Repeats claim={c} />
               <SourcesList sources={c.sources} compact />
             </li>
           );
