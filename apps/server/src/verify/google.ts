@@ -2,7 +2,7 @@ import { ThinkingLevel, type GenerateContentResponse } from "@google/genai";
 import type { Label, Source } from "@fcl/shared";
 import { config } from "../config.ts";
 import { gemini, parseJsonObject } from "../gemini.ts";
-import { classifySource, summarizeConsensus } from "./lean.ts";
+import { classifySource, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
 import { asLabel, type VerifyInput, type VerifyResult } from "./types.ts";
 
 const SYSTEM = `Eres un verificador de datos en directo para conversaciones en España con enfoque estilo Ground News.
@@ -11,6 +11,7 @@ El contexto ayuda a entender qué se dijo. Nunca es evidencia de que lo dicho se
 Ancla la búsqueda en la entidad, el suceso y el periodo exacto de la afirmación. Respeta también el tipo y la población del dato en la cita literal: una subcategoría jamás se refuta con el total general. Si el alcance queda ambiguo o las fuentes solo miden otro universo, devuelve sin_datos y explica el límite. Si la cita habla de una propuesta, una condición o una previsión y la reformulación la convierte en un hecho consumado, devuelve sin_datos. Nunca compruebes esa propuesta contra la normativa actual para declararla falsa. Si ha habido varios sucesos similares, no supongas el año con el primer resultado de búsqueda. Ante expresiones como «al día siguiente», identifica primero a qué suceso se refiere la conversación. Si hubo varias ocasiones plausibles y las palabras oídas no permiten elegir una, indica no_coincide aunque encuentres una noticia que encaje. Si es un dato actual o comparativo (paro, empleo, IPC, inmigración, PIB, pensiones, precios), busca los datos oficiales concretos de ambos términos de la comparación.
 Para comparaciones numéricas explica qué se mide (unidad, periodo y base de comparación). Da cifras comparables con su fuente. Un récord histórico exige una serie comparable a lo largo del periodo afirmado: si solo puedes verificar parte del intervalo, explica ese límite. Para leyes busca el BOE o la norma primaria e indica qué se aprobó, cuándo y qué artículo o efecto concreto resuelve la afirmación. Distingue una prohibición de un requisito para obtener subvenciones, y una propuesta de una norma vigente.
 En temas políticos o polémicos, contrasta fuentes primarias oficiales (INE, Eurostat, BOE, ministerios, Banco de España) y medios de distinta línea editorial (izquierda, centro y derecha).
+Prioriza fuentes primarias oficiales (BOE, INE, ministerios, OCDE, Eurostat, sentencias) y medios o verificadores humanos consolidados frente a vídeos de YouTube, foros o resumidores automáticos de IA.
 
 Reglas de veredicto. Antes de decidir, separa lo esencial de los detalles:
 - Núcleo: que ocurrió, quién lo hizo o lo dijo, el sentido de la cifra (sube o baja, más o menos) y su orden de magnitud.
@@ -48,11 +49,37 @@ export function verifierRequest(input: VerifyInput, searchEngine = "Google"): st
   return `Fecha de hoy: ${today}\nBusca en ${searchEngine} contrastando datos oficiales y medios de distintos espectros para verificar: «${input.claim}»\nLo que se oyó literalmente: «${input.quote}»\nContexto de la cita: «${input.context ?? ""}»`;
 }
 
+/**
+ * The request for the single retry, after an answer that could not be read or that gave a verdict without citing the
+ * search. It insists on the search and on the seven plain lines.
+ */
+export function verifierRetryRequest(input: VerifyInput, searchEngine = "Google"): string {
+  return `${verifierRequest(input, searchEngine)}
+
+IMPORTANTE: tu respuesta anterior no se pudo usar. Usa obligatoriamente la búsqueda de ${searchEngine} y basa el veredicto solo en las fuentes que encuentres, no en tu memoria. Responde estrictamente en las siete líneas pedidas (ALCANCE, NUCLEO, DETALLES, VEREDICTO, RESUMEN, EXPLICACION, CONTRASTE), sin bloques de código, sin JSON y sin escribir llamadas a herramientas como texto.`;
+}
+
+/** Shown on the card when the verifier's answer cannot be read. Raw model output never reaches the card. */
+export const MALFORMED_SUMMARY = "No se pudo interpretar la respuesta del verificador.";
+
+/** Tool calls, code or JSON leaking into a field that the card shows as prose. */
+const TECHNICAL_TEXT = /\bcall\s*:|[{}]|```|\btool_code\b|\bprint\s*\(|\bgoogle_search\b|\bgoogle:search\b/i;
+
+function looksTechnical(text: string | undefined): boolean {
+  return !!text && TECHNICAL_TEXT.test(text);
+}
+
+/** Drops a prose field that carries code or a tool call. */
+function cleanProse(text: string | undefined): string | undefined {
+  const t = text?.trim();
+  return t && !looksTechnical(t) ? t : undefined;
+}
+
 export type Core = "cierto" | "falso" | "dudoso";
 /** segun_medida: the answer changes with the period, the metric or the denominator chosen. */
 export type Details = "exactos" | "inexactos" | "segun_medida" | "no_aplica";
 
-export function parseGoogleVerdict(text: string): {
+export interface ParsedVerdict {
   label: Label;
   summary: string;
   explanation?: string;
@@ -60,9 +87,14 @@ export function parseGoogleVerdict(text: string): {
   scopeMatches: boolean;
   core?: Core;
   details?: Details;
-} {
+  /** The answer follows neither the seven lines nor JSON, or carries code or a tool call where prose belongs. */
+  malformed?: boolean;
+}
+
+export function parseGoogleVerdict(text: string): ParsedVerdict {
   const fields = text.replace(/\*\*|__/g, "");
-  const scopeMatches = /^\s*ALCANCE\s*:\s*coincide\s*$/im.test(fields);
+  // «coincide.» or a short remark after the word counts; «no_coincide» and the echoed template «coincide | no_coincide» do not.
+  const scopeMatches = /^\s*ALCANCE\s*:\s*coincide\b(?![^\r\n]*no_coincide)/im.test(fields);
   const core = fields.match(/^\s*N[UÚ]CLEO\s*:\s*(cierto|falso|dudoso)\b/im)?.[1]?.toLowerCase() as Core | undefined;
   const details = fields.match(/^\s*DETALLES\s*:\s*(exactos|inexactos|no_aplica|seg[uú]n[_ ]medida)(?![\p{L}_])/imu)?.[1]
     ?.toLowerCase().replace("ú", "u").replace(" ", "_") as Details | undefined;
@@ -73,22 +105,35 @@ export function parseGoogleVerdict(text: string): {
   if (verdictMatch) {
     const raw = (verdictMatch[1] ?? "").trim().toLowerCase().replace(/[^a-z_]/g, "");
     const mapped = mapVerdictWord(raw);
-    const summary = (summaryMatch?.[1] ?? "").trim();
-    const explanation = (explanationMatch?.[1] ?? "").trim() || undefined;
-    const contrast = (contrastMatch?.[1] ?? "").trim() || undefined;
-    return { label: reconcileVerdict(mapped, core, details), summary, explanation, contrast, scopeMatches, core, details };
-  }
-  const parsed = parseJsonObject<{ scope?: string; label?: string; summary?: string; explanation?: string; contrast?: string }>(text);
-  if (parsed) {
+    const rawSummary = (summaryMatch?.[1] ?? "").trim();
+    if (looksTechnical(verdictMatch[1]) || looksTechnical(rawSummary)) return malformedVerdict();
     return {
-      label: mapVerdictWord((parsed.label ?? "").toLowerCase().trim()),
-      summary: (parsed.summary ?? "").trim(),
-      explanation: parsed.explanation?.trim() || undefined,
-      contrast: parsed.contrast?.trim() || undefined,
+      label: reconcileVerdict(mapped, core, details),
+      summary: rawSummary,
+      explanation: cleanProse(explanationMatch?.[1]),
+      contrast: cleanProse(contrastMatch?.[1]),
+      scopeMatches,
+      core,
+      details,
+    };
+  }
+  const parsed = parseJsonObject<{ scope?: unknown; label?: unknown; summary?: unknown; explanation?: unknown; contrast?: unknown }>(text);
+  if (parsed && typeof parsed === "object" && (typeof parsed.label === "string" || typeof parsed.summary === "string")) {
+    const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
+    if (looksTechnical(summary)) return malformedVerdict();
+    return {
+      label: mapVerdictWord(typeof parsed.label === "string" ? parsed.label.toLowerCase().trim() : ""),
+      summary,
+      explanation: typeof parsed.explanation === "string" ? cleanProse(parsed.explanation) : undefined,
+      contrast: typeof parsed.contrast === "string" ? cleanProse(parsed.contrast) : undefined,
       scopeMatches: parsed.scope === "coincide",
     };
   }
-  return { label: "sin_datos", summary: text.trim().slice(0, 180), scopeMatches: false };
+  return malformedVerdict();
+}
+
+function malformedVerdict(): ParsedVerdict {
+  return { label: "sin_datos", summary: MALFORMED_SUMMARY, scopeMatches: false, malformed: true };
 }
 
 /**
@@ -120,20 +165,61 @@ function mapVerdictWord(raw: string): Label {
 
 /** Verify with Gemini + Grounding with Google Search. Sources come from groundingMetadata, never from model text. */
 export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal): Promise<VerifyResult> {
-  const res = await gemini().models.generateContent({
-    model: config.verifierModel,
-    contents: verifierRequest(input),
-    config: {
-      systemInstruction: verifierInstructions(),
-      tools: [{ googleSearch: {} }],
-      temperature: 0.2,
-      maxOutputTokens: 1000,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      abortSignal: signal,
-    },
-  });
+  return verifyWithRetry(async (retry) => {
+    const res = await gemini().models.generateContent({
+      model: config.verifierModel,
+      contents: retry ? verifierRetryRequest(input) : verifierRequest(input),
+      config: {
+        systemInstruction: verifierInstructions(),
+        tools: [{ googleSearch: {} }],
+        temperature: 0.2,
+        maxOutputTokens: 1000,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        abortSignal: signal,
+      },
+    });
+    return { text: res.text ?? "", sources: groundingSources(res) };
+  }, "google", signal);
+}
 
-  return finishVerdict(res.text ?? "", groundingSources(res), "google");
+export interface VerifierAttempt {
+  text: string;
+  sources: Source[];
+}
+
+/**
+ * An answer worth one more call: it could not be read, or it gave a verdict that matches the claim without citing a
+ * single search result (the model answered from memory).
+ */
+export function shouldRetryVerdict(text: string, sources: Source[]): boolean {
+  const parsed = parseGoogleVerdict(text);
+  if (parsed.malformed) return true;
+  return parsed.label !== "sin_datos" && parsed.scopeMatches && sources.length === 0;
+}
+
+/**
+ * Runs one verifier call and, when its answer is unusable (see shouldRetryVerdict), at most one retry with the
+ * stricter request. An aborted signal stops before the retry. When the retry fails or comes back malformed after a
+ * readable first answer, the first answer is kept.
+ */
+export async function verifyWithRetry(
+  attempt: (retry: boolean) => Promise<VerifierAttempt>,
+  verifier: VerifyResult["verifier"],
+  signal?: AbortSignal,
+): Promise<VerifyResult> {
+  const first = await attempt(false);
+  if (!shouldRetryVerdict(first.text, first.sources)) return finishVerdict(first.text, first.sources, verifier);
+  signal?.throwIfAborted();
+  let second: VerifierAttempt;
+  try {
+    second = await attempt(true);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return finishVerdict(first.text, first.sources, verifier);
+  }
+  const keepFirst = parseGoogleVerdict(second.text).malformed && !parseGoogleVerdict(first.text).malformed;
+  const chosen = keepFirst ? first : second;
+  return finishVerdict(chosen.text, chosen.sources, verifier);
 }
 
 /**
@@ -169,25 +255,82 @@ export function finishVerdict(text: string, sources: Source[], verifier: VerifyR
   };
 }
 
-/** A search hit alone is not evidence. Only return web links cited by an answer segment. */
+/** A search hit alone is not evidence. Only return web links cited by an answer segment, the best four of them. */
 export function groundingSources(res: GenerateContentResponse): Source[] {
   const meta = res.candidates?.[0]?.groundingMetadata;
   const chunks = meta?.groundingChunks ?? [];
   const cited = new Set<number>();
   for (const s of meta?.groundingSupports ?? []) for (const i of s.groundingChunkIndices ?? []) cited.add(i);
-  const out: Source[] = [];
-  const seen = new Set<string>();
-  const urls = new Set<string>();
+  const candidates: SourceCandidate[] = [];
   for (const i of cited) {
     const web = chunks[i]?.web;
     if (!web?.uri || !/^https?:\/\//i.test(web.uri) || !URL.canParse(web.uri)) continue;
-    const title = web.title ?? web.domain ?? "fuente";
-    if (seen.has(title) || urls.has(web.uri)) continue;
-    urls.add(web.uri);
-    seen.add(title);
-    const cls = classifySource(title);
-    out.push({ title, url: web.uri, lean: cls.lean, tag: cls.tag });
-    if (out.length === 4) break;
+    candidates.push({ title: web.title ?? web.domain ?? "fuente", url: web.uri, domain: web.domain });
   }
-  return out;
+  return selectSources(candidates);
+}
+
+export interface SourceCandidate {
+  title: string;
+  url: string;
+  /** The site, when the search reports it apart from the title. */
+  domain?: string;
+}
+
+const HOST_LIKE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/;
+/** Gemini links through its own redirect: that host says nothing about the source. */
+const REDIRECT_HOST = /(^|\.)vertexaisearch\.cloud\.google\.com$/;
+
+/** The source's site: the reported domain, else a title that is a site name (Gemini's usual), else the link's host. */
+function candidateHost(c: SourceCandidate): string {
+  for (const raw of [c.domain, c.title, c.url]) {
+    if (!raw) continue;
+    const host = normalizeHost(raw);
+    if (HOST_LIKE.test(host) && !REDIRECT_HOST.test(host)) return host;
+  }
+  return "";
+}
+
+/**
+ * Chooses up to `max` sources for the card, Ground News style, from every cited candidate. Spam, forums and social
+ * networks are dropped. Official records and human fact-checkers come first; then established press, one of each
+ * editorial line (left and right before centre) before repeating a line; then local, specialized and encyclopedic
+ * sites. Videos, automated AI checkers and party websites only fill the card up to two sources when fewer than two
+ * better ones were cited, so they never crowd out solid evidence but an official video can still back a claim alone.
+ */
+export function selectSources(candidates: SourceCandidate[], max = 4): Source[] {
+  const ranked: { source: Source; tier: SourceTier }[] = [];
+  const titles = new Set<string>();
+  const urls = new Set<string>();
+  const hosts = new Set<string>();
+  for (const c of candidates) {
+    const host = candidateHost(c);
+    if (isBlockedSource(host) || isBlockedSource(c.title)) continue;
+    if (titles.has(c.title) || urls.has(c.url) || (host && hosts.has(host))) continue;
+    titles.add(c.title);
+    urls.add(c.url);
+    if (host) hosts.add(host);
+    const cls = classifySource(host || c.title);
+    ranked.push({ source: { title: c.title, url: c.url, lean: cls.lean, tag: cls.tag }, tier: sourceTier(cls) });
+  }
+  const ofTier = (tier: SourceTier) => ranked.filter((r) => r.tier === tier).map((r) => r.source);
+
+  const out: Source[] = [...ofTier(1)];
+  // Press: one per editorial line in turn, so the card shows the spread before it repeats a side.
+  const byLean = new Map<string, Source[]>();
+  for (const s of ofTier(2)) {
+    const lean = s.lean ?? "otro";
+    byLean.set(lean, [...(byLean.get(lean) ?? []), s]);
+  }
+  const lines = [...byLean.keys()].sort((a, b) => Number(a === "centro") - Number(b === "centro"));
+  for (let round = 0; lines.some((l) => (byLean.get(l)?.length ?? 0) > round); round++) {
+    for (const l of lines) {
+      const s = byLean.get(l)?.[round];
+      if (s) out.push(s);
+    }
+  }
+  out.push(...ofTier(3));
+  const solid = out.slice(0, max);
+  if (solid.length >= 2) return solid;
+  return [...solid, ...ofTier(4)].slice(0, Math.min(max, 2));
 }

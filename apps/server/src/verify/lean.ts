@@ -35,6 +35,34 @@ const OFFICIAL_EXACT = new Set([
   "dgt.es",
   "cnmc.es",
   "airef.es",
+  "aecid.es",
+  "aecid.gob.es",
+  "imserso.es",
+  "comunidad.madrid",
+  "xunta.gal",
+  "gencat.cat",
+  "juntadeandalucia.es",
+  "gva.es",
+  "euskadi.eus",
+  "madrid.es",
+  "barcelona.cat",
+  "tribunalconstitucional.es",
+  "tribunaldecuentas.es",
+  "fiscal.es",
+  "defensordelpueblo.es",
+  "agenciatributaria.es",
+  "mitma.gob.es",
+  "transportes.gob.es",
+  "educacionfpydeportes.gob.es",
+  "eurostat.ec.europa.eu",
+  "census.gov",
+  "bls.gov",
+  "cdc.gov",
+  "congress.gov",
+  "supremecourt.gov",
+  "whitehouse.gov",
+  "federalreserve.gov",
+  "cbo.gov",
 ]);
 
 const LEFT_DOMAINS = new Set([
@@ -57,6 +85,12 @@ const LEFT_DOMAINS = new Set([
   "ara.cat",
   "theguardian.com",
   "nytimes.com",
+  "elnacional.cat",
+  "diario-red.com",
+  "lamarea.com",
+  "elobrero.es",
+  "msnbc.com",
+  "motherjones.com",
 ]);
 
 const CENTER_DOMAINS = new Set([
@@ -96,6 +130,34 @@ const CENTER_DOMAINS = new Set([
   "diariodeleon.es",
   "deia.eus",
   "noticiasdenavarra.com",
+  "servimedia.es",
+  "telecinco.es",
+  "cuatro.com",
+  "mediaset.es",
+  "democrata.es",
+  "infobae.com",
+  "niusdiario.es",
+  "economiadigital.es",
+  "noticiastrabajo.es",
+  "valenciaplaza.com",
+  "elperiodicoextremadura.com",
+  "canalextremadura.es",
+  "cmmedia.es",
+  "diariocordoba.com",
+  "directoressociales.com",
+  "hayderecho.com",
+  "amnesty.org",
+  "es.amnesty.org",
+  "npr.org",
+  "pbs.org",
+  "axios.com",
+  "politico.com",
+  "thehill.com",
+  "washingtonpost.com",
+  "cnn.com",
+  "abcnews.go.com",
+  "cbsnews.com",
+  "nbcnews.com",
   "bloomberg.com",
   "ft.com",
   "wikipedia.org",
@@ -139,6 +201,9 @@ const RIGHT_DOMAINS = new Set([
   "diariodenavarra.es",
   "wsj.com",
   "foxnews.com",
+  "herqles.com",
+  "nationalreview.com",
+  "nypost.com",
 ]);
 
 const SPECIALIZED_MAP: { set: Set<string>; tag: string }[] = [
@@ -149,7 +214,44 @@ const SPECIALIZED_MAP: { set: Set<string>; tag: string }[] = [
   { set: new Set(["statista.com", "datosmacro.expansion.com", "epdata.es", "ourworldindata.org", "funcas.es", "fedea.net"]), tag: "Datos" },
 ];
 
-function normalizeHost(raw: string): string {
+/** Spam, forums and social networks: never shown as a source, whatever they say. */
+const BLOCKED_DOMAINS = new Set([
+  "hijoputismo.com",
+  "forocoches.com",
+  "reddit.com",
+  "tiktok.com",
+  "instagram.com",
+  "facebook.com",
+  "x.com",
+  "twitter.com",
+  "threads.net",
+  "pinterest.com",
+  "quora.com",
+]);
+
+const VIDEO_DOMAINS = new Set(["youtube.com", "youtu.be"]);
+
+/** Automated AI "fact-checkers" and summarizers: no human editor stands behind them. */
+const AI_CHECKER_DOMAINS = new Set([
+  "facthem.es",
+  "facthem.eu",
+  "debatesinmentiras.com",
+  "verdadpolitica.es",
+  "datosclaros.es",
+  "testpolitica.com",
+  "politicaelectoral.com",
+]);
+
+/** Party websites: they speak for one side, so they are neither press nor an official record. */
+const PARTY_DOMAINS = new Set(["pp.es", "psoe.es", "voxespana.es", "sumar.es", "podemos.info"]);
+
+const HUMAN_FACT_CHECKERS =
+  /(^|\.)(maldita\.es|newtral\.es|verificat\.cat|verifica\.efe\.com|chequeado\.com|factcheck\.org|politifact\.com|snopes\.com|fullfact\.org)$/;
+
+/** Tags of the sources shown only when nothing better was cited. */
+export const LOW_PRIORITY_TAGS = new Set(["Vídeo", "Verificador IA", "Partido político"]);
+
+export function normalizeHost(raw: string): string {
   let host = raw.trim().toLowerCase();
   try {
     if (host.startsWith("http://") || host.startsWith("https://")) {
@@ -173,6 +275,11 @@ export function classifySource(titleOrUrl: string): SourceClassification {
   const host = normalizeHost(titleOrUrl);
   if (!host) return { lean: "otro", tag: "Fuente" };
 
+  if (matchesSet(host, VIDEO_DOMAINS)) return { lean: "otro", tag: "Vídeo" };
+  if (matchesSet(host, AI_CHECKER_DOMAINS)) return { lean: "otro", tag: "Verificador IA" };
+  if (matchesSet(host, PARTY_DOMAINS)) return { lean: "otro", tag: "Partido político" };
+  if (matchesSet(host, BLOCKED_DOMAINS)) return { lean: "otro", tag: "Red social / foro" };
+
   if (
     matchesSet(host, OFFICIAL_EXACT) ||
     host.endsWith(".gob.es") ||
@@ -188,7 +295,7 @@ export function classifySource(titleOrUrl: string): SourceClassification {
   if (matchesSet(host, LEFT_DOMAINS)) return { lean: "izquierda", tag: "Izq" };
   if (matchesSet(host, CENTER_DOMAINS)) {
     if (host.includes("wikipedia.org")) return { lean: "centro", tag: "Enciclopedia" };
-    if (/(maldita\.es|newtral\.es|verificat\.cat|verifica\.efe\.com|chequeado\.com|factcheck\.org|politifact\.com|snopes\.com|fullfact\.org)/.test(host)) {
+    if (HUMAN_FACT_CHECKERS.test(host)) {
       return { lean: "centro", tag: "Verificador" };
     }
     return { lean: "centro", tag: "Centro" };
@@ -210,6 +317,26 @@ export function classifySource(titleOrUrl: string): SourceClassification {
   if (host.endsWith(".org")) return { lean: "especializado", tag: "Organización" };
 
   return { lean: "otro", tag: "Fuente" };
+}
+
+/** True for spam, forums and social networks, which are never shown as sources. */
+export function isBlockedSource(host: string): boolean {
+  const h = normalizeHost(host);
+  return h !== "" && matchesSet(h, BLOCKED_DOMAINS);
+}
+
+/**
+ * How much a source is worth showing on the card. 1: official records and human fact-checkers. 2: established press,
+ * balanced by editorial line. 3: local, specialized, encyclopedias and other informative sites. 4: videos, automated AI
+ * checkers and party websites, shown only when better sources are missing.
+ */
+export type SourceTier = 1 | 2 | 3 | 4;
+
+export function sourceTier(cls: SourceClassification): SourceTier {
+  if (LOW_PRIORITY_TAGS.has(cls.tag)) return 4;
+  if (cls.lean === "oficial" || cls.tag === "Verificador") return 1;
+  if ((cls.lean === "izquierda" || cls.lean === "centro" || cls.lean === "derecha") && cls.tag !== "Enciclopedia") return 2;
+  return 3;
 }
 
 export function classifySourceLean(titleOrUrl: string): SourceLean {
@@ -243,5 +370,8 @@ export function summarizeConsensus(sources: Source[], modelContrast?: string): s
   if (hasRight && !hasLeft && !hasCenter) return "Fuentes halladas solo en medios de línea conservadora.";
   if (hasCenter) return "Fuentes de agencias, verificadores o prensa generalista.";
   if (hasLocal || hasSpec) return "Basado en prensa local o fuentes especializadas.";
+  if (sources.length > 0 && sources.every((s) => s.tag && LOW_PRIORITY_TAGS.has(s.tag))) {
+    return "Solo hay vídeos, webs de partidos o resúmenes automáticos; conviene contrastarlo.";
+  }
   return undefined;
 }
