@@ -2,12 +2,15 @@
  * Re-checks the verified claims of a recorded pass with the current verifier, keeping detection fixed, and writes a
  * copy of the capture with the new labels. It isolates verifier changes; every claim costs one grounded call.
  *
- *   npm run eval:reverify -- <captura.jsonl> <salida.jsonl>
+ *   npm run eval:reverify -- <captura.jsonl> <salida.jsonl> [--date YYYY-MM-DD]
+ *
+ * --date is the day the recording was broadcast, so the verifier judges «hoy» or «este año» as on that day.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Claim } from "@fcl/shared";
 import { textAroundQuote } from "../text.ts";
 import { verify } from "../verify/index.ts";
+import { parseDateOption } from "./options.ts";
 
 interface Row {
   elapsed: number;
@@ -17,11 +20,13 @@ interface Row {
   claim?: Claim;
 }
 
-const [input, output] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const [input, output] = argv.filter((a, i) => !a.startsWith("--") && argv[i - 1] !== "--date");
 if (!input || !output) {
-  console.error("uso: reverify.ts <captura.jsonl> <salida.jsonl>");
+  console.error("uso: reverify.ts <captura.jsonl> <salida.jsonl> [--date YYYY-MM-DD]");
   process.exit(2);
 }
+const today = parseDateOption(argv);
 const rows = readFileSync(input, "utf8")
   .split("\n")
   .filter((l) => l.trim())
@@ -57,7 +62,7 @@ async function worker(): Promise<void> {
     const context = textAroundQuote(heardBefore(firstSeen.get(c.id) ?? 0), c.quote);
     const t0 = Date.now();
     try {
-      const r = await verify({ claim: c.claim, quote: c.quote, context });
+      const r = await verify({ claim: c.claim, quote: c.quote, context, today });
       results.set(c.id, { label: r.label, summary: r.summary, explanation: r.explanation, sources: r.sources, note: r.note });
       console.log(`${c.label} -> ${r.label}  ${((Date.now() - t0) / 1000).toFixed(1)} s  ${c.claim.slice(0, 90)}`);
     } catch (err) {

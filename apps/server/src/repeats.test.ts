@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Claim } from "@fcl/shared";
 import { Session } from "./session.ts";
-import { correctedQuote, couldBeSameClaim, isSameClaim } from "./text.ts";
+import { conflictingDetails, correctedQuote, couldBeSameClaim, coveringClaim, figures, isSameClaim } from "./text.ts";
 
 const changes = [
   ["El puerto recibió 17 barcos en 2025", "El puerto recibió 19 barcos en 2025"],
@@ -42,6 +42,38 @@ test("a date, a thousands separator and a negation outside the quote do not retr
     correctedQuote("El museo recibió visitantes en enero.", "El museo no recibió visitantes en enero."),
     true,
   );
+});
+
+test("a number heard as a word and then in digits, or a shortened name, is the same fact", () => {
+  const quote = "En sus últimos cuatro años de mandato en Galicia hizo solo 16 viviendas protegidas.";
+  assert.equal(correctedQuote(quote, "En sus últimos 4 años de mandato en Galicia hizo solo 16 viviendas protegidas."), false);
+  assert.equal(conflictingDetails("Quedan dos minutos para la señora Abascal", "Quedan 2 minutos para la señora Abascal"), false);
+  assert.equal(conflictingDetails("Treinta y cinco viviendas", "35 viviendas"), false);
+  assert.equal(conflictingDetails("Lo dijo Mari Carmen Pérez", "Lo dijo María Carmen Pérez"), false);
+  assert.equal(conflictingDetails("Lo dijo Carmen Pérez", "Lo dijo Carmen Gómez"), true);
+  assert.equal(correctedQuote("Los impuestos los ha subido.", "Los impuestos no ha subido."), true);
+});
+
+test("figures keep their unit and leave out years, periods, labels and small bare numbers", () => {
+  assert.deepEqual(figures("Comprar es un 76% más caro y alquilar un 45 por ciento"), ["76%", "45%"]);
+  assert.deepEqual(figures("Hay 3 millones y medio de autónomos y 3 millones de parados"), ["3.5 millones", "3 millones"]);
+  assert.deepEqual(figures("En 2024, durante ocho años, el artículo 47 y Antena 3 dieron 2 avisos"), []);
+  assert.deepEqual(figures("Se han terminado 726.000 viviendas"), ["726.000"]);
+});
+
+test("a claim that only restates figures already heard repeats them; a new figure or subject does not", () => {
+  const earlier = [
+    { claim: "Comprar es un 76% más caro.", quote: "comprar es un 76 % más caro" },
+    { claim: "Alquilar es un 45% más caro.", quote: "alquilar es un 45 % más caro" },
+    { claim: "Hay 3 millones de personas empleadas más que en 2018.", quote: "tres millones de empleados más" },
+    { claim: "El paro bajó un 4% en Barcelona.", quote: "el paro bajó un 4 %" },
+  ];
+  const combined = "Comprar es un 76% más caro y alquilar es un 45% más caro.";
+  assert.equal(coveringClaim(combined, combined, earlier), earlier[0]);
+  assert.equal(coveringClaim("Comprar es un 76% más caro y el agua un 12% más.", "x", earlier), undefined, "12 % is new");
+  assert.equal(coveringClaim("Hay 3 millones y medio de autónomos en España.", "x", earlier), undefined);
+  assert.equal(coveringClaim("El paro subió un 4% en Barcelona.", "el paro subió un 4 %", earlier), undefined, "direction flipped");
+  assert.equal(coveringClaim("Barcelona ha doblado su parque de vivienda.", "x", earlier), undefined, "no figure");
 });
 
 test("a spoken denial is not attached to an affirmative card even if its paraphrase drops the negation", async () => {

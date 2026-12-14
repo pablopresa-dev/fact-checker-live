@@ -5,7 +5,7 @@ import { verifyWithGoogle } from "./google.ts";
 import { verifyWithOpenRouter } from "./openrouter.ts";
 import { verifyWithResponses } from "./responses.ts";
 import { verifyWithWikipedia } from "./wikipedia.ts";
-import type { VerifyInput, VerifyResult } from "./types.ts";
+import { outOfScope, type VerifyInput, type VerifyResult } from "./types.ts";
 
 export type { VerifyInput, VerifyResult } from "./types.ts";
 
@@ -25,6 +25,9 @@ export interface VerifyOutcome extends VerifyResult {
 }
 
 export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<VerifyOutcome> {
+  // A made-up example or a remark about this conversation is no fact: no search, no label, no quota spent.
+  const notAFact = outOfScope(input);
+  if (notAFact) return { label: "sin_datos", summary: notAFact, sources: [], verifier: activeVerifier() };
   if (config.verifier === "wikipedia") return verifyWithWikipedia(input, signal);
   // A chosen web-search model is used as is: no silent fallback that would mix engines in one comparison.
   if (config.verifier === "openai" || config.verifier === "meta" || config.verifier === "bedrock") {

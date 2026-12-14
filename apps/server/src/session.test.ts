@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Claim, ServerMsg } from "@fcl/shared";
-import type { DetectedClaim, DetectInput } from "./detector.ts";
+import { stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
+import { config } from "./config.ts";
 import { Session } from "./session.ts";
+import type { VerifyInput } from "./verify/types.ts";
 import type { VerifyOutcome } from "./verify/index.ts";
 
 const settle = async () => {
@@ -311,4 +313,147 @@ test("if the interim scan fails while its final arrives, the final is read whole
   await settle();
   assert.equal(inputs.at(-1)?.fresh, final);
   session.close();
+});
+
+test("a sentence that only combines figures already heard goes on the earlier card and is not paid for again", async () => {
+  const said = (claim: string) => ({ quote: claim, claim, score: 0.9, kind: "cifra" as const });
+  const h = harness([
+    [said("Comprar es un 76% más caro."), said("Alquilar es un 45% más caro.")],
+    [said("Comprar es un 76% más caro y alquilar es un 45% más caro que antes.")],
+  ]);
+  try {
+    h.session.handle({ type: "text_input", seq: 1, text: "Comprar es un 76% más caro. Alquilar es un 45% más caro." });
+    await settle();
+    h.session.handle({ type: "text_input", seq: 2, text: "Comprar es un 76% más caro y alquilar es un 45% más caro que antes." });
+    await settle();
+    assert.equal(h.verified(), 2);
+    assert.equal(h.claims.size, 2);
+  } finally {
+    h.session.close();
+  }
+});
+
+test("reaching the session limit of automatic checks is said once, and the button still checks", async () => {
+  const before = config.maxVerifyPerSession;
+  config.maxVerifyPerSession = 1;
+  const notices: string[] = [];
+  let checked = 0;
+  const topics = ["paro", "IPC", "deuda"];
+  const session = new Session((msg) => { if (msg.type === "notice") notices.push(msg.text); }, {
+    detect: async ({ fresh }) => topics.filter((t) => fresh.includes(t))
+      .map((t, i) => ({ quote: `dato del ${t}`, claim: `El ${t} cambió un ${11 + i}% en 2025`, score: 0.9, kind: "cifra" as const })),
+    verify: async (): Promise<VerifyOutcome> => {
+      checked++;
+      return { label: "respaldado", summary: "ok", sources: [], verifier: "google" };
+    },
+  });
+  try {
+    session.handle({ type: "hello", mode: "auto" });
+    session.handle({ type: "text_input", seq: 1, text: "Un dato del paro, otro del IPC y otro de la deuda." });
+    await settle();
+    assert.equal(checked, 1);
+    assert.equal(notices.filter((n) => /Límite de 1 comprobaciones/.test(n)).length, 1);
+    session.handle({ type: "check_recent", windowMs: 60_000 });
+    await settle();
+    assert.equal(checked, 3);
+  } finally {
+    config.maxVerifyPerSession = before;
+    session.close();
+  }
+});
+
+/** A session whose detector and verifier calls are recorded, for a given broadcast date or none. */
+function dated(answers: DetectedClaim[][], today?: string) {
+  const detected: DetectInput[] = [];
+  const verified: VerifyInput[] = [];
+  const claims = new Map<string, Claim>();
+  const session = new Session(
+    (msg: ServerMsg) => {
+      if (msg.type === "claim") claims.set(msg.claim.id, msg.claim);
+    },
+    {
+      detect: async (input) => {
+        detected.push(input);
+        return answers.shift() ?? [];
+      },
+      verify: async (input): Promise<VerifyOutcome> => {
+        verified.push(input);
+        return { label: "respaldado", summary: "ok", sources: [], verifier: "google" };
+      },
+    },
+    today ? { today } : undefined,
+  );
+  session.handle({ type: "hello", mode: "auto" });
+  return { session, detected, verified, claims };
+}
+
+test("a session given a broadcast date passes it to the detector and the verifier, on every path", async () => {
+  const h = dated([[{ quote: "el paro bajó al 10 %", claim: "El paro bajó al 10 %", score: 0.9, kind: "cifra" }]], "2025-11-05");
+  h.session.handle({ type: "text_input", seq: 1, text: "El paro bajó al 10 % este año." });
+  await settle();
+  assert.equal(h.detected[0]?.today, "2025-11-05");
+  assert.equal(h.verified[0]?.today, "2025-11-05");
+  // The button with nothing detected asks the detector again: same date.
+  h.session.handle({ type: "reset" });
+  h.session.handle({ type: "text_input", seq: 2, text: "Y la inflación está en el 3 %." });
+  await settle();
+  h.session.handle({ type: "check_recent", windowMs: 60_000 });
+  await settle();
+  assert.ok(h.detected.length >= 3);
+  assert.ok(h.detected.every((d) => d.today === "2025-11-05"));
+  h.session.close();
+});
+
+test("a live session without a date uses the current day", async () => {
+  const h = dated([[{ quote: "el paro bajó al 10 %", claim: "El paro bajó al 10 %", score: 0.9, kind: "cifra" }]]);
+  h.session.handle({ type: "text_input", seq: 1, text: "El paro bajó al 10 % este año." });
+  await settle();
+  const now = new Date().toISOString().slice(0, 10);
+  assert.equal(h.detected[0]?.today, now);
+  assert.equal(h.verified[0]?.today, now);
+  h.session.close();
+});
+
+test("a clock date the detector wrote into a claim is taken out, and the claim is not checked twice", async () => {
+  const quote = "desde hoy el gobierno puede subir el salario mínimo por decreto";
+  const h = dated([
+    [{ quote, claim: "Desde la fecha de hoy, 14 de diciembre de 2026, el Gobierno puede subir el salario mínimo por decreto", score: 0.9, kind: "ley" }],
+    [{ quote: "el gobierno ya puede subir por decreto el salario mínimo", claim: "Desde hoy el Gobierno puede subir el salario mínimo por decreto", score: 0.9, kind: "ley" }],
+  ], "2026-12-14");
+  h.session.handle({ type: "text_input", seq: 1, text: "Desde hoy el Gobierno puede subir el salario mínimo por decreto." });
+  await settle();
+  h.session.handle({ type: "text_input", seq: 2, text: "O sea que el Gobierno ya puede subir por decreto el salario mínimo." });
+  await settle();
+  const cards = [...h.claims.values()];
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0]?.claim, "Desde hoy, el Gobierno puede subir el salario mínimo por decreto");
+  assert.equal(h.verified.length, 1);
+  assert.doesNotMatch(h.verified[0]?.claim ?? "", /14 de diciembre|2026/);
+  h.session.close();
+});
+
+test("a date somebody did say stays in the claim", async () => {
+  const claim = "La ley de vivienda entra en vigor el 14 de diciembre de 2026";
+  const h = dated([[{ quote: "la ley entra en vigor el 14 de diciembre", claim, score: 0.9, kind: "ley" }]], "2026-12-14");
+  h.session.handle({ type: "text_input", seq: 1, text: "La ley entra en vigor el 14 de diciembre." });
+  await settle();
+  assert.equal([...h.claims.values()][0]?.claim, claim);
+  assert.equal(h.verified[0]?.claim, claim);
+  h.session.close();
+});
+
+test("only today's date, unsaid in the quote and its context, is stripped from a claim", () => {
+  const today = "2026-12-14";
+  const heard = "el paro bajó al 10 % según la última EPA";
+  assert.equal(stripInjectedDate("A fecha de 14 de diciembre de 2026, el paro está en el 10 %", heard, today), "El paro está en el 10 %");
+  assert.equal(stripInjectedDate("El paro está en el 10 % (14/12/2026)", heard, today), "El paro está en el 10 %");
+  assert.equal(stripInjectedDate("El paro está en el 10 % a día 14 de diciembre de 2026.", heard, today), "El paro está en el 10 %.");
+  assert.equal(stripInjectedDate("Hoy, 14 de diciembre de 2026, el paro está en el 10 %", heard, today), "Hoy, el paro está en el 10 %");
+  assert.equal(stripInjectedDate("El paro está en el 10 % a 2026-12-14", heard, today), "El paro está en el 10 %");
+  // Another day, a day that was said (in figures or in words), or a malformed date leave the claim as it is.
+  assert.equal(stripInjectedDate("El 13 de diciembre de 2026 el paro estaba en el 10 %", heard, today), "El 13 de diciembre de 2026 el paro estaba en el 10 %");
+  assert.equal(stripInjectedDate("El paro bajó el 4 de diciembre de 2026", heard, today), "El paro bajó el 4 de diciembre de 2026");
+  assert.equal(stripInjectedDate("El 14 de diciembre de 2026 se votó la ley", "el catorce de diciembre se votó la ley", today), "El 14 de diciembre de 2026 se votó la ley");
+  assert.equal(stripInjectedDate("El 14 de diciembre de 2026 se votó la ley", "el 14/12 se votó", today), "El 14 de diciembre de 2026 se votó la ley");
+  assert.equal(stripInjectedDate("A 14 de diciembre de 2026 el paro está en el 10 %", heard, "14-12-2026"), "A 14 de diciembre de 2026 el paro está en el 10 %");
 });

@@ -32,7 +32,11 @@ wss.on("connection", (ws) => {
   const send = (msg: ServerMsg) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
   };
-  const session = new Session(send);
+  const session = new Session(
+    send,
+    undefined,
+    process.env.SESSION_TODAY ? { today: process.env.SESSION_TODAY } : undefined,
+  );
   ws.on("message", (data) => {
     let msg: ClientMsg;
     try {

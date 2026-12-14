@@ -2,6 +2,7 @@ import { ThinkingLevel, Type, type Schema } from "@google/genai";
 import type { ClaimKind } from "@fcl/shared";
 import { config } from "./config.ts";
 import { gemini, parseJsonObject } from "./gemini.ts";
+import { demoteHousekeeping, type Housekeeping } from "./housekeeping.ts";
 import { normalize, splitSentences } from "./text.ts";
 
 export interface DetectedClaim {
@@ -11,6 +12,8 @@ export interface DetectedClaim {
   kind: ClaimKind;
   /** 1-based position in DetectInput.checkedClaims of the claim this one repeats; undefined when it is new. */
   repeatOf?: number;
+  /** Set when the claim only runs the programme (introductions, broadcasters, clock, speaking time): see housekeeping.ts. */
+  housekeeping?: Housekeeping;
 }
 
 /** Falsifiability gate (adapted from careo). Only "falsable" goes on to verification. */
@@ -67,7 +70,7 @@ Tu tarea: sacar del FRAGMENTO NUEVO las afirmaciones comprobables, cada una por 
 
 Recorre todas las frases del fragmento en orden. Si una frase contiene dos hechos comprobables por separado, extrae dos afirmaciones. Si dos cifras expresan el mismo dato (por ejemplo, la subida en euros y en porcentaje), conserva ambas en una sola afirmación. Conserva un hecho que el hablante afirma explícitamente aunque vaya precedido de «creo que» o seguido de una opinión. «Esto ha sido un desastre, el presupuesto cayó un 10 %» contiene un dato comprobable. Distingue un recuerdo personal de un acto público comprobable, como haber presentado una denuncia o entrevistado a una persona en un programa público. Los actos públicos de quien habla cuentan aunque los diga en primera persona y de pasada: un viaje o una visita («la semana pasada estuve en Bruselas», «fui a Lorca tras el terremoto»), lo que dijo en un acto público («en el Congreso dije que no subiríamos el IVA»), lo que inauguró, firmó o votó.
 Lo que una persona pública dijo, criticó, pidió o hizo es comprobable (kind cita) aunque quien habla lo cuente para rebatirlo o se lo atribuya a su interlocutor: «como dice el gobernador del Banco de España, que los salarios tienen que subir» (el gobernador lo ha dicho) o «tú votaste en contra de la reforma laboral» (el entrevistado lo hizo). Se comprueba que lo dijo o hizo, no que tenga razón. Una afirmación rematada con «¿no?», «¿verdad?» o «¿eh?» sigue siendo una afirmación, no una pregunta. Una tendencia medible es comprobable aunque sea amplia («el precio de la vivienda sube en casi toda Europa»).
-Omite opiniones, deseos, preguntas, promesas, pronósticos, chistes, experiencias privadas y frases ininteligibles. Lee el texto anterior y posterior para distinguir un ejemplo o una medida anunciada de un hecho que ya ocurrió. «Un trabajador que cumpla X no pagará la cuota» al enumerar medidas futuras es una promesa; «el decreto aprobado establece que…» es una afirmación sobre el decreto. Si no hay nada comprobable, devuelve {"claims": []}.
+Omite opiniones, deseos, preguntas, promesas, pronósticos, chistes, experiencias privadas y frases ininteligibles. Omite también lo que solo organiza esta conversación (tiempo que queda, turnos, reglas, quién participa, orden de intervención, cadenas que la emiten, a qué hora empieza) y lo que alguien acaba de decir o hacer en ella («usted ha hablado de la vivienda», «X se suma a la condena», «no me ha contestado»): eso se oye, no se comprueba. Si al resumirlo se repite un dato («usted ha dicho que el paro bajó un 10 %»), el dato sí cuenta. Lee el texto anterior y posterior para distinguir un ejemplo o una medida anunciada de un hecho que ya ocurrió. «Un trabajador que cumpla X no pagará la cuota» al enumerar medidas futuras es una promesa; «el decreto aprobado establece que…» es una afirmación sobre el decreto. Si no hay nada comprobable, devuelve {"claims": []}.
 
 Para cada afirmación:
 - quote: el trozo del FRAGMENTO NUEVO donde se dice, copiado tal cual, carácter a carácter. Incluye toda la expresión que delimita el dato: población, tipo, unidad, periodo y excepciones si aparecen. Un programa comprobará que está. No metas en la cita otro hecho de la misma frase: «cuando entré en el ministerio en 2018 el paro estaba en el 16 % y ahora está en el 11 %» son dos afirmaciones con dos citas (el paro de 2018; el de ahora). Si el dato va unido a una petición o una propuesta («el déficit está en el 3 %, por eso pido más margen»), la afirmación y la cita son solo el dato.
@@ -90,7 +93,7 @@ MODO BOTÓN: alguien en la mesa ha pulsado "¿Es verdad?" porque duda de algo di
 Devuelve la afirmación falsable (o las dos) que más probablemente haya provocado la duda. Si de verdad solo hay opiniones o frases vagas, devuelve {"claims": []}.`;
 
 function buildPrompt({ context, fresh, following, today, checkedClaims }: DetectInput): string {
-  return `Fecha de hoy: ${today ?? new Date().toISOString().slice(0, 10)}
+  return `Fecha de hoy: ${today ?? new Date().toISOString().slice(0, 10)} (solo para entender «hoy», «este año» o «el mes pasado»; no la escribas en una afirmación si no se dijo)
 
 CONTEXTO (solo para entender referencias; no saques afirmaciones de aquí):
 ${context.trim() || "(vacío)"}
@@ -103,6 +106,50 @@ ${fresh.trim()}
 
 TEXTO POSTERIOR PROVISIONAL (solo aclara el alcance, las correcciones o si se trata de una propuesta; no extraigas afirmaciones ni citas de aquí):
 ${following?.trim() || "(vacío)"}`;
+}
+
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** Ways to write one day: «14 de diciembre (de 2026)», «el 14 de diciembre», «14/12/2026», «2026-12-14». */
+function dayPattern(today: string): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
+  if (!m || !month) return undefined;
+  const [, y, mo, d] = m as unknown as [string, string, string, string];
+  const day = String(Number(d));
+  return `(?:(?:el|d[ií]a|del) )?0?${day} de ${month}(?:,? (?:de|del) ${y})?`
+    + `|0?${day}[/.-]0?${Number(mo)}(?:[/.-](?:${y}|${y.slice(2)}))?|${y}-${mo}-${d}`;
+}
+
+/**
+ * The detector is told today's date so it can resolve «hoy» or «este año», and it sometimes writes that date into the
+ * claim («desde la fecha de hoy, 14 de diciembre de 2026, …») although nobody said it. Such a claim is checked
+ * against the wrong day and is not recognized as a repetition. When neither the quote nor its context mention that
+ * day, the code takes it out again; a claim that cites a date somebody did say is left alone.
+ */
+export function stripInjectedDate(claim: string, heard: string, today: string): string {
+  const day = dayPattern(today);
+  if (!day) return claim;
+  const date = `(?<![\\p{L}\\p{N}])(?:${day})(?![\\p{N}])`;
+  const said = new RegExp(date, "iu");
+  if (!said.test(claim) || said.test(heard) || said.test(normalize(heard))) return claim;
+  const out = claim
+    // «desde la fecha de hoy, 14 de diciembre de 2026» → «desde hoy»
+    .replace(new RegExp(`(?:la fecha de |el d[ií]a de )?hoy,?\\s*\\(?${date}\\)?`, "giu"), "hoy")
+    // «a fecha de 14 de diciembre de 2026», «a día 14 de diciembre», «(14/12/2026)», «, el 14 de diciembre de 2026,»
+    .replace(new RegExp(
+      `\\s*,?\\s*\\(?(?:(?:a|con|en|hasta|desde) (?:la )?fecha (?:de |del )?|a d[ií]a (?:de )?|(?:a|en|hasta|desde) )?${date}\\)?(?=[\\s,.;:)]|$)`,
+      "giu",
+    ), "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s+([,.;:])/g, "$1")
+    .replace(/,\s*(?=[,.;:]|$)/g, "")
+    .replace(/^[\s,]+/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!out) return claim;
+  const capital = claim.charAt(0) !== claim.charAt(0).toLocaleLowerCase("es");
+  return capital ? out.charAt(0).toLocaleUpperCase("es") + out.slice(1) : out;
 }
 
 // ------------------------------------------------------------------ per-sentence mode
@@ -148,7 +195,7 @@ const SENTENCE_SCHEMA: Schema = {
 const SENTENCE_NOTE = `
 
 MODO FRASE A FRASE. El FRAGMENTO NUEVO viene partido en frases numeradas [1], [2]… Devuelve una entrada por CADA frase, en orden, sin saltarte ninguna:
-- tipo: hecho si quien habla afirma como cierto al menos un hecho o una cifra (aunque vaya mezclado con opinión, aunque sea fácil de confirmar o parezca poco importante: un viaje, una reunión, una petición, un cargo, una medida en vigor, una comparación como «más que nunca» o «el doble», lo que una persona pública dijo o criticó aunque se cuente para rebatirlo). Una frase rematada con «¿no?» o «¿verdad?» que afirma algo es hecho, no pregunta. opinion, promesa, pregunta, hipotesis (ejemplo o supuesto) o relleno en otro caso.
+- tipo: hecho si quien habla afirma como cierto al menos un hecho o una cifra (aunque vaya mezclado con opinión, aunque sea fácil de confirmar o parezca poco importante: un viaje, una reunión, una petición, un cargo, una medida en vigor, una comparación como «más que nunca» o «el doble», lo que una persona pública dijo o criticó aunque se cuente para rebatirlo). Una frase rematada con «¿no?» o «¿verdad?» que afirma algo es hecho, no pregunta. opinion, promesa, pregunta, hipotesis (ejemplo o supuesto) o relleno en otro caso. Organizar la conversación (tiempos, turnos, quién habla) o contar lo que alguien acaba de decir en ella es relleno.
 - afirmaciones: solo si tipo es hecho; una por hecho comprobable de esa frase (normalmente una, como mucho tres). quote es un trozo literal de esa misma frase. Las reglas de claim, gate, score y kind son las de arriba.
 Las afirmaciones del entrevistador cuentan igual que las del entrevistado.`;
 
@@ -194,7 +241,7 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
       });
     }
   }
-  return out;
+  return demoteAutomatic(out, input);
 }
 
 export async function detectClaims(input: DetectInput, signal?: AbortSignal): Promise<DetectedClaim[]> {
@@ -221,7 +268,7 @@ Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes 
     },
   });
   const parsed = parseJsonObject<{ claims?: RawClaim[] }>(res.text ?? "");
-  return (parsed?.claims ?? [])
+  const found: DetectedClaim[] = (parsed?.claims ?? [])
     .filter((c) => typeof c.claim === "string" && c.claim.trim().length > 0 && c.gate === "falsable")
     .map((c) => {
       const quote = String(c.quote ?? "").trim();
@@ -237,6 +284,16 @@ Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes 
       };
     })
     .slice(0, maxClaims);
+  return demoteAutomatic(found, input);
+}
+
+/**
+ * The prompt asks to skip what only runs the programme, but the model still scores it as a concrete fact. On the
+ * automatic path such a claim stays a candidate below the automatic threshold, so the button can still check it.
+ */
+function demoteAutomatic(found: DetectedClaim[], input: DetectInput): DetectedClaim[] {
+  if (input.forced) return found;
+  return demoteHousekeeping(found, input.fresh, { button: config.buttonThreshold, detect: config.detectThreshold });
 }
 
 type RawClaim = Partial<Omit<DetectedClaim, "repeatOf">> & { gate?: string; repite?: number };

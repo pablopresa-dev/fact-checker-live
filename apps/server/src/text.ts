@@ -1,4 +1,4 @@
-/** Text helpers: normalization, near-duplicate detection, literal-quote checks. Pure functions, unit-tested. */
+﻿/** Text helpers: normalization, near-duplicate detection, literal-quote checks. Pure functions, unit-tested. */
 
 const STOPWORDS = new Set(
   (
@@ -10,9 +10,28 @@ export function stripAccents(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Lowercase, no accents, numbers kept ("3,5" and "3.5" both become "3.5"), punctuation removed. */
+// Live transcription writes the same number as a word or in digits from one pass to the next
+// ("cuatro años" while speaking, "4 años" in the final). "Un", "uno" and "una" stay words: they are usually articles.
+const UNIT_WORDS = ["dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"];
+const NUMBER_WORDS: Record<string, number> = {
+  ...Object.fromEntries(UNIT_WORDS.map((w, i) => [w, i + 2])),
+  diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17,
+  dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21,
+  ...Object.fromEntries(UNIT_WORDS.map((w, i) => ["veinti" + w, 22 + i])),
+  treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100,
+};
+const TENS_AND_UNIT = /\b(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa) y (un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b/g;
+const NUMBER_WORD = new RegExp(`\\b(${Object.keys(NUMBER_WORDS).join("|")})\\b`, "g");
+
+function numberWordsToDigits(s: string): string {
+  return s
+    .replace(TENS_AND_UNIT, (_, tens: string, unit: string) => String(NUMBER_WORDS[tens]! + (NUMBER_WORDS[unit] ?? 1)))
+    .replace(NUMBER_WORD, (w) => String(NUMBER_WORDS[w]));
+}
+
+/** Lowercase, no accents, numbers kept ("3,5" and "3.5" both become "3.5", "cuatro" becomes "4"), punctuation removed. */
 export function normalize(s: string): string {
-  return stripAccents(s.toLowerCase())
+  return numberWordsToDigits(stripAccents(s.toLowerCase()))
     .replace(/(\d)[.,](\d)/g, "$1.$2")
     .replace(/[^\p{L}\p{N}.%\s]/gu, " ")
     .replace(/(?<!\d)\.|\.(?!\d)/g, " ")
@@ -72,13 +91,229 @@ export function conflictingDetails(a: string, b: string): boolean {
   const ma = x.match(MONTH), mb = y.match(MONTH);
   if (ma && mb && ma.sort().join("|") !== mb.sort().join("|")) return true;
   const left = names(a), right = names(b);
-  return [...left].some((n) => !right.has(n)) && [...right].some((n) => !left.has(n));
+  // "Mari Carmen" and "María Carmen" are the same person heard twice.
+  const known = (set: Set<string>, n: string) =>
+    set.has(n) || [...set].some((m) => Math.min(m.length, n.length) >= 4 && (m.startsWith(n) || n.startsWith(m)));
+  return [...left].some((n) => !known(right, n)) && [...right].some((n) => !known(left, n));
+}
+
+const SPAN = /^(?:anos?|mes|meses|dias?|semanas?|horas?|minutos?|segundos?|decadas?|veces|ocasiones)$/;
+const LABEL_BEFORE = /\b(?:articulo|pagina|antena|canal|numero|n)$/;
+const MAGNITUDE = /^(?:mil|miles|millon|millones|billon|billones)$/;
+
+/**
+ * Figures that identify a fact, with their unit: "76%", "112.000 millones", "3.5 millones". Not a year, a period
+ * ("ocho años"), a label ("artículo 47", "Antena 3") or a bare number under 10, which names too many things.
+ */
+export function figures(s: string): string[] {
+  const text = normalize(s)
+    .replace(/ por ciento\b/g, "%")
+    .replace(/\b(\d+) (mil|millones|billones) y medio\b/g, "$1.5 $2");
+  const out: string[] = [];
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%)?(?: ([\p{L}]+))?/gu)) {
+    const [, n, pct, next] = m;
+    const before = text.slice(0, m.index).trimEnd();
+    const scale = next && MAGNITUDE.test(next) ? " " + next.replace(/^millon$/, "millones").replace(/^miles$/, "mil") : "";
+    if (/^(?:19|20)\d\d$/.test(n!) && !pct && !scale) continue;
+    if (next && SPAN.test(next)) continue;
+    if (LABEL_BEFORE.test(before)) continue;
+    if (!pct && !scale && !n!.includes(".") && Number(n) < 10) continue;
+    out.push(n + (pct ? "%" : scale));
+  }
+  return out;
+}
+
+/** Word stems without figures or their scale, so "ocupas" and "ocupaciones" meet. */
+function stems(s: string): Set<string> {
+  return new Set(
+    [...contentTokens(s)].filter((t) => !/\d/.test(t) && !MAGNITUDE.test(t) && t !== "medio").map((t) => t.slice(0, 5)),
+  );
+}
+
+// Direction of change, whatever the tense: "subió", "ha subido", "suba"; "cayó", "ha caído", "bajaba".
+const RISE = /^(?:sub(?:e|i|a|ir)|aument|crec|increm|ascend|encarec|dispar)/;
+const FALL = /^(?:baj|dismin|cay|caid|cae|reduj|reduc|descend|abarat|desplom)/;
+const PREPOSITION = /^(?:en|de|del|desde|a|al|para|hacia)$/;
+const ARTICLE = /^(?:el|la|los|las)$/;
+
+/** A word of a claim as it bears on the fact: direction verbs collapse to one sign, numbers stay out. */
+interface Word {
+  key: string;
+  content: boolean;
+  name: boolean;
+}
+
+function words(s: string): Word[] {
+  const proper = names(s);
+  return normalize(s.replace(/\s+por ciento\b/gi, "%"))
+    .split(" ")
+    .filter(Boolean)
+    .map((t) => {
+      const content = t.length > 1 && !STOPWORDS.has(t) && !/\d/.test(t) && !MAGNITUDE.test(t) && t !== "medio";
+      const key = RISE.test(t) ? "+" : FALL.test(t) ? "-" : t;
+      return { key, content, name: proper.has(t) };
+    });
+}
+
+/** Same word in another form: "vivienda" and "viviendas", "ocupas" and "ocupaciones". */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return i >= 5;
+}
+
+function directions(list: Word[]): Set<string> {
+  return new Set(list.filter((w) => w.key === "+" || w.key === "-").map((w) => w.key));
+}
+
+/** Rose in one and fell in the other. Mixed sentences ("subió aquí mientras bajaba allí") say nothing on their own. */
+function oppositeDirection(a: Word[], b: Word[]): boolean {
+  const x = directions(a), y = directions(b);
+  return x.size === 1 && y.size === 1 && [...x][0] !== [...y][0];
+}
+
+/**
+ * Words only one claim has, when they change the fact rather than the wording. Up to `swaps` words swapped in an
+ * otherwise equal claim ("el precio del alquiler" for "el precio del gas", "siempre" for "en cuatro ocasiones") change
+ * what is claimed; more differences on both sides are a paraphrase. Names are left to conflictingDetails. Words only
+ * one side adds change it when they narrow a shared word ("el paro juvenil") or bring a place ("en Valencia"); a
+ * speaker's name or a "que antes" does not.
+ */
+function changedWording(a: string, b: string, swaps: number): boolean {
+  const wa = words(a), wb = words(b);
+  const only = (mine: Word[], other: Word[]) =>
+    mine.map((w, i) => ({ w, i })).filter(({ w }) => w.content && !other.some((o) => o.content && sameWord(w.key, o.key)));
+  const ua = only(wa, wb), ub = only(wb, wa);
+  const sa = ua.filter(({ w }) => !w.name).length, sb = ub.filter(({ w }) => !w.name).length;
+  if (sa && sb) return sa <= swaps && sb <= swaps;
+  if (ua.length && ub.length) return false;
+  const [extra, list, other] = ua.length ? [ua, wa, wb] : [ub, wb, wa];
+  const shared = (w: Word | undefined) => !!w?.content && other.some((o) => o.content && sameWord(w.key, o.key));
+  return extra.some(({ w, i }) => {
+    if (shared(list[i - 1])) return true;
+    const before = ARTICLE.test(list[i - 1]?.key ?? "") ? list[i - 2] : list[i - 1];
+    return w.name && PREPOSITION.test(before?.key ?? "");
+  });
+}
+
+/** What each number is a number of: "%", "millones|euros", "|viviendas". Years and lone numbers have nothing. */
+function units(s: string): Map<string, string[]> {
+  const list = normalize(s.replace(/\s+por ciento\b/gi, "%")).split(" ").filter(Boolean);
+  const out = new Map<string, string[]>();
+  list.forEach((t, i) => {
+    const m = /^(\d+(?:\.\d+)?)(%)?$/.exec(t);
+    if (!m) return;
+    const [, n, pct] = m;
+    let unit: string | undefined, scale = "";
+    if (pct || list[i + 1] === "%") unit = "%";
+    else {
+      if (/^(?:19|20)\d\d$/.test(n!)) return;
+      for (let k = i + 1; k < list.length && k <= i + 4; k++) {
+        const next = list[k]!;
+        if (/\d/.test(next)) break;
+        if (MAGNITUDE.test(next)) scale = next.replace(/^millon$/, "millones").replace(/^miles$/, "mil");
+        else if (!STOPWORDS.has(next)) {
+          unit = next;
+          break;
+        }
+      }
+    }
+    if (unit || scale) out.set(n!, [...(out.get(n!) ?? []), `${scale}|${unit ?? ""}`]);
+  });
+  return out;
+}
+
+/** The same number of something else: euros or dollars, millions or thousands, a percentage or points. */
+function changedUnits(a: string, b: string): boolean {
+  const ua = units(a), ub = units(b);
+  const fits = (x: string, y: string) => {
+    const [sx, nx] = x.split("|"), [sy, ny] = y.split("|");
+    return (!sx || !sy || sx === sy) && (!nx || !ny || sameWord(nx, ny));
+  };
+  for (const [n, list] of ua) {
+    const other = ub.get(n);
+    if (other && !list.some((x) => other.some((y) => fits(x, y)))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether two claims state different facts, so one cannot take the other's verdict: changed negation, direction,
+ * figures, months, names or units (conflictingDetails and changedUnits) and, unless `swaps` is 0, a changed subject,
+ * subgroup, place or quantifier (changedWording). A detector that already judged two claims the same allows 1 swapped
+ * word; 0 is for two quotes of the same speech, where one misheard word must not split a card.
+ */
+export function differentFacts(a: string, b: string, swaps = 2): boolean {
+  if (conflictingDetails(a, b) || changedUnits(a, b) || oppositeDirection(words(a), words(b))) return true;
+  return swaps > 0 && normalize(a) !== normalize(b) && changedWording(a, b, swaps);
+}
+
+/** A combined claim in its parts: "comprar es un 76 % más caro", "alquilar un 45 %". Commas inside numbers stay. */
+function clauses(s: string): string[] {
+  return s
+    .split(/[;:]\s*|,\s+|\s+(?:y|e|mientras(?: que)?|pero|aunque|frente a)\s+(?!medio\b|(?:un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b)/i)
+    .map((c) => c?.trim())
+    .filter((c): c is string => !!c);
+}
+
+/** The part of a combined claim that carries a figure, with the parts that carry none (the shared place or time). */
+function clauseOf(claim: string, figure: string): string {
+  const parts = clauses(claim);
+  const own = parts.find((p) => figures(p).includes(figure));
+  if (!own) return claim;
+  return [own, ...parts.filter((p) => p !== own && numbersIn(p).length === 0)].join(", ");
+}
+
+/** The stretch of a quote around a number, so "subió aquí mientras bajaba allí" is read one part at a time. */
+function quoteAround(quote: string, figure: string): string {
+  const n = figure.split(/[ %]/)[0]!;
+  return clauses(quote).find((p) => numbersIn(p).includes(n)) ?? quote;
+}
+
+/** Share of a clause's words that the earlier claim also has. */
+function overlap(clause: string, earlier: string): number {
+  const mine = words(clause).filter((w) => w.content);
+  const theirs = words(earlier).filter((w) => w.content);
+  if (!mine.length) return 0;
+  return mine.filter((w) => theirs.some((o) => sameWord(w.key, o.key))).length / mine.length;
+}
+
+/**
+ * A claim that only restates figures already detected, one or several at once ("comprar es un 76 % más caro y
+ * alquilar un 45 %" after both were heard), repeats the earliest of those claims. Each figure is read in its own part
+ * of the claim, which must state the same fact as the earlier claim (differentFacts) and share most of its words with
+ * it; every other number in the claim ("11 veces más", a year) must also have been heard in those claims.
+ */
+export function coveringClaim<T extends { claim: string; quote: string }>(claim: string, quote: string, earlier: T[]): T | undefined {
+  const own = figures(claim);
+  if (!own.length) return undefined;
+  const mine = stems(claim);
+  const used: T[] = [];
+  for (const f of own) {
+    const clause = clauseOf(claim, f);
+    const said = quoteAround(quote, f);
+    const by = earlier.find((e) => {
+      if (!figures(e.claim).includes(f) || differentFacts(clause, e.claim)) return false;
+      const heard = quoteAround(e.quote, f);
+      if (negative(said) !== negative(heard) || oppositeDirection(words(said), words(heard))) return false;
+      let common = 0;
+      for (const s of stems(e.claim)) if (mine.has(s)) common++;
+      return common >= 2 && overlap(clause, e.claim) >= 0.5;
+    });
+    if (!by) return undefined;
+    used.push(by);
+  }
+  const heard = new Set(used.flatMap((e) => numbersIn(e.claim)));
+  if (!numbersIn(claim).every((n) => heard.has(n))) return undefined;
+  return used[0];
 }
 
 /** Similar wording alone is not sufficient if a fact has changed. */
 export function isSameClaim(a: string, b: string, sameQuote = false): boolean {
   const j = jaccard(contentTokens(a), contentTokens(b));
-  if (j < (sameQuote ? 0.3 : 0.4) || conflictingDetails(a, b)) return false;
+  if (j < (sameQuote ? 0.3 : 0.4) || differentFacts(a, b, sameQuote ? 0 : 2)) return false;
   if (j >= 0.6 || sameQuote) return true;
   const na = numbersIn(a);
   return na.length > 0 && na.join("|") === numbersIn(b).join("|");
@@ -164,8 +399,8 @@ export function correctedQuote(quote: string, final: string): boolean {
  * Whether the detector's "this repeats claim N" is plausible: different figures, or no shared content at all,
  * mean the claim is new and must be checked on its own.
  */
-export function couldBeSameClaim(a: string, b: string): boolean {
-  return jaccard(contentTokens(a), contentTokens(b)) >= 0.2 && !conflictingDetails(a, b);
+export function couldBeSameClaim(a: string, b: string, sameQuote = false): boolean {
+  return jaccard(contentTokens(a), contentTokens(b)) >= 0.2 && !differentFacts(a, b, sameQuote ? 0 : 1);
 }
 
 /**

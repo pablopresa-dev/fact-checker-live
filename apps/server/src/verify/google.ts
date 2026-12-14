@@ -19,7 +19,11 @@ Mójate cuando los datos sean claros:
 - verdadero: el núcleo y los detalles coinciden con las fuentes. Una cifra redondeada cuenta como igual si quien habla aproxima («unos», «casi», «más de», «sobre») o el redondeo es natural (10,4 % ≈ «un 10 %»). Las proporciones dichas de palabra («duplicar», «la mitad», «el triple») también son aproximaciones: pasar de 40 a 78 es duplicar. Si el periodo es impreciso («estos años», «ahora»), júzgalo con el periodo reciente que encaja, no con toda la historia.
 - falso: el núcleo es falso: no ocurrió, ocurrió lo contrario, la cifra está en otro orden de magnitud o se aleja más de un 25 % del dato comparable, o lo que se dice de «todos», «nunca» o «siempre» no se cumple para una parte importante.
 - debatible: el núcleo es cierto pero falla un detalle: una cifra que se aleja poco (4 % frente a 4,2 %), otro puesto en una clasificación o un puesto que cambia según se mida (en euros o en % del PIB), el motivo o las palabras de una crítica, o dos cifras que no salen de la misma base. También si fuentes fiables discrepan sobre el mismo dato. El perfil editorial por sí solo no demuestra respaldo ni refutación.
+  Es debatible, no verdadero ni falso, cuando el resultado depende de la elección: del año o el periodo, de la métrica o del denominador (una clasificación que cambia entre % del PIB, euros absolutos o euros por habitante; una cifra que solo se cumple en un año concreto). Entonces marca DETALLES: segun_medida. También es debatible si el núcleo es cierto pero lleva un extremo más lejos de lo que dicen los datos («el que más», «nunca», «todos» cuando solo vale para parte) o falla un detalle relevante. En la explicación di qué parte coincide y qué matiz falla.
+  Reserva verdadero para coincidencias sólidas con cualquier medida razonable y falso para un núcleo claramente falso.
 - sin_datos: no hay fuentes fiables sobre ese dato concreto. Que no encuentres respaldo no es una contradicción.
+Un supuesto o un ejemplo ilustrativo («si te suben un tanto por ciento…», «supongamos que…», «imagina que…») que no afirma un dato histórico ni una norma real no se comprueba: ALCANCE: no_coincide y VEREDICTO: sin_datos, nunca falso, aunque las cuentas del ejemplo no salgan con datos reales.
+Una afirmación que solo describe lo que alguien dijo, mencionó o planteó en esta conversación («el hablante hace referencia a…», «el entrevistado menciona…») no afirma ningún dato: ALCANCE: no_coincide y VEREDICTO: sin_datos.
 Si la afirmación es que alguien dijo, criticó, pidió o votó algo, comprueba que lo hizo (declaraciones, entrevistas, redes, actas), no si tenía razón: el núcleo es que lo dijo o lo hizo; el motivo y las palabras exactas son detalles, y una paráfrasis fiel de lo que dijo cuenta como DETALLES: exactos. Una clasificación entre comunidades o países se compara con la medida habitual (% del PIB, por habitante); una tendencia sin medida («los precios suben», «más empleo que nunca») se juzga en euros corrientes, salvo que la frase pida otra. Antes de dar por falsa una cifra de recaudación, gasto o deuda, compárala con las bases habituales (Estado o todas las administraciones, con o sin cotizaciones): si encaja con una de ellas, es debatible.
 Lo que quien habla dice en esta conversación no es prueba de sí mismo. Las noticias que recogen esta entrevista o debate («X afirmó en la entrevista que…», «X negó ante…») no confirman ni desmienten lo que dice. Si de lo que el hablante cuenta de sí mismo solo hay sus propias declaraciones, NUCLEO: dudoso. Si la reformulación dice que el hablante afirma o niega algo, comprueba lo que afirma o niega, no que lo dijo. Una promesa o un plan de quien habla («bajaremos el IVA», «vamos a construir») no se comprueba, ni si se cumplirá ni que lo haya propuesto, salvo que la frase diga expresamente que la propuesta existe.
 
@@ -27,7 +31,7 @@ Antes de emitir el veredicto indica si la cita expresa realmente lo que se busca
 Responde en exactamente siete líneas, sin markdown ni texto extra:
 ALCANCE: coincide | no_coincide
 NUCLEO: cierto | falso | dudoso
-DETALLES: exactos | inexactos | no_aplica
+DETALLES: exactos | inexactos | segun_medida | no_aplica
 VEREDICTO: verdadero | falso | debatible | sin_datos
 RESUMEN: <titular directo en español de máximo 20 palabras con el dato principal>
 EXPLICACION: <2-3 frases breves comparando las cifras o hechos concretos (por ejemplo: dato A vs dato B con fechas), mencionando qué coinciden o discrepan las fuentes y cerrando por qué se concluye ese veredicto; máximo 55 palabras>
@@ -45,7 +49,8 @@ export function verifierRequest(input: VerifyInput, searchEngine = "Google"): st
 }
 
 export type Core = "cierto" | "falso" | "dudoso";
-export type Details = "exactos" | "inexactos" | "no_aplica";
+/** segun_medida: the answer changes with the period, the metric or the denominator chosen. */
+export type Details = "exactos" | "inexactos" | "segun_medida" | "no_aplica";
 
 export function parseGoogleVerdict(text: string): {
   label: Label;
@@ -59,7 +64,8 @@ export function parseGoogleVerdict(text: string): {
   const fields = text.replace(/\*\*|__/g, "");
   const scopeMatches = /^\s*ALCANCE\s*:\s*coincide\s*$/im.test(fields);
   const core = fields.match(/^\s*N[UÚ]CLEO\s*:\s*(cierto|falso|dudoso)\b/im)?.[1]?.toLowerCase() as Core | undefined;
-  const details = fields.match(/^\s*DETALLES\s*:\s*(exactos|inexactos|no_aplica)\b/im)?.[1]?.toLowerCase() as Details | undefined;
+  const details = fields.match(/^\s*DETALLES\s*:\s*(exactos|inexactos|no_aplica|seg[uú]n[_ ]medida)(?![\p{L}_])/imu)?.[1]
+    ?.toLowerCase().replace("ú", "u").replace(" ", "_") as Details | undefined;
   const verdictMatch = fields.match(/VEREDICTO\s*:\s*([^\r\n]+)/i);
   const summaryMatch = fields.match(/RESUMEN\s*:\s*([^\r\n]+)/i);
   const explanationMatch = fields.match(/EXPLICACI[OÓ]N\s*:\s*([^\r\n]+)/i);
@@ -88,16 +94,19 @@ export function parseGoogleVerdict(text: string): {
 /**
  * Keeps the label consistent with the model's own reading of the core and the details. "Falso" needs a false core:
  * a true core with a wrong detail (2 % for 2,1 %, the third for the fourth, the wrong reason) is "en parte", and an
- * unclear core is no label. "Verdadero" needs a true core and no wrong detail.
+ * unclear core is no label. "Verdadero" needs a true core and no wrong detail. A claim whose answer depends on the
+ * period, the metric or the denominator chosen (a ranking by % of GDP, in euros or per head) is "en parte", unless the
+ * core is false under every measure.
  */
 export function reconcileVerdict(label: Label, core?: Core, details?: Details): Label {
   if (label === "contradicho") {
     if (core === "cierto") return "en_parte";
     if (core === "dudoso") return "sin_datos";
+    if (details === "segun_medida" && core !== "falso") return "en_parte";
   }
   if (label === "respaldado") {
     if (core === "falso" || core === "dudoso") return "sin_datos";
-    if (details === "inexactos") return "en_parte";
+    if (details === "inexactos" || details === "segun_medida") return "en_parte";
   }
   return label;
 }

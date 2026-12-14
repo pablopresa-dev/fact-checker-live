@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { Claim, ClientMsg, Mode, ServerMsg } from "@fcl/shared";
 import { config, publicConfig } from "./config.ts";
-import { detectClaims, type DetectedClaim } from "./detector.ts";
+import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
   completedInterimText,
   conflictingDetails,
   correctedQuote,
   couldBeSameClaim,
+  coveringClaim,
   isSameClaim,
   normalize,
   sameUtterance,
@@ -37,6 +38,14 @@ interface DetectMeta {
 export interface SessionDeps {
   detect: typeof detectClaims;
   verify: typeof verify;
+}
+
+export interface SessionOptions {
+  /**
+   * The day the conversation took place (YYYY-MM-DD), for the detector and the verifier. Offline replays pass the
+   * broadcast date; a live session leaves it out and uses the current date at each call.
+   */
+  today?: string;
 }
 
 const DEDUPE_WINDOW_MS = 15 * 60_000;
@@ -96,6 +105,7 @@ export class Session {
   private detectTimeouts = 0;
   private claims = new Map<string, Claim>();
   private readonly verificationContext = new WeakMap<Claim, string>();
+  private sessionCapNoticed = false;
   /** Automatic-check budget: refills at maxVerifyPerMin a minute and saves up to verifyBurst for bursts. */
   private verifyTokens = verifyCapacity();
   private verifyTokensAt = Date.now();
@@ -112,7 +122,24 @@ export class Session {
   constructor(
     private readonly send: (msg: ServerMsg) => void,
     private readonly deps: SessionDeps = { detect: detectClaims, verify },
+    private readonly options: SessionOptions = {},
   ) {}
+
+  /** The session's date: the one given, or today's (read at each call, so a live session can cross midnight). */
+  private today(): string {
+    return this.options.today ?? new Date().toISOString().slice(0, 10);
+  }
+
+  /** Calls the detector with the session's date and takes out a date the model wrote into a claim but nobody said. */
+  private async detect(input: DetectInput, signal: AbortSignal): Promise<DetectedClaim[]> {
+    const today = this.today();
+    const found = await this.deps.detect({ ...input, today }, signal);
+    const heard = [input.context, input.fresh, input.following].filter(Boolean).join(" ");
+    return found.map((d) => {
+      const claim = stripInjectedDate(d.claim, `${heard} ${d.quote}`, today);
+      return claim === d.claim ? d : { ...d, claim };
+    });
+  }
 
   handle(msg: ClientMsg): void {
     switch (msg.type) {
@@ -161,6 +188,7 @@ export class Session {
     const previous = this.segments.at(-1)?.seq ?? -1;
     for (const c of this.claims.values()) {
       if (!c.speculative || c.segSeq <= previous || c.segSeq >= seq || !correctedQuote(c.quote, clean)) continue;
+      scanned = 0;
       // An earlier partial transcript may already have a card. Withdraw it and
       // prevent a queued or late verification from bringing that card back.
       this.claims.delete(c.id);
@@ -169,7 +197,6 @@ export class Session {
       this.emit({ ...c, status: "skipped", surface: false, sources: [], label: undefined,
         summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined,
         note: "La transcripción definitiva corrigió esta frase." });
-      scanned = 0;
     }
     this.segments.push({ seq, text: clean, at: Date.now(), scanned });
     if (this.segments.length > MAX_SEGMENTS) this.segments.splice(0, this.segments.length - MAX_SEGMENTS);
@@ -288,7 +315,7 @@ export class Session {
     this.speculativeInFlight = interim?.text ?? "";
     try {
       const found = await withDeadline(DETECT_TIMEOUT_MS, this.abort.signal, (signal) =>
-        this.deps.detect({ context, fresh: freshText, following, checkedClaims }, signal),
+        this.detect({ context, fresh: freshText, following, checkedClaims }, signal),
       );
       const detectMs = Date.now() - t0;
       this.outOfCreditNoticed = false;
@@ -307,7 +334,9 @@ export class Session {
         }
         const meta: DetectMeta = { trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
-        if (repeated && this.claims.has(repeated.id) && couldBeSameClaim(repeated.claim, d.claim)
+        // The hint is the detector's guess: a claim with a changed subject, place or unit is checked on its own.
+        const sameQuote = normalize(d.quote).length >= 24 && normalize(d.quote) === normalize(repeated?.quote ?? "");
+        if (repeated && this.claims.has(repeated.id) && couldBeSameClaim(repeated.claim, d.claim, sameQuote)
           && !conflictingDetails(repeated.quote, d.quote)) {
           this.noteRepeat(repeated, d, meta);
           continue;
@@ -359,9 +388,12 @@ export class Session {
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
       return isSameClaim(c.claim, d.claim, sameQuote) && !conflictingDetails(c.quote, d.quote);
     });
-    if (dup) {
-      this.noteRepeat(dup, d, meta);
-      return dup;
+    // "Comprar es un 76 % más caro y alquilar un 45 %" after both figures were already heard: nothing new to check.
+    const covering = dup ?? (meta.trigger === "button" ? undefined : coveringClaim(d.claim, d.quote,
+      [...this.claims.values()].filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS)));
+    if (covering) {
+      this.noteRepeat(covering, d, meta);
+      return covering;
     }
 
     const claim: Claim = {
@@ -454,6 +486,11 @@ export class Session {
       if (this.verifyTotal >= config.maxVerifyPerSession) {
         next.note = "Sin comprobar: límite de comprobaciones de la sesión. Pulsa el botón para comprobarla.";
         this.emit(next);
+        if (!this.sessionCapNoticed) {
+          // Otherwise the session just goes quiet and looks broken.
+          this.sessionCapNoticed = true;
+          this.send({ type: "notice", level: "warn", text: `Límite de ${config.maxVerifyPerSession} comprobaciones automáticas de esta sesión alcanzado. Sigo detectando; el botón sigue comprobando.` });
+        }
         continue;
       }
       this.startVerify(next);
@@ -508,7 +545,7 @@ export class Session {
   private async runVerify(claim: Claim): Promise<void> {
     const t0 = Date.now();
     try {
-      const input = { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim) };
+      const input = { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today() };
       const r = await withDeadline(VERIFY_TIMEOUT_MS, this.abort.signal, (signal) => this.deps.verify(input, signal));
       if (!this.claims.has(claim.id)) return;
       claim.status = "done";
@@ -573,7 +610,7 @@ export class Session {
     const t0 = Date.now();
     try {
       const found = await withDeadline(DETECT_TIMEOUT_MS, this.abort.signal, (signal) =>
-        this.deps.detect({ context: "", fresh: text, forced: true }, signal),
+        this.detect({ context: "", fresh: text, forced: true }, signal),
       );
       const detectMs = Date.now() - t0;
       const made = found

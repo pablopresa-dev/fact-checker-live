@@ -1,4 +1,5 @@
 import { GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, type Session } from "@google/genai";
+import { SpeechPauses } from "./pauses";
 
 /**
  * Streams microphone audio straight from the browser to Gemini Transcribe Live, with a single-use
@@ -10,7 +11,30 @@ import { GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, type Sessi
 const ROTATE_MS = 9 * 60_000;
 const DRAIN_MS = 5_000;
 const MAX_DRAIN_MS = 30_000;
+/**
+ * In a debate nobody stops talking, so the Live model never closes the utterance on its own. Its text
+ * then falls further behind the longer the utterance runs: in a replayed TV debate it kept pace for
+ * about two minutes and then lost about 20 s per minute, until the 9-minute rotation (up to 2.5 min
+ * late). Close the utterance by switching to a fresh session at the first short pause after
+ * LONG_UTTERANCE_MS, or anyway at MAX_UTTERANCE_MS.
+ */
+const LONG_UTTERANCE_MS = 60_000;
+const MAX_UTTERANCE_MS = 100_000;
 type Timer = ReturnType<typeof setTimeout>;
+
+/** Loudness (RMS, 0 to 1) of a base64 chunk of 16-bit little-endian PCM. */
+export function pcmLevel(base64: string): number {
+  const bin = atob(base64);
+  const n = bin.length >> 1;
+  if (!n) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    sum += v * v;
+  }
+  return Math.sqrt(sum / n) / 32768;
+}
 
 interface Handoff {
   old: Session;
@@ -42,6 +66,10 @@ export class Transcriber {
   private unfinished = new WeakSet<Session>();
   private draining = new Map<Session, { idle: Timer; limit: Timer }>();
   private handoff?: Handoff;
+  /** When each session started the utterance it has not finalized yet. */
+  private utteranceSince = new WeakMap<Session, number>();
+  private pauses = new SpeechPauses();
+  private rotating = false;
 
   constructor(private readonly ev: TranscriberEvents) {}
 
@@ -56,7 +84,13 @@ export class Transcriber {
   }
 
   sendAudio(base64: string): void {
-    this.active?.sendRealtimeInput({ audio: { data: base64, mimeType: "audio/pcm;rate=16000" } });
+    const s = this.active;
+    s?.sendRealtimeInput({ audio: { data: base64, mimeType: "audio/pcm;rate=16000" } });
+    const pause = this.pauses.push(pcmLevel(base64));
+    const since = s ? this.utteranceSince.get(s) : undefined;
+    if (since === undefined || this.rotating || this.handoff || this.draining.size) return;
+    const ms = Date.now() - since;
+    if (ms >= MAX_UTTERANCE_MS || (pause && ms >= LONG_UTTERANCE_MS)) void this.rotate();
   }
 
   stop(): void {
@@ -74,7 +108,8 @@ export class Transcriber {
   }
 
   private async rotate(): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped || this.rotating) return;
+    this.rotating = true;
     try {
       const next = await this.open();
       if (this.stopped) return next.close();
@@ -86,6 +121,8 @@ export class Transcriber {
       if (this.stopped) return;
       this.ev.onError(`No se pudo renovar la sesión de transcripción: ${String(err)}`);
       this.rotateTimer = setTimeout(() => void this.rotate(), 5_000);
+    } finally {
+      this.rotating = false;
     }
   }
 
@@ -176,6 +213,7 @@ export class Transcriber {
     const partial = c.interimInputTranscription?.text;
     if (partial) {
       this.unfinished.add(from);
+      if (!this.utteranceSince.has(from)) this.utteranceSince.set(from, Date.now());
       if (timers) {
         clearTimeout(timers.idle);
         timers.idle = setTimeout(() => this.finishDrain(from), DRAIN_MS);
@@ -184,6 +222,7 @@ export class Transcriber {
     }
     if (c.inputTranscription?.text) {
       this.unfinished.delete(from);
+      this.utteranceSince.delete(from);
       const { text, languageCode } = c.inputTranscription;
       if (waiting) {
         waiting.finals.push({ text, languageCode });

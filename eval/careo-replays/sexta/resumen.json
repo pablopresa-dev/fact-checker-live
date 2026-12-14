@@ -1,0 +1,135 @@
+{
+ "sanchez-2": {
+  "afirmaciones": 33,
+  "etiquetables": 28,
+  "detectadas": 27,
+  "correctas": 20,
+  "incorrectas": 0,
+  "detectadas_etiquetables": 25,
+  "perdidas": {
+   "detectada_y_no_buscada": 1,
+   "en_parte": 2,
+   "no_detectada": 3
+  },
+  "en_parte": {
+   "respaldado": 2
+  },
+  "fuera_de_la_referencia": [
+   [
+    7,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    1,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    8,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    13,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    39,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    40,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    41,
+    "contradicho",
+    "sin_revisar"
+   ]
+  ],
+  "comprobaciones": 36,
+  "en_cola_al_final": 0,
+  "descartadas_por_tarde": 0,
+  "etiquetas": {
+   "respaldado": 26,
+   "sin_datos": 5,
+   "candidate": 6,
+   "skipped": 1,
+   "en_parte": 2,
+   "contradicho": 2
+  },
+  "verificacion_mediana_p90": [
+   6.5,
+   8.9
+  ],
+  "oida_a_tarjeta_mediana_p90": [
+   9.9,
+   13.8
+  ],
+  "llamadas_detector": null,
+  "terminada": true
+ },
+ "feijoo-1": {
+  "afirmaciones": 60,
+  "etiquetables": 32,
+  "detectadas": 44,
+  "correctas": 20,
+  "incorrectas": 13,
+  "detectadas_etiquetables": 27,
+  "perdidas": {
+   "no_detectada": 5,
+   "detectada_y_no_buscada": 1,
+   "en_parte": 4
+  },
+  "en_parte": {
+   "respaldado": 4,
+   "impreciso": 1
+  },
+  "fuera_de_la_referencia": [
+   [
+    15,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    43,
+    "contradicho",
+    "sin_revisar"
+   ],
+   [
+    49,
+    "respaldado",
+    "sin_revisar"
+   ],
+   [
+    53,
+    "respaldado",
+    "sin_revisar"
+   ]
+  ],
+  "comprobaciones": 44,
+  "en_cola_al_final": 0,
+  "descartadas_por_tarde": 0,
+  "etiquetas": {
+   "sin_datos": 6,
+   "respaldado": 27,
+   "contradicho": 7,
+   "candidate": 6,
+   "en_parte": 4
+  },
+  "verificacion_mediana_p90": [
+   6.4,
+   10.1
+  ],
+  "oida_a_tarjeta_mediana_p90": [
+   11.0,
+   20.7
+  ],
+  "llamadas_detector": null,
+  "terminada": true
+ }
+}
