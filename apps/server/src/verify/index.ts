@@ -1,6 +1,9 @@
 import { config } from "../config.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
+import type { VerifierEngine } from "@fcl/shared";
 import { verifyWithGoogle } from "./google.ts";
+import { verifyWithOpenRouter } from "./openrouter.ts";
+import { verifyWithResponses } from "./responses.ts";
 import { verifyWithWikipedia } from "./wikipedia.ts";
 import type { VerifyInput, VerifyResult } from "./types.ts";
 
@@ -23,6 +26,11 @@ export interface VerifyOutcome extends VerifyResult {
 
 export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<VerifyOutcome> {
   if (config.verifier === "wikipedia") return verifyWithWikipedia(input, signal);
+  // A chosen web-search model is used as is: no silent fallback that would mix engines in one comparison.
+  if (config.verifier === "openai" || config.verifier === "meta" || config.verifier === "bedrock") {
+    return verifyWithResponses(config.verifier, input, signal);
+  }
+  if (config.verifier === "openrouter") return verifyWithOpenRouter(input, signal);
   if (config.verifier === "google") return verifyWithGoogle(input, signal);
 
   // auto
@@ -46,7 +54,7 @@ export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<
   }
 }
 
-export function activeVerifier(): "google" | "wikipedia" {
+export function activeVerifier(): VerifierEngine {
   if (config.verifier === "auto") return googleUnavailable ? "wikipedia" : "google";
   return config.verifier;
 }

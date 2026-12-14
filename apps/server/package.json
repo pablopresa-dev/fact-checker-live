@@ -8,7 +8,8 @@
     "test": "tsx --test src/**/*.test.ts",
     "eval:detector": "tsx --env-file-if-exists=.env src/eval/detector.ts",
     "eval:replay": "tsx --env-file-if-exists=.env src/eval/replay.ts",
-    "eval:reverify": "tsx --env-file-if-exists=.env src/eval/reverify.ts"
+    "eval:reverify": "tsx --env-file-if-exists=.env src/eval/reverify.ts",
+    "login:chatgpt": "tsx --env-file-if-exists=.env src/chatgpt-login.ts"
   },
   "dependencies": {
     "@fcl/shared": "*",

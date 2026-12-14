@@ -39,19 +39,49 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / (a.size + b.size - inter);
 }
 
-/**
- * Two claims are the same if their content words overlap a lot, or overlap moderately and carry the same numbers.
- * Different numbers never match: "el paro es del 11%" and "el paro es del 20%" are two claims.
- */
+const MONTH = /\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/g;
+const RANGE = /\bde (\d+(?:\.\d+)?%?) a (\d+(?:\.\d+)?%?)\b/;
+const UP = /\b(?:subio|aumento|crecio|incremento|ascendio|encarecio)\b/;
+const DOWN = /\b(?:bajo|disminuyo|cayo|redujo|descendio|abarato)\b/;
+
+function names(text: string): Set<string> {
+  const words = text.match(/\b\p{Lu}[\p{L}-]+/gu) ?? [];
+  return new Set(words.map(normalize).filter((w) => !STOPWORDS.has(w)));
+}
+
+function negative(s: string): boolean {
+  return /\b(?:no|nunca|jamas|ni|ningun|ninguna|nadie)\b/.test(normalize(s.replace(/¿no\?\s*$/i, "")));
+}
+
+/** A repeat hint cannot make a changed fact inherit an earlier verdict. Check both
+ * the normalized claims and the words actually heard, since a rewrite may lose a negation. */
+export function conflictingDetails(a: string, b: string): boolean {
+  const x = normalize(a), y = normalize(b);
+  if (x === y) return false;
+  if (negative(a) !== negative(b)) {
+    // "Nadie ha hecho más que X" can restate "X es el que más ha hecho".
+    const superlative = /\b(?:nadie|ningun|ninguna|no ha habido)\b.*\b(?:mas|menos)\b.*\bque\b/;
+    const [denial, other] = negative(a) ? [x, y] : [y, x];
+    if (!superlative.test(denial) || !/\b(?:mas|menos)\b/.test(other)) return true;
+  }
+  if ((UP.test(x) && DOWN.test(y)) || (DOWN.test(x) && UP.test(y))) return true;
+  const rangeA = x.match(RANGE), rangeB = y.match(RANGE);
+  if (rangeA && rangeB && rangeA[0] !== rangeB[0]) return true;
+  const na = numbersIn(a), nb = numbersIn(b);
+  if (na.length && nb.length && na.sort().join("|") !== nb.sort().join("|")) return true;
+  const ma = x.match(MONTH), mb = y.match(MONTH);
+  if (ma && mb && ma.sort().join("|") !== mb.sort().join("|")) return true;
+  const left = names(a), right = names(b);
+  return [...left].some((n) => !right.has(n)) && [...right].some((n) => !left.has(n));
+}
+
+/** Similar wording alone is not sufficient if a fact has changed. */
 export function isSameClaim(a: string, b: string, sameQuote = false): boolean {
-  const na = numbersIn(a);
-  const nb = numbersIn(b);
-  if (na.length && nb.length && [...na].sort().join("|") !== [...nb].sort().join("|")) return false;
-  const hasNegation = (s: string) => /\b(no|nunca|jamas|ni)\b/.test(normalize(s));
-  if (hasNegation(a) !== hasNegation(b)) return false;
   const j = jaccard(contentTokens(a), contentTokens(b));
-  if (j >= 0.6 || (sameQuote && j >= 0.3)) return true;
-  return j >= 0.4 && na.length > 0 && na.join("|") === nb.join("|");
+  if (j < (sameQuote ? 0.3 : 0.4) || conflictingDetails(a, b)) return false;
+  if (j >= 0.6 || sameQuote) return true;
+  const na = numbersIn(a);
+  return na.length > 0 && na.join("|") === numbersIn(b).join("|");
 }
 
 /** A provisional sentence needs punctuation and four following words before it is safe to read. */
@@ -116,15 +146,26 @@ export function sameUtterance(a: string, b: string): boolean {
   return inter / short.size >= 0.8;
 }
 
+/** A changed word alone is not grounds to retract a card. Require a near match
+ * with conflicting details and no surviving literal occurrence in this turn. */
+export function correctedQuote(quote: string, final: string): boolean {
+  // A repeated word or possible thousands separator still warrants a new scan,
+  // but is too ambiguous to withdraw existing evidence on its own.
+  const compact = (s: string) => normalize(s)
+    .replace(/\b(\d{1,3})\.(\d{3})\b/g, "$1$2")
+    .replace(/\b(\w+)(?: \1)+\b/g, "$1");
+  if ((" " + compact(final) + " ").includes(" " + compact(quote) + " ")) return false;
+  const tokens = contentTokens(quote);
+  return splitSentences(final, 0).some((sentence) =>
+    jaccard(tokens, contentTokens(sentence)) >= 0.55 && conflictingDetails(quote, sentence));
+}
+
 /**
  * Whether the detector's "this repeats claim N" is plausible: different figures, or no shared content at all,
  * mean the claim is new and must be checked on its own.
  */
 export function couldBeSameClaim(a: string, b: string): boolean {
-  const na = numbersIn(a);
-  const nb = numbersIn(b);
-  if (na.length && nb.length && !na.some((n) => nb.includes(n))) return false;
-  return jaccard(contentTokens(a), contentTokens(b)) >= 0.2;
+  return jaccard(contentTokens(a), contentTokens(b)) >= 0.2 && !conflictingDetails(a, b);
 }
 
 /**

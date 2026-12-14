@@ -75,6 +75,102 @@ test("a final transcript only sends the detector what the interim text had not r
   h.session.close();
 });
 
+test("an already scanned final does not leave the detector busy forever", async () => {
+  const h = harness([]);
+  try {
+    const text = "La asociación cultural organizó seis actividades abiertas al público este mes.";
+    h.session.handle({ type: "transcript", kind: "interim", seq: 1, text: text + " Y ahora te cuento más" });
+    await settle();
+    h.session.handle({ type: "transcript", kind: "final", seq: 2, text });
+    h.session.handle({ type: "transcript", kind: "final", seq: 3, text: "El museo abrió el domingo." });
+    await settle();
+    assert.deepEqual(h.inputs.map(x => x.fresh), [text, "El museo abrió el domingo."]);
+  } finally {
+    h.session.close();
+  }
+});
+
+test("a figure corrected in the final transcript must not be skipped by a matching tail", async () => {
+  const h = harness([]);
+  try {
+    const interim = "El museo contó 250 visitantes en la exposición de fotografía del pasado mes de septiembre.";
+    const final = interim.replace("250", "520");
+    h.session.handle({ type: "transcript", kind: "interim", seq: 1, text: interim + " Y después de eso" });
+    await settle();
+    h.session.handle({ type: "transcript", kind: "final", seq: 2, text: final });
+    await settle();
+    assert.deepEqual(h.inputs.map(x => x.fresh), [interim, final]);
+  } finally {
+    h.session.close();
+  }
+});
+
+test("a corrected final retires just the provisional verdict that changed", async () => {
+  const original = "El museo recibió 250 visitantes en la exposición de fotografía del pasado septiembre.";
+  const final = original.replace("250", "520");
+  const other = "El ayuntamiento abrió la biblioteca en enero.";
+  const candidate = (quote: string) => ({ quote, claim: quote, kind: "cifra" as const, score: .95 });
+  const h = harness([[candidate(original), candidate(other)], [candidate(final), candidate(other)]]);
+  try {
+    h.session.handle({ type: "transcript", kind: "interim", seq: 1, text: original + " " + other + " Y ahora te cuento más" });
+    await settle();
+    assert.equal([...h.claims.values()].filter(c => c.surface).length, 2);
+    h.session.handle({ type: "transcript", kind: "final", seq: 2, text: final + " " + other });
+    await settle();
+    const cards = [...h.claims.values()];
+    const old = cards.find(c => c.quote === original);
+    assert.equal(old?.status, "skipped");
+    assert.equal(old?.label, undefined);
+    assert.equal(old?.surface, false);
+    assert.deepEqual(cards.filter(c => c.surface).map(c => c.quote).sort(), [other, final].sort());
+    assert.equal(h.verified(), 3);
+  } finally {
+    h.session.close();
+  }
+});
+
+test("a detector still processing an interim cannot publish it over a corrected final", async () => {
+  const original = "El museo recibió 250 visitantes en la exposición de fotografía del pasado septiembre.";
+  const final = original.replace("250", "520");
+  const candidate = (quote: string) => ({ quote, claim: quote, kind: "cifra" as const, score: .95 });
+  const h = harness([[candidate(original)], [candidate(final)]]);
+  try {
+    h.session.handle({ type: "transcript", kind: "interim", seq: 1, text: original + " Y ahora te cuento más" });
+    h.session.handle({ type: "transcript", kind: "final", seq: 2, text: final });
+    await settle();
+    assert.deepEqual([...h.claims.values()].map(c => c.quote), [final]);
+    assert.equal(h.verified(), 1);
+  } finally {
+    h.session.close();
+  }
+});
+
+test("a verifier finishing after a correction cannot revive the superseded card", async () => {
+  const original = "El museo recibió 250 visitantes en la exposición de fotografía del pasado septiembre.";
+  const final = original.replace("250", "520");
+  const cards = new Map<string, Claim>();
+  let resolveFirst!: (outcome: VerifyOutcome) => void;
+  const answer: VerifyOutcome = { label: "respaldado", summary: "ok", sources: [], verifier: "google" };
+  const session = new Session((msg) => { if (msg.type === "claim") cards.set(msg.claim.id, msg.claim); }, {
+    detect: async ({ fresh }) => [{ claim: fresh, quote: fresh, kind: "cifra", score: .95 }],
+    verify: async ({ quote }) => quote === original ? new Promise<VerifyOutcome>(r => { resolveFirst = r; }) : answer,
+  });
+  try {
+    session.handle({ type: "hello", mode: "auto" });
+    session.handle({ type: "transcript", kind: "interim", seq: 1, text: original + " Y ahora te cuento más" });
+    await settle();
+    session.handle({ type: "transcript", kind: "final", seq: 2, text: final });
+    await settle();
+    resolveFirst(answer);
+    await settle();
+    const current = [...cards.values()];
+    assert.deepEqual(current.filter(c => c.surface).map(c => c.quote), [final]);
+    assert.equal(current.find(c => c.quote === original)?.status, "skipped");
+  } finally {
+    session.close();
+  }
+});
+
 test("an exhausted Gemini balance is reported once, not as a rate limit", async () => {
   const notices: string[] = [];
   const session = new Session(

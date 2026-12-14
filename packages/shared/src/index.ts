@@ -54,7 +54,7 @@ export interface Claim {
   consensus?: string;
   sources: Source[];
   /** Which verifier produced the result. */
-  verifier?: "google" | "wikipedia";
+  verifier?: VerifierEngine;
   trigger: "auto" | "button";
   /** True when the UI should interrupt (big card + vibration). */
   surface: boolean;
@@ -69,11 +69,14 @@ export interface Claim {
   repeats?: { quote: string; segSeq: number; at: number }[];
 }
 
+/** The search behind a verdict: Gemini with Google Search, Wikipedia, or a Responses-API model with web search. */
+export type VerifierEngine = "google" | "wikipedia" | "openai" | "meta" | "bedrock" | "openrouter";
+
 export interface PublicConfig {
   transcribeModel: string;
   detectorModel: string;
   verifierModel: string;
-  verifier: "google" | "wikipedia" | "auto";
+  verifier: VerifierEngine | "auto";
   languageCodes: string[];
   maxVerifyPerMin: number;
 }

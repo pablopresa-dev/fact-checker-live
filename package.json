@@ -10,7 +10,8 @@
     "test": "npm test -w apps/server",
     "eval:detector": "npm run eval:detector -w apps/server",
     "eval:replay": "npm run eval:replay -w apps/server --",
-    "eval:reverify": "npm run eval:reverify -w apps/server --"
+    "eval:reverify": "npm run eval:reverify -w apps/server --",
+    "login:chatgpt": "npm run login:chatgpt -w apps/server --"
   },
   "devDependencies": {
     "concurrently": "latest",

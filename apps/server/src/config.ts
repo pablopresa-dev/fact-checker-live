@@ -1,4 +1,4 @@
-import type { PublicConfig } from "@fcl/shared";
+import type { PublicConfig, VerifierEngine } from "@fcl/shared";
 
 function num(name: string, fallback: number): number {
   const v = process.env[name];
@@ -28,8 +28,28 @@ export const config = {
   verifierModel: str("VERIFIER_MODEL", "gemini-3.8-flash"),
   /** Model that reads Wikipedia extracts in the free fallback. */
   readerModel: str("READER_MODEL", "gemini-3.5-flash-lite"),
-  /** google: Gemini + Google Search grounding (needs billing). wikipedia: free fallback. auto: google, falling back to wikipedia. */
-  verifier: str("VERIFIER", "auto") as "google" | "wikipedia" | "auto",
+  /**
+   * google: Gemini + Google Search grounding (needs billing). wikipedia: free fallback. auto: google, falling back to
+   * wikipedia. openai, meta, bedrock: a Responses-API model with its provider's web search (verify/responses.ts).
+   */
+  verifier: str("VERIFIER", "auto") as VerifierEngine | "auto",
+  /** VERIFIER=openai: with a ChatGPT plan (npm run login:chatgpt) or OPENAI_API_KEY. */
+  openaiVerifierModel: str("OPENAI_VERIFIER_MODEL", "gpt-6-luna"),
+  openaiApiKey: process.env.OPENAI_API_KEY ?? "",
+  /** VERIFIER=meta: Meta Model API key (starts with LLM_). */
+  metaVerifierModel: str("META_VERIFIER_MODEL", "muse-ember-1.1"),
+  metaApiKey: process.env.META_API_KEY ?? "",
+  /** VERIFIER=bedrock: Bedrock API key and a cross-Region model id (web search needs one). */
+  bedrockVerifierModel: str("BEDROCK_VERIFIER_MODEL", "global.amazon.ergo-1.0"),
+  bedrockApiKey: process.env.AWS_BEARER_TOKEN_BEDROCK ?? "",
+  bedrockRegion: str("BEDROCK_REGION", "us-east-1"),
+  /** VERIFIER=openrouter: any OpenRouter model id, with OpenRouter's web plugin. */
+  openrouterVerifierModel: str("OPENROUTER_VERIFIER_MODEL", "amazon/ergo-1.0"),
+  openrouterApiKey: process.env.OPENROUTER_API_KEY ?? "",
+  /** max, xhigh, high, medium, low or minimal; a model that rejects it gets the next one down. */
+  openrouterReasoning: str("OPENROUTER_REASONING", "max"),
+  /** Reasoning effort for the Responses-API verifiers: low keeps a live card fast. */
+  responsesReasoning: str("RESPONSES_REASONING", "low"),
   /** Empty = automatic language detection (88 languages, code-switching). */
   languageCodes: str("LANGUAGE_CODES", "")
     .split(",")
@@ -54,11 +74,20 @@ export const config = {
     .filter(Boolean),
 };
 
+/** The model behind a verifier engine. */
+export function verifierModelFor(engine: VerifierEngine | "auto"): string {
+  if (engine === "openai") return config.openaiVerifierModel;
+  if (engine === "meta") return config.metaVerifierModel;
+  if (engine === "bedrock") return config.bedrockVerifierModel;
+  if (engine === "openrouter") return config.openrouterVerifierModel;
+  return config.verifierModel;
+}
+
 export function publicConfig(): PublicConfig {
   return {
     transcribeModel: config.transcribeModel,
     detectorModel: config.detectorModel,
-    verifierModel: config.verifierModel,
+    verifierModel: verifierModelFor(config.verifier),
     verifier: config.verifier,
     languageCodes: config.languageCodes,
     maxVerifyPerMin: config.maxVerifyPerMin,

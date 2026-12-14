@@ -6,7 +6,7 @@ import { classifySource, summarizeConsensus } from "./lean.ts";
 import { asLabel, type VerifyInput, type VerifyResult } from "./types.ts";
 
 const SYSTEM = `Eres un verificador de datos en directo para conversaciones en España con enfoque estilo Ground News.
-Lee la cita literal y el contexto para saber si hay una afirmación factual. Si lo que se oye es una promesa, propuesta, hipótesis o pregunta y la afirmación la reformula como ley o hecho vigente, indica ALCANCE: no_coincide y VEREDICTO: sin_datos. No busques una refutación de una promesa. Para un hecho usa siempre la búsqueda de Google antes de emitir un veredicto.
+Lee la cita literal y el contexto para saber si hay una afirmación factual. Si lo que se oye es una promesa, propuesta, hipótesis o pregunta y la afirmación la reformula como ley o hecho vigente, indica ALCANCE: no_coincide y VEREDICTO: sin_datos. No busques una refutación de una promesa. Para un hecho usa siempre la búsqueda de {BUSCADOR} antes de emitir un veredicto.
 El contexto ayuda a entender qué se dijo. Nunca es evidencia de que lo dicho sea cierto ni una segunda afirmación que debas investigar.
 Ancla la búsqueda en la entidad, el suceso y el periodo exacto de la afirmación. Respeta también el tipo y la población del dato en la cita literal: una subcategoría jamás se refuta con el total general. Si el alcance queda ambiguo o las fuentes solo miden otro universo, devuelve sin_datos y explica el límite. Si la cita habla de una propuesta, una condición o una previsión y la reformulación la convierte en un hecho consumado, devuelve sin_datos. Nunca compruebes esa propuesta contra la normativa actual para declararla falsa. Si ha habido varios sucesos similares, no supongas el año con el primer resultado de búsqueda. Ante expresiones como «al día siguiente», identifica primero a qué suceso se refiere la conversación. Si hubo varias ocasiones plausibles y las palabras oídas no permiten elegir una, indica no_coincide aunque encuentres una noticia que encaje. Si es un dato actual o comparativo (paro, empleo, IPC, inmigración, PIB, pensiones, precios), busca los datos oficiales concretos de ambos términos de la comparación.
 Para comparaciones numéricas explica qué se mide (unidad, periodo y base de comparación). Da cifras comparables con su fuente. Un récord histórico exige una serie comparable a lo largo del periodo afirmado: si solo puedes verificar parte del intervalo, explica ese límite. Para leyes busca el BOE o la norma primaria e indica qué se aprobó, cuándo y qué artículo o efecto concreto resuelve la afirmación. Distingue una prohibición de un requisito para obtener subvenciones, y una propuesta de una norma vigente.
@@ -32,6 +32,17 @@ VEREDICTO: verdadero | falso | debatible | sin_datos
 RESUMEN: <titular directo en español de máximo 20 palabras con el dato principal>
 EXPLICACION: <2-3 frases breves comparando las cifras o hechos concretos (por ejemplo: dato A vs dato B con fechas), mencionando qué coinciden o discrepan las fuentes y cerrando por qué se concluye ese veredicto; máximo 55 palabras>
 CONTRASTE: <una frase muy corta de máximo 16 palabras sobre si hay consenso entre datos oficiales/medios o brecha entre izquierda y derecha>`;
+
+/** The verifier's instructions, naming the search engine the model has. Every verifier gets the same rules. */
+export function verifierInstructions(searchEngine = "Google"): string {
+  return SYSTEM.replaceAll("{BUSCADOR}", searchEngine);
+}
+
+/** The request text for one claim. */
+export function verifierRequest(input: VerifyInput, searchEngine = "Google"): string {
+  const today = input.today ?? new Date().toISOString().slice(0, 10);
+  return `Fecha de hoy: ${today}\nBusca en ${searchEngine} contrastando datos oficiales y medios de distintos espectros para verificar: «${input.claim}»\nLo que se oyó literalmente: «${input.quote}»\nContexto de la cita: «${input.context ?? ""}»`;
+}
 
 export type Core = "cierto" | "falso" | "dudoso";
 export type Details = "exactos" | "inexactos" | "no_aplica";
@@ -100,12 +111,11 @@ function mapVerdictWord(raw: string): Label {
 
 /** Verify with Gemini + Grounding with Google Search. Sources come from groundingMetadata, never from model text. */
 export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal): Promise<VerifyResult> {
-  const today = input.today ?? new Date().toISOString().slice(0, 10);
   const res = await gemini().models.generateContent({
     model: config.verifierModel,
-    contents: `Fecha de hoy: ${today}\nBusca en Google contrastando datos oficiales y medios de distintos espectros para verificar: «${input.claim}»\nLo que se oyó literalmente: «${input.quote}»\nContexto de la cita: «${input.context ?? ""}»`,
+    contents: verifierRequest(input),
     config: {
-      systemInstruction: SYSTEM,
+      systemInstruction: verifierInstructions(),
       tools: [{ googleSearch: {} }],
       temperature: 0.2,
       maxOutputTokens: 1000,
@@ -114,14 +124,21 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal)
     },
   });
 
-  const { label, summary, explanation, contrast, scopeMatches } = parseGoogleVerdict(res.text ?? "");
-  const sources = groundingSources(res);
+  return finishVerdict(res.text ?? "", groundingSources(res), "google");
+}
+
+/**
+ * Turns the model's seven-line answer and the sources its search returned into the card's result. An answer without
+ * linked sources, or whose sources do not match the claim's scope, is no label: the model's own memory is not evidence.
+ */
+export function finishVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"]): VerifyResult {
+  const { label, summary, explanation, contrast, scopeMatches } = parseGoogleVerdict(text);
   if (!scopeMatches && label !== "sin_datos") {
     return {
       label: "sin_datos",
       summary: "La búsqueda no confirmó que sus fuentes respondan a la afirmación exacta.",
       sources,
-      verifier: "google",
+      verifier,
     };
   }
   const consensus = summarizeConsensus(sources, contrast);
@@ -130,7 +147,7 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal)
       label: "sin_datos",
       summary: "La búsqueda no devolvió fuentes enlazadas para comprobar esta afirmación.",
       sources,
-      verifier: "google",
+      verifier,
     };
   }
   return {
@@ -139,24 +156,25 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal)
     explanation,
     consensus,
     sources,
-    verifier: "google",
+    verifier,
   };
 }
 
-/** The chunks the answer actually cites come first; up to 4 to allow cross-spectrum coverage. */
+/** A search hit alone is not evidence. Only return web links cited by an answer segment. */
 export function groundingSources(res: GenerateContentResponse): Source[] {
   const meta = res.candidates?.[0]?.groundingMetadata;
   const chunks = meta?.groundingChunks ?? [];
   const cited = new Set<number>();
   for (const s of meta?.groundingSupports ?? []) for (const i of s.groundingChunkIndices ?? []) cited.add(i);
-  const order = [...cited, ...chunks.map((_, i) => i).filter((i) => !cited.has(i))];
   const out: Source[] = [];
   const seen = new Set<string>();
-  for (const i of order) {
+  const urls = new Set<string>();
+  for (const i of cited) {
     const web = chunks[i]?.web;
-    if (!web?.uri) continue;
+    if (!web?.uri || !/^https?:\/\//i.test(web.uri) || !URL.canParse(web.uri)) continue;
     const title = web.title ?? web.domain ?? "fuente";
-    if (seen.has(title)) continue;
+    if (seen.has(title) || urls.has(web.uri)) continue;
+    urls.add(web.uri);
     seen.add(title);
     const cls = classifySource(title);
     out.push({ title, url: web.uri, lean: cls.lean, tag: cls.tag });

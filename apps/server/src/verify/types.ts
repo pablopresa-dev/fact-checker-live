@@ -1,4 +1,4 @@
-import type { Label, Source } from "@fcl/shared";
+import type { Label, Source, VerifierEngine } from "@fcl/shared";
 
 export interface VerifyInput {
   claim: string;
@@ -13,8 +13,10 @@ export interface VerifyResult {
   explanation?: string;
   consensus?: string;
   sources: Source[];
-  verifier: "google" | "wikipedia";
+  verifier: VerifierEngine;
   note?: string;
+  /** What the call spent, when the provider reports it (for evals). */
+  usage?: { inputTokens?: number; outputTokens?: number; searches?: number; costUsd?: number; effort?: string };
 }
 
 export const LABELS: Label[] = ["respaldado", "en_parte", "contradicho", "sin_datos"];

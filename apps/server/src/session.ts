@@ -5,6 +5,8 @@ import { detectClaims, type DetectedClaim } from "./detector.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
   completedInterimText,
+  conflictingDetails,
+  correctedQuote,
   couldBeSameClaim,
   isSameClaim,
   normalize,
@@ -153,7 +155,22 @@ export class Session {
     if (!clean) return;
     // A long utterance was already scanned sentence by sentence as interim text: only the rest is new.
     const scannedText = this.speculativeInFlight || this.lastSpeculativeText;
-    const scanned = scannedText ? scannedPrefixEnd(clean, scannedText) : 0;
+    const end = scannedText ? scannedPrefixEnd(clean, scannedText) : 0;
+    // A matching tail does not mean earlier names, numbers or negations survived a revision.
+    let scanned = end && !conflictingDetails(scannedText, clean.slice(0, end)) ? end : 0;
+    const previous = this.segments.at(-1)?.seq ?? -1;
+    for (const c of this.claims.values()) {
+      if (!c.speculative || c.segSeq <= previous || c.segSeq >= seq || !correctedQuote(c.quote, clean)) continue;
+      // An earlier partial transcript may already have a card. Withdraw it and
+      // prevent a queued or late verification from bringing that card back.
+      this.claims.delete(c.id);
+      this.verifyBacklog = this.verifyBacklog.filter((x) => x !== c);
+      this.verifyQueue = this.verifyQueue.filter((x) => x !== c);
+      this.emit({ ...c, status: "skipped", surface: false, sources: [], label: undefined,
+        summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined,
+        note: "La transcripción definitiva corrigió esta frase." });
+      scanned = 0;
+    }
     this.segments.push({ seq, text: clean, at: Date.now(), scanned });
     if (this.segments.length > MAX_SEGMENTS) this.segments.splice(0, this.segments.length - MAX_SEGMENTS);
     // The final for this utterance replaces the interim hypothesis.
@@ -234,10 +251,6 @@ export class Session {
       : undefined;
     if (fresh.length === 0 && !interim) return;
 
-    this.detecting = true;
-    this.detectAgain = false;
-    this.send({ type: "detector_state", busy: true });
-
     const scannedUpTo = fresh.at(-1)?.seq ?? this.lastScannedSeq;
     // Live transcription can keep appending to one utterance for minutes.
     // Scan its new sentences and retain the preceding ones for references.
@@ -250,9 +263,12 @@ export class Session {
       // Everything new had already been scanned as interim text.
       this.lastScannedSeq = scannedUpTo;
       if (interim) this.lastSpeculativeText = interim.text;
-      if (this.detectAgain) this.requestDetect();
       return;
     }
+    // Only mark the detector busy when a call will actually reach the finally block.
+    this.detecting = true;
+    this.detectAgain = false;
+    this.send({ type: "detector_state", busy: true });
     const alreadyScanned = fresh.map((s) => s.text.slice(0, s.scanned)).join(" ").trim();
     const context = [
       this.recentText(config.contextMs, { uptoSeq: this.lastScannedSeq }),
@@ -283,10 +299,16 @@ export class Session {
       // Comparisons get the first free slots and any remaining automatic quota.
       found.sort((a, b) => Number(b.kind === "cifra") - Number(a.kind === "cifra") || b.score - a.score);
       const transcript = [context.slice(-300), freshText, following].filter(Boolean).join(" ");
+      const arrived = interim ? this.segments.find((s) => s.seq > interim.seq) : undefined;
       for (const d of found) {
+        if (arrived && interim && normalize(interim.text).includes(normalize(d.quote)) && correctedQuote(d.quote, arrived.text)) {
+          arrived.scanned = 0;
+          continue;
+        }
         const meta: DetectMeta = { trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
-        if (repeated && this.claims.has(repeated.id) && couldBeSameClaim(repeated.claim, d.claim)) {
+        if (repeated && this.claims.has(repeated.id) && couldBeSameClaim(repeated.claim, d.claim)
+          && !conflictingDetails(repeated.quote, d.quote)) {
           this.noteRepeat(repeated, d, meta);
           continue;
         }
@@ -335,7 +357,7 @@ export class Session {
     const dup = [...this.claims.values()].find((c) => {
       if (now - c.createdAt >= DEDUPE_WINDOW_MS) return false;
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
-      return isSameClaim(c.claim, d.claim, sameQuote);
+      return isSameClaim(c.claim, d.claim, sameQuote) && !conflictingDetails(c.quote, d.quote);
     });
     if (dup) {
       this.noteRepeat(dup, d, meta);
@@ -488,6 +510,7 @@ export class Session {
     try {
       const input = { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim) };
       const r = await withDeadline(VERIFY_TIMEOUT_MS, this.abort.signal, (signal) => this.deps.verify(input, signal));
+      if (!this.claims.has(claim.id)) return;
       claim.status = "done";
       claim.label = r.label;
       claim.summary = r.summary;
@@ -498,7 +521,7 @@ export class Session {
       claim.note = r.note;
       if (r.switchedReason) this.send({ type: "notice", level: "warn", text: r.switchedReason });
     } catch (err) {
-      if (this.closed) return;
+      if (this.closed || !this.claims.has(claim.id)) return;
       claim.status = "error";
       claim.note = err instanceof Timeout
         ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."

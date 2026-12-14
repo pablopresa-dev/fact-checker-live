@@ -1,5 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LABEL_TEXT, type Claim, type Label, type Mode, type PublicConfig, type ServerMsg, type Source, type SourceLean } from "@fcl/shared";
+import {
+  LABEL_TEXT,
+  type Claim,
+  type Label,
+  type Mode,
+  type PublicConfig,
+  type ServerMsg,
+  type Source,
+  type SourceLean,
+  type VerifierEngine,
+} from "@fcl/shared";
+
+const ENGINE_NAMES: Record<VerifierEngine, string> = {
+  google: "Google Search",
+  wikipedia: "Wikipedia",
+  openai: "OpenAI + búsqueda web",
+  meta: "Meta + búsqueda web",
+  bedrock: "Bedrock + búsqueda web",
+  openrouter: "OpenRouter + búsqueda web",
+};
 import { startMic, type Mic } from "./lib/mic";
 import { ServerLink } from "./lib/server";
 import { Transcriber } from "./lib/transcriber";
@@ -404,7 +423,7 @@ function Card({ claim: c, latencyMs, onDismiss }: { claim: Claim; latencyMs?: nu
       <div className="card-foot">
         <span className="heard">Oído: «{c.quote}»</span>
         <Repeats claim={c} />
-        {c.verifier ? <span className="engine-tag">{c.verifier === "google" ? "Google Search" : "Wikipedia"}</span> : null}
+        {c.verifier ? <span className="engine-tag">{ENGINE_NAMES[c.verifier]}</span> : null}
       </div>
     </article>
   );

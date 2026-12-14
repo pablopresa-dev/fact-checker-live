@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import type { ClientMsg, ServerMsg } from "@fcl/shared";
-import { config, publicConfig } from "./config.ts";
+import { config, publicConfig, verifierModelFor } from "./config.ts";
 import { errorMessage } from "./gemini.ts";
 import { Session } from "./session.ts";
 import { createLiveToken } from "./token.ts";
@@ -52,6 +52,6 @@ wss.on("connection", (ws) => {
 server.listen(config.port, config.host, () => {
   console.log(`[server] http://${config.host}:${config.port}  (key: ${config.apiKey ? "sí" : "NO — falta GEMINI_API_KEY"})`);
   console.log(
-    `[server] transcribe=${config.transcribeModel} detector=${config.detectorModel} verifier=${config.verifier}/${config.verifierModel}`,
+    `[server] transcribe=${config.transcribeModel} detector=${config.detectorModel} verifier=${config.verifier}/${verifierModelFor(config.verifier)}`,
   );
 });
