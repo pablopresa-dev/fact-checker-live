@@ -20,7 +20,7 @@ const ENGINE_NAMES: Record<VerifierEngine, string> = {
   openrouter: "OpenRouter + búsqueda web",
 };
 import { startMic, type Mic } from "./lib/mic";
-import { ServerLink } from "./lib/server";
+import { consumeInvite, ServerLink, storedCode } from "./lib/server";
 import { Transcriber } from "./lib/transcriber";
 
 type ListenStatus = "idle" | "connecting" | "live" | "reconnecting" | "stopped";
@@ -34,7 +34,7 @@ interface Notice {
 const MODE_INFO: Record<Mode, { name: string; hint: string }> = {
   radar: { name: "Radar", hint: "Salta automáticamente si detecta algo falso o debatible." },
   auto: { name: "Todo", hint: "Salta automáticamente con cada dato, verdadero o falso." },
-  manual: { name: "Manual", hint: "Solo comprueba cuando pulsas «¿Es verdad?»." },
+  manual: { name: "Manual", hint: "Pulsa «¿Es verdad?» o elige una afirmación en el Historial." },
 };
 
 const LANGUAGES = {
@@ -63,8 +63,11 @@ const LEAN_LABEL: Record<SourceLean, string> = {
 
 const BUTTON_WINDOW_MS = 60_000;
 
+consumeInvite();
+
 export function App() {
   const [connected, setConnected] = useState(false);
+  const [invite, setInvite] = useState<"needed" | "invalid" | "checking">();
   const [config, setConfig] = useState<PublicConfig>();
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") as Mode) || "radar");
   const [language, setLanguage] = useState<Language>(() => {
@@ -104,6 +107,7 @@ export function App() {
     (msg: ServerMsg) => {
       switch (msg.type) {
         case "ready":
+          setInvite(undefined);
           setConfig(msg.config);
           return;
         case "claim": {
@@ -135,16 +139,6 @@ export function App() {
   );
 
   useEffect(() => {
-    const l = new ServerLink(
-      onServer,
-      () => l.send({ type: "hello", mode: modeRef.current }),
-      setConnected,
-    );
-    link.current = l;
-    return () => l.close();
-  }, [onServer]);
-
-  useEffect(() => {
     localStorage.setItem("mode", mode);
     link.current?.send({ type: "set_mode", mode });
   }, [mode]);
@@ -174,34 +168,59 @@ export function App() {
     setLevel(0);
   }, []);
 
+  const onAuthError = useCallback(() => {
+    link.current?.close();
+    setConnected(false);
+    stop();
+    setInvite(storedCode() ? "invalid" : "needed");
+  }, [stop]);
+
+  useEffect(() => {
+    const l = new ServerLink(
+      onServer,
+      () => l.send({ type: "hello", mode: modeRef.current }),
+      setConnected,
+      onAuthError,
+    );
+    link.current = l;
+    return () => l.close();
+  }, [onServer, onAuthError]);
+
   const start = useCallback(async () => {
+    const t = new Transcriber({
+      onAuthError,
+      onInterim: (text) => {
+        setInterim(text);
+        sendTranscript("interim", text);
+      },
+      onFinal: (text, languageCode) => {
+        const s = sendTranscript("final", text);
+        setInterim("");
+        setFinals((f) => [...f, { seq: s, text }].slice(-80));
+        if (languageCode) setLang(languageCode);
+      },
+      onStatus: setStatus,
+      onError: (m) => notify("error", m),
+    }, LANGUAGES[language].codes);
+    transcriber.current = t;
     try {
-      const t = new Transcriber({
-        onInterim: (text) => {
-          setInterim(text);
-          sendTranscript("interim", text);
-        },
-        onFinal: (text, languageCode) => {
-          const s = sendTranscript("final", text);
-          setInterim("");
-          setFinals((f) => [...f, { seq: s, text }].slice(-80));
-          if (languageCode) setLang(languageCode);
-        },
-        onStatus: setStatus,
-        onError: (m) => notify("error", m),
-      }, LANGUAGES[language].codes);
-      transcriber.current = t;
       await t.start();
-      mic.current = await startMic((b64, rms) => {
+      if (transcriber.current !== t) return;
+      const input = await startMic((b64, rms) => {
         t.sendAudio(b64);
         setLevel(rms);
       });
-      wakeLock.current = (await navigator.wakeLock?.request("screen").catch(() => null)) ?? null;
+      if (transcriber.current !== t) return input.stop();
+      mic.current = input;
+      const lock = await navigator.wakeLock?.request("screen").catch(() => null);
+      if (transcriber.current !== t) return void lock?.release();
+      wakeLock.current = lock ?? null;
     } catch (err) {
+      if (transcriber.current !== t) return;
       notify("error", `No se pudo empezar: ${err instanceof Error ? err.message : String(err)}`);
       stop();
     }
-  }, [language, notify, sendTranscript, stop]);
+  }, [language, notify, sendTranscript, stop, onAuthError]);
 
   const askButton = useCallback(() => {
     setAsking(true);
@@ -227,6 +246,30 @@ export function App() {
     const endTs = doneAt.current.get(c.id);
     return startTs && endTs ? endTs - startTs : undefined;
   };
+
+  if (invite) {
+    return (
+      <main className="invite">
+        <div className="bg-glow" aria-hidden="true" />
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const code = String(new FormData(event.currentTarget).get("code") ?? "").trim();
+          if (!code) return;
+          setInvite("checking");
+          link.current?.enter(code);
+        }}>
+          <h1>Acceso por invitación</h1>
+          <label htmlFor="invite-code">Código de invitación</label>
+          <input id="invite-code" name="code" type="password" required autoComplete="off" autoFocus
+            aria-invalid={invite === "invalid"} />
+          {invite === "invalid" && <p role="alert">El código no es válido. Revisa tu invitación.</p>}
+          <button type="submit" disabled={invite === "checking"}>
+            {invite === "checking" ? "Comprobando…" : "Entrar"}
+          </button>
+        </form>
+      </main>
+    );
+  }
 
   return (
     <div className="app">
@@ -336,6 +379,8 @@ export function App() {
           interim={interim}
           latencyOf={latencyOf}
           onSimulate={simulate}
+          connected={connected}
+          onCheck={(claimId) => link.current?.send({ type: "check_claim", claimId })}
           onClose={() => setShowHistory(false)}
           config={config}
         />
@@ -473,6 +518,8 @@ function Repeats({ claim: c }: { claim: Claim }) {
 
 function History(props: {
   claims: Claim[];
+  connected: boolean;
+  onCheck: (claimId: string) => void;
   finals: { seq: number; text: string }[];
   interim: string;
   latencyOf: (c: Claim) => number | undefined;
@@ -526,8 +573,14 @@ function History(props: {
                 {props.latencyOf(c) !== undefined ? (
                   <span className="time-chip">{(props.latencyOf(c)! / 1000).toFixed(1)} s</span>
                 ) : null}
+                {c.status === "candidate" || c.status === "error" || c.status === "skipped" ? (
+                  <button className="timeline-check" disabled={!props.connected} onClick={() => props.onCheck(c.id)}>
+                    Comprobar
+                  </button>
+                ) : null}
               </div>
               <p className="timeline-claim">{c.claim}</p>
+              {c.note ? <p className="timeline-note">{c.note}</p> : null}
               {c.summary ? <p className="timeline-summary">{c.summary}</p> : null}
               {c.explanation ? <p className="timeline-explanation">{c.explanation}</p> : null}
               <Repeats claim={c} />
@@ -566,7 +619,7 @@ function History(props: {
 function statusText(c: Claim): string {
   switch (c.status) {
     case "candidate":
-      return "Detectado";
+      return c.note?.startsWith("En cola") ? "En cola" : "Detectado";
     case "checking":
       return "Comprobando…";
     case "skipped":

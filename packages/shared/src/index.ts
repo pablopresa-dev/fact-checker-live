@@ -91,6 +91,7 @@ export type ClientMsg =
   | { type: "text_input"; text: string; seq: number }
   /** The "¿Es verdad?" button: check what was said in the last windowMs. */
   | { type: "check_recent"; windowMs: number }
+  | { type: "check_claim"; claimId: string }
   | { type: "reset" };
 
 // ---------- server -> client ----------

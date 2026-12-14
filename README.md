@@ -25,6 +25,9 @@ El botón **«¿Es verdad?»** funciona en los tres modos: mira el último minut
 instante; lo pendiente se comprueba en ese momento. Si el detector no había visto nada, vuelve a leer el minuto con un
 umbral más bajo.
 
+En **Historial**, cada afirmación pendiente explica por qué espera. Pulsa **Comprobar** en su fila para verificarla
+incluso después del último minuto o para reintentar un error. Las comprobaciones manuales pueden consumir cuota.
+
 Etiquetas: **Respaldado · En parte · Contradicho · Sin datos claros**. Nunca «verdadero» o «falso»: la etiqueta dice lo
 que muestran las fuentes. Sin fuentes reales de la búsqueda no hay etiqueta.
 
@@ -43,6 +46,24 @@ Abre <http://localhost:5173>. Sin micro, abre **Historial** y escribe frases en 
 **En el móvil** (misma wifi): `LAN=1 npm run dev`. Abre `https://<ip-del-portátil>:5173` y acepta el certificado
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red
 local, y cualquiera en ella podría gastar tu cuota.
+
+## Beta con invitación en Docker y Cloud Run
+
+Con `ACCESS_CODE` vacío, el servidor queda abierto para uso local. Para la beta, define un código largo y aleatorio
+en el servidor. Se puede escribir al entrar o compartir en un enlace `https://tu-servicio/?code=CODIGO`. La web lo
+guarda en `localStorage` y lo quita de la barra de direcciones. El enlace y la conexión WebSocket pueden dejar el
+código en registros de solicitudes. Limita el acceso a esos registros y cambia el código si se filtra.
+
+```bash
+docker build -t fact-checker-live .
+docker run --rm -p 127.0.0.1:8080:8080 --env-file apps/server/.env fact-checker-live
+```
+
+Para Cloud Run, publica la imagen en Artifact Registry y despliega un único servicio en el puerto 8080 con HTTPS
+y acceso público a la pantalla de entrada. Inyecta `GEMINI_API_KEY` y `ACCESS_CODE` desde Secret Manager al ejecutar
+el contenedor. Configura un tiempo de espera suficiente para las sesiones WebSocket. Comprueba que `/api/health`
+devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
+`/ws`. El frontend compilado se sirve desde `apps/web/dist` salvo que definas `STATIC_DIR`.
 
 ## Comprobaciones
 

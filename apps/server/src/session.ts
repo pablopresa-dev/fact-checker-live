@@ -159,6 +159,9 @@ export class Session {
       case "check_recent":
         void this.checkRecent(msg.windowMs);
         return;
+      case "check_claim":
+        this.checkClaim(msg.claimId);
+        return;
       case "reset":
         this.segments = [];
         this.interim = undefined;
@@ -190,14 +193,15 @@ export class Session {
     for (const c of this.claims.values()) {
       if (!c.speculative || c.segSeq <= previous || c.segSeq >= seq || !correctedQuote(c.quote, clean)) continue;
       scanned = 0;
-      // An earlier partial transcript may already have a card. Withdraw it and
-      // prevent a queued or late verification from bringing that card back.
-      this.claims.delete(c.id);
+      // Keep the withdrawn row for an explicit check, but detach any in-flight verdict.
       this.verifyBacklog = this.verifyBacklog.filter((x) => x !== c);
       this.verifyQueue = this.verifyQueue.filter((x) => x !== c);
-      this.emit({ ...c, status: "skipped", surface: false, sources: [], label: undefined,
+      const skipped: Claim = { ...c, status: "skipped", surface: false, sources: [], label: undefined,
         summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined,
-        note: "La transcripción definitiva corrigió esta frase." });
+        note: "La transcripción definitiva corrigió esta frase." };
+      this.claims.set(c.id, skipped);
+      this.verificationContext.set(skipped, this.verificationContext.get(c) ?? c.quote);
+      this.emit(skipped);
     }
     this.segments.push({ seq, text: clean, at: Date.now(), scanned });
     if (this.segments.length > MAX_SEGMENTS) this.segments.splice(0, this.segments.length - MAX_SEGMENTS);
@@ -304,7 +308,7 @@ export class Session {
       interimPrefix.slice(-1200),
     ].filter(Boolean).join(" ");
     // Every claim kept so far, queued ones included, so a repetition is recognized instead of checked twice.
-    const listed = [...this.claims.values()].slice(-LISTED_CLAIMS);
+    const listed = this.activeClaims().slice(-LISTED_CLAIMS);
     const checkedClaims = listed.map((claim) => claim.claim);
     const following = interim ? this.interim?.text.slice(interim.text.length, interim.text.length + 300) : undefined;
     const triggerAt = Math.min(...fresh.map((s) => s.at), interim?.at ?? Infinity);
@@ -371,6 +375,10 @@ export class Session {
     if (this.detectAgain) this.requestDetect();
   }
 
+  private activeClaims(): Claim[] {
+    return [...this.claims.values()].filter((c) => c.status !== "skipped");
+  }
+
   /** Creates (or ignores, if duplicate) a claim and verifies it when the mode allows. */
   private addClaim(d: DetectedClaim, meta: DetectMeta, evidenceContext: string, hint?: Claim): Claim | undefined {
     if (d.score < config.buttonThreshold) return undefined;
@@ -378,7 +386,7 @@ export class Session {
     const now = Date.now();
     const quote = normalize(d.quote);
     const claimText = normalize(d.claim);
-    const recent = [...this.claims.values()].filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS);
+    const recent = this.activeClaims().filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS);
     const matches = (c: Claim) => {
       if (normalize(c.claim) === claimText) return !oppositeQuotes(c.quote, d.quote);
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
@@ -413,7 +421,14 @@ export class Session {
     this.verificationContext.set(claim, evidenceContext);
 
     if (this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
-    else this.emit(claim);
+    else {
+      claim.note ??= this.mode === "manual"
+        ? "Modo manual: pulsa Comprobar para verificarla."
+        : d.housekeeping
+          ? "Parece organización del programa; pulsa Comprobar si quieres verificarla."
+          : "Confianza media: en reserva para ahorrar cuota. Pulsa Comprobar si quieres verificarla.";
+      this.emit(claim);
+    }
     return claim;
   }
 
@@ -545,7 +560,7 @@ export class Session {
     try {
       const input = { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today() };
       const r = await withDeadline(VERIFY_TIMEOUT_MS, this.abort.signal, (signal) => this.deps.verify(input, signal));
-      if (!this.claims.has(claim.id)) return;
+      if (this.claims.get(claim.id) !== claim) return;
       claim.status = "done";
       claim.label = r.label;
       claim.summary = r.summary;
@@ -556,7 +571,7 @@ export class Session {
       claim.note = r.note;
       if (r.switchedReason) this.send({ type: "notice", level: "warn", text: r.switchedReason });
     } catch (err) {
-      if (this.closed || !this.claims.has(claim.id)) return;
+      if (this.closed || this.claims.get(claim.id) !== claim) return;
       claim.status = "error";
       claim.note = err instanceof Timeout
         ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."
@@ -583,9 +598,17 @@ export class Session {
 
   // ---------------------------------------------------------------- button
 
+  private checkClaim(claimId: string): void {
+    const claim = this.claims.get(claimId);
+    if (!claim || claim.status === "checking" || claim.status === "done") return;
+    claim.trigger = "button";
+    claim.note = undefined;
+    this.enqueueVerify(claim);
+  }
+
   private async checkRecent(windowMs: number): Promise<void> {
     const now = Date.now();
-    const recent = [...this.claims.values()].filter((c) => now - c.createdAt <= windowMs);
+    const recent = this.activeClaims().filter((c) => now - c.createdAt <= windowMs);
     if (recent.length) {
       for (const c of recent) {
         c.trigger = "button";

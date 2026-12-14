@@ -35,6 +35,69 @@ function harness(answers: DetectedClaim[][]) {
   return { session, inputs, claims, verified: () => verified };
 }
 
+test("unverified candidates explain manual mode, housekeeping and medium confidence", async (t) => {
+  const claim = "El teatro municipal abrió el lunes.";
+  const candidate = { claim, quote: claim, kind: "hecho" as const, score: 0.4 };
+  for (const [mode, detection, note] of [
+    ["manual", { ...candidate, score: 0.95 }, "Modo manual: pulsa Comprobar para verificarla."],
+    ["auto", { ...candidate, housekeeping: "horario" }, "Parece organización del programa; pulsa Comprobar si quieres verificarla."],
+    ["radar", candidate, "Confianza media: en reserva para ahorrar cuota. Pulsa Comprobar si quieres verificarla."],
+  ] as const) {
+    const h = harness([[detection]]);
+    t.after(() => h.session.close());
+    h.session.handle({ type: "hello", mode });
+    h.session.handle({ type: "text_input", seq: 1, text: claim });
+    await new Promise((resolve) => setImmediate(resolve));
+    const [row] = h.claims.values();
+    assert.equal(row?.status, "candidate");
+    assert.equal(row?.note, note);
+    assert.equal(h.verified(), 0);
+  }
+});
+
+test("check_claim bypasses the time window and budget, retries errors and ignores duplicate clicks", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { maxVerifyPerMin, verifyBurst } = config;
+  config.maxVerifyPerMin = config.verifyBurst = 0;
+  t.after(() => { Object.assign(config, { maxVerifyPerMin, verifyBurst }); });
+  const rows = new Map<string, Claim>();
+  let calls = 0;
+  const session = new Session((msg) => {
+    if (msg.type === "claim") rows.set(msg.claim.id, msg.claim);
+  }, {
+    detect: async ({ fresh }) => [{ quote: fresh, claim: fresh, kind: "hecho", score: 0.9 }],
+    verify: async () => {
+      if (++calls === 1) throw new Error("Fallo temporal");
+      return { label: "respaldado", summary: "ok", sources: [], verifier: "google" };
+    },
+  });
+  t.after(() => session.close());
+  session.handle({ type: "text_input", text: "El teatro municipal abrió el lunes.", seq: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  const [row] = rows.values();
+  assert.ok(row);
+  assert.equal(row.status, "candidate");
+  assert.match(row.note!, /^En cola/);
+  t.mock.timers.tick(65_000);
+  session.handle({ type: "check_claim", claimId: "missing" });
+  assert.equal(calls, 0);
+  const click = () => session.handle({ type: "check_claim", claimId: row.id });
+  click();
+  click();
+  assert.equal(calls, 1);
+  assert.equal(rows.get(row.id)?.status, "checking");
+  assert.equal(rows.get(row.id)?.note, undefined);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(rows.get(row.id)?.status, "error");
+  click();
+  assert.equal(rows.get(row.id)?.note, undefined);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(rows.get(row.id)?.status, "done");
+  assert.equal(rows.get(row.id)?.trigger, "button");
+  click();
+  assert.equal(calls, 2);
+});
+
 test("a repetition in other words goes on the same card and is not checked again", async () => {
   const h = harness([
     [{ quote: "soy el presidente que más veces ha ido a Ceuta", claim: "Sánchez es el presidente que más veces ha visitado Ceuta", score: 0.9, kind: "cifra" }],
@@ -186,6 +249,11 @@ test("a corrected final retires just the provisional verdict that changed", asyn
     assert.equal(old?.surface, false);
     assert.deepEqual(cards.filter(c => c.surface).map(c => c.quote).sort(), [other, final].sort());
     assert.equal(h.verified(), 3);
+    h.session.handle({ type: "check_claim", claimId: old!.id });
+    assert.equal(h.claims.get(old!.id)?.status, "checking");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.claims.get(old!.id)?.status, "done");
+    assert.equal(h.verified(), 4);
   } finally {
     h.session.close();
   }

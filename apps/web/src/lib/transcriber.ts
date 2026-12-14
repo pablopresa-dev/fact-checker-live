@@ -1,5 +1,6 @@
-import { GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, type Session } from "@google/genai";
+import type { LiveConnectConfig, LiveServerMessage, Session } from "@google/genai";
 import { SpeechPauses } from "./pauses";
+import { storedCode } from "./server";
 
 /**
  * Streams microphone audio straight from the browser to Gemini Transcribe Live, with a single-use
@@ -47,6 +48,7 @@ export interface TranscriberEvents {
   onFinal(text: string, languageCode?: string): void;
   onStatus(status: "connecting" | "live" | "reconnecting" | "stopped"): void;
   onError(message: string): void;
+  onAuthError?(): void;
 }
 
 interface TokenResponse {
@@ -54,6 +56,23 @@ interface TokenResponse {
   model: string;
   config: LiveConnectConfig;
   error?: string;
+}
+
+export async function readTokenResponse(res: Response, onAuthError?: () => void): Promise<TokenResponse> {
+  const text = await res.text();
+  let body: TokenResponse | undefined;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Proxies can return HTML or an empty body when the service is unavailable.
+  }
+  if (res.status === 401) {
+    onAuthError?.();
+    throw new Error(body?.error ?? "Código de invitación necesario o no válido.");
+  }
+  if (!res.ok) throw new Error(body?.error ?? `El servidor no responde (HTTP ${res.status})`);
+  if (!body?.token || !body.model || !body.config) throw new Error("El servidor no devolvió un token válido.");
+  return body;
 }
 
 export class Transcriber {
@@ -204,14 +223,17 @@ export class Transcriber {
   }
 
   private async open(languageCodes: readonly string[]): Promise<Session> {
+    const code = storedCode();
     const res = await fetch("/api/token", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(code && { "X-Access-Code": code }) },
       body: JSON.stringify({ languageCodes }),
     });
-    const body = (await res.json()) as TokenResponse;
-    if (!res.ok) throw new Error(body.error ?? `token: HTTP ${res.status}`);
+    const body = await readTokenResponse(res, () => {
+      if (!this.stopped) this.ev.onAuthError?.();
+    });
 
+    const { GoogleGenAI } = await import("@google/genai");
     const ai = new GoogleGenAI({ apiKey: body.token, httpOptions: { apiVersion: "v1beta" } });
     let session: Session | undefined;
     session = await ai.live.connect({

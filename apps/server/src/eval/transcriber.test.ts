@@ -1,7 +1,21 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { LiveServerMessage, Session } from "@google/genai";
-import { pcmLevel, Transcriber } from "../../../web/src/lib/transcriber.ts";
+import { pcmLevel, readTokenResponse, Transcriber } from "../../../web/src/lib/transcriber.ts";
+
+test("empty and HTML token errors report the HTTP status and only 401 requests an invitation", async () => {
+  let rejected = 0;
+  const parse = (status: number, body: string) =>
+    readTokenResponse(new Response(body, { status }), () => rejected++);
+  for (const body of ["", "<html>Bad gateway</html>"]) {
+    await assert.rejects(parse(502, body), { message: "El servidor no responde (HTTP 502)" });
+  }
+  await assert.rejects(parse(503, '{"error":"En mantenimiento"}'), /En mantenimiento/);
+  assert.equal(rejected, 0);
+  await assert.rejects(parse(401, ""), /Código de invitación necesario o no válido/);
+  await assert.rejects(parse(401, '{"error":"Invitación caducada"}'), /Invitación caducada/);
+  assert.equal(rejected, 2);
+});
 
 // Test the real callbacks and rotation clock without requesting credentials or sending audio.
 async function fixture(t: TestContext) {

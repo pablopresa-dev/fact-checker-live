@@ -1,0 +1,13 @@
+.git
+**/node_modules
+apps/*/dist
+**/.env
+**/.env.*
+**/.chatgpt-auth.json
+**/*.log
+eval
+apps/server/src/eval
+**/*.test.ts
+**/*.wav
+**/*.mp3
+**/*.jsonl

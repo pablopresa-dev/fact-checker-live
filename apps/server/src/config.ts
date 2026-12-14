@@ -15,6 +15,8 @@ function str(name: string, fallback: string): string {
 
 export const config = {
   apiKey: process.env.GEMINI_API_KEY ?? "",
+  accessCode: str("ACCESS_CODE", "").trim(),
+  staticDir: str("STATIC_DIR", "").trim(),
   port: num("PORT", 8787),
   host: str("HOST", "127.0.0.1"),
   transcribeModel: str("TRANSCRIBE_MODEL", "gemini-transcribe-live-1"),
