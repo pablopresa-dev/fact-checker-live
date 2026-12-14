@@ -54,7 +54,7 @@ export interface Claim {
   consensus?: string;
   sources: Source[];
   /** Which verifier produced the result. */
-  verifier?: "google" | "wikipedia";
+  verifier?: VerifierEngine;
   trigger: "auto" | "button";
   /** True when the UI should interrupt (big card + vibration). */
   surface: boolean;
@@ -65,13 +65,18 @@ export interface Claim {
   timings: StageTimings;
   createdAt: number;
   note?: string;
+  /** Later times the same claim was said in other words. They share this card and are not checked again. */
+  repeats?: { quote: string; segSeq: number; at: number }[];
 }
+
+/** The search behind a verdict: Gemini with Google Search, Wikipedia, or a Responses-API model with web search. */
+export type VerifierEngine = "google" | "wikipedia" | "openai" | "meta" | "bedrock" | "openrouter";
 
 export interface PublicConfig {
   transcribeModel: string;
   detectorModel: string;
   verifierModel: string;
-  verifier: "google" | "wikipedia" | "auto";
+  verifier: VerifierEngine | "auto";
   languageCodes: string[];
   maxVerifyPerMin: number;
 }
@@ -86,6 +91,7 @@ export type ClientMsg =
   | { type: "text_input"; text: string; seq: number }
   /** The "¿Es verdad?" button: check what was said in the last windowMs. */
   | { type: "check_recent"; windowMs: number }
+  | { type: "check_claim"; claimId: string }
   | { type: "reset" };
 
 // ---------- server -> client ----------

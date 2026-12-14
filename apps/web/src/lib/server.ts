@@ -1,48 +1,86 @@
 import type { ClientMsg, ServerMsg } from "@fcl/shared";
 
+const ACCESS_KEY = "fcl_access_code";
+
+export function storedCode(): string {
+  return typeof window === "undefined" ? "" : window.localStorage.getItem(ACCESS_KEY) ?? "";
+}
+
+export function consumeInvite(): void {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get("code");
+  if (code === null) return;
+  url.searchParams.delete("code");
+  window.history.replaceState(window.history.state, "", url);
+  window.localStorage.setItem(ACCESS_KEY, code.trim());
+}
+
 /** WebSocket to our server, with automatic reconnection. Messages sent while disconnected are dropped. */
 export class ServerLink {
   private ws: WebSocket | undefined;
-  private closed = false;
   private retries = 0;
+  private retryTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly onMessage: (msg: ServerMsg) => void,
     private readonly onOpen: () => void,
     private readonly onStatus: (connected: boolean) => void,
+    private readonly onAuthError: () => void,
   ) {
     this.connect();
   }
 
   send(msg: ClientMsg): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+    if (this.ws?.readyState === window.WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
   close(): void {
-    this.closed = true;
+    clearTimeout(this.retryTimer);
     this.ws?.close();
+    this.ws = undefined;
+  }
+
+  enter(code: string): void {
+    this.close();
+    window.localStorage.setItem(ACCESS_KEY, code.trim());
+    this.connect();
   }
 
   private connect(): void {
+    const { location } = window;
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const url = new URL(`${proto}://${location.host}/ws`);
+    const code = storedCode();
+    if (code) url.searchParams.set("code", code);
+    const ws = new window.WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
-      this.retries = 0;
-      this.onStatus(true);
+      if (this.ws !== ws) return;
       this.onOpen();
     };
     ws.onmessage = (e) => {
+      if (this.ws !== ws) return;
       try {
-        this.onMessage(JSON.parse(String(e.data)) as ServerMsg);
+        const msg = JSON.parse(String(e.data)) as ServerMsg;
+        // The upgrade also succeeds for rejected clients. Wait for the session.
+        if (msg.type === "ready") {
+          this.retries = 0;
+          this.onStatus(true);
+        }
+        this.onMessage(msg);
       } catch {
         /* ignore malformed */
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (event) => {
+      if (this.ws !== ws) return;
+      this.ws = undefined;
       this.onStatus(false);
-      if (this.closed) return;
-      setTimeout(() => this.connect(), Math.min(5_000, 300 * 2 ** this.retries++));
+      if (event.code === 4401) {
+        this.onAuthError();
+        return;
+      }
+      this.retryTimer = setTimeout(() => this.connect(), Math.min(5_000, 300 * 2 ** this.retries++));
     };
   }
 }

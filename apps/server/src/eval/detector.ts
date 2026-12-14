@@ -10,6 +10,12 @@ import { config } from "../config.ts";
 import { detectClaims } from "../detector.ts";
 import { errorMessage } from "../gemini.ts";
 
+if (process.argv[2] === "--comparar-jev") {
+  const { compare } = await import("./compare.ts");
+  await compare(process.argv.slice(3));
+  process.exit(process.exitCode ?? 0);
+}
+
 interface Row {
   text: string;
   checkable: boolean;

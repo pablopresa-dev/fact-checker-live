@@ -119,6 +119,12 @@ html, body, #root {
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
+.top-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .modes {
   display: inline-flex;
   padding: 3px;
@@ -138,6 +144,17 @@ html, body, #root {
   border-radius: 9px;
   cursor: pointer;
   transition: all 150ms ease;
+}
+
+.languages button {
+  padding-inline: 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 420px) {
+  .top-controls .modes button {
+    padding-inline: 6px;
+  }
 }
 
 .modes button:hover {
@@ -628,7 +645,7 @@ html, body, #root {
   gap: 8px;
 }
 
-.simulate input {
+.simulate input, .invite input {
   flex: 1;
   padding: 9px 12px;
   border-radius: 10px;
@@ -638,7 +655,7 @@ html, body, #root {
   font-size: 13px;
 }
 
-.simulate button {
+.simulate button, .invite button {
   border: 0;
   border-radius: 10px;
   padding: 9px 14px;
@@ -647,6 +664,46 @@ html, body, #root {
   font-weight: 700;
   font-size: 13px;
   cursor: pointer;
+}
+
+.invite {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 24px;
+}
+
+.invite form {
+  position: relative;
+  width: min(100%, 380px);
+  display: grid;
+  gap: 12px;
+  padding: clamp(20px, 6vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface-strong);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 24%);
+}
+
+.invite h1 {
+  margin: 0 0 12px;
+  font-size: 23px;
+}
+
+.invite label, .invite p {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.invite p {
+  margin: 0;
+  color: #fca5a5;
+}
+
+.invite input, .invite button {
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
 }
 
 .timeline {
@@ -670,6 +727,34 @@ html, body, #root {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 6px;
+}
+
+.timeline-check {
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid rgb(56 189 248 / 28%);
+  background: rgb(56 189 248 / 10%);
+  color: #7dd3fc;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.timeline-check:hover:enabled {
+  background: rgb(56 189 248 / 20%);
+}
+
+.timeline-check:disabled, .invite button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.timeline-note {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .timeline-claim {

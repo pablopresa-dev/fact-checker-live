@@ -1,8 +1,11 @@
 import { config } from "../config.ts";
-import { errorMessage } from "../gemini.ts";
+import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
+import type { VerifierEngine } from "@fcl/shared";
 import { verifyWithGoogle } from "./google.ts";
+import { verifyWithOpenRouter } from "./openrouter.ts";
+import { verifyWithResponses } from "./responses.ts";
 import { verifyWithWikipedia } from "./wikipedia.ts";
-import type { VerifyInput, VerifyResult } from "./types.ts";
+import { outOfScope, type VerifyInput, type VerifyResult } from "./types.ts";
 
 export type { VerifyInput, VerifyResult } from "./types.ts";
 
@@ -22,7 +25,15 @@ export interface VerifyOutcome extends VerifyResult {
 }
 
 export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<VerifyOutcome> {
+  // A made-up example or a remark about this conversation is no fact: no search, no label, no quota spent.
+  const notAFact = outOfScope(input);
+  if (notAFact) return { label: "sin_datos", summary: notAFact, sources: [], verifier: activeVerifier() };
   if (config.verifier === "wikipedia") return verifyWithWikipedia(input, signal);
+  // A chosen web-search model is used as is: no silent fallback that would mix engines in one comparison.
+  if (config.verifier === "openai" || config.verifier === "meta" || config.verifier === "bedrock") {
+    return verifyWithResponses(config.verifier, input, signal);
+  }
+  if (config.verifier === "openrouter") return verifyWithOpenRouter(input, signal);
   if (config.verifier === "google") return verifyWithGoogle(input, signal);
 
   // auto
@@ -32,6 +43,8 @@ export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<
   } catch (err) {
     if (signal?.aborted) throw err;
     const msg = errorMessage(err);
+    // Wikipedia's reader is a Gemini model too: without balance it fails the same way.
+    if (isOutOfCredit(msg)) throw new Error(OUT_OF_CREDIT_TEXT);
     const fallback = await verifyWithWikipedia(input, signal);
     if (isCapabilityError(msg)) {
       googleUnavailable = msg;
@@ -44,7 +57,7 @@ export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<
   }
 }
 
-export function activeVerifier(): "google" | "wikipedia" {
+export function activeVerifier(): VerifierEngine {
   if (config.verifier === "auto") return googleUnavailable ? "wikipedia" : "google";
   return config.verifier;
 }

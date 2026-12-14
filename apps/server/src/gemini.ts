@@ -24,6 +24,13 @@ export function parseJsonObject<T>(text: string): T | undefined {
   }
 }
 
+/** The project has no prepaid balance left: every call fails until someone tops it up, so retrying is pointless. */
+export function isOutOfCredit(msg: string): boolean {
+  return /"code":\s*402\b|prepayment credits|credits are depleted/i.test(msg);
+}
+
+export const OUT_OF_CREDIT_TEXT = "Se ha agotado el saldo de la API de Gemini. Recárgalo en AI Studio; hasta entonces no puedo detectar ni comprobar datos.";
+
 export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);

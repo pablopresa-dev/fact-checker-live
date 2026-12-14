@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+.chatgpt-auth.json
 .env.*
 !.env.example
 *.log

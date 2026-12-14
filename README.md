@@ -8,7 +8,7 @@ navegador ── micro → PCM 16 kHz (100 ms) ──WS + token temporal──�
     │            ◄── texto provisional / final ──┘
     └── texto ──WS──► servidor Node
                        ├─ detector (Gemini Flash-Lite, JSON): ¿hay un dato falsable? cita literal, nota 0–1
-                       ├─ duplicados, umbral, máx. N comprobaciones/min
+                       ├─ duplicados, umbral, N comprobaciones/min de media (hasta 12 ahorradas para ráfagas)
                        └─ verificador: Gemini + Google Search  (o Wikipedia, alternativa gratuita)
     ◄── tarjeta: etiqueta + resumen + fuente ──┘
 ```
@@ -24,6 +24,9 @@ navegador ── micro → PCM 16 kHz (100 ms) ──WS + token temporal──�
 El botón **«¿Es verdad?»** funciona en los tres modos: mira el último minuto. Lo que ya estaba comprobado sale al
 instante; lo pendiente se comprueba en ese momento. Si el detector no había visto nada, vuelve a leer el minuto con un
 umbral más bajo.
+
+En **Historial**, cada afirmación pendiente explica por qué espera. Pulsa **Comprobar** en su fila para verificarla
+incluso después del último minuto o para reintentar un error. Las comprobaciones manuales pueden consumir cuota.
 
 Etiquetas: **Respaldado · En parte · Contradicho · Sin datos claros**. Nunca «verdadero» o «falso»: la etiqueta dice lo
 que muestran las fuentes. Sin fuentes reales de la búsqueda no hay etiqueta.
@@ -44,6 +47,24 @@ Abre <http://localhost:5173>. Sin micro, abre **Historial** y escribe frases en 
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red
 local, y cualquiera en ella podría gastar tu cuota.
 
+## Beta con invitación en Docker y Cloud Run
+
+Con `ACCESS_CODE` vacío, el servidor queda abierto para uso local. Para la beta, define un código largo y aleatorio
+en el servidor. Se puede escribir al entrar o compartir en un enlace `https://tu-servicio/?code=CODIGO`. La web lo
+guarda en `localStorage` y lo quita de la barra de direcciones. El enlace y la conexión WebSocket pueden dejar el
+código en registros de solicitudes. Limita el acceso a esos registros y cambia el código si se filtra.
+
+```bash
+docker build -t fact-checker-live .
+docker run --rm -p 127.0.0.1:8080:8080 --env-file apps/server/.env fact-checker-live
+```
+
+Para Cloud Run, publica la imagen en Artifact Registry y despliega un único servicio en el puerto 8080 con HTTPS
+y acceso público a la pantalla de entrada. Inyecta `GEMINI_API_KEY` y `ACCESS_CODE` desde Secret Manager al ejecutar
+el contenedor. Configura un tiempo de espera suficiente para las sesiones WebSocket. Comprueba que `/api/health`
+devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
+`/ws`. El frontend compilado se sirve desde `apps/web/dist` salvo que definas `STATIC_DIR`.
+
 ## Comprobaciones
 
 ```bash
@@ -51,7 +72,11 @@ npm run typecheck
 npm test                         # tests unitarios (normalizar, duplicados, citas literales)
 npm run eval:detector            # precisión/recall y latencia del detector con eval/detector.es.jsonl (gasta cuota)
 npm run eval:detector -- 10      # solo las 10 primeras
+npm run eval:replay -- <captura> <salida> --stub-verify   # repite una pasada grabada por la sesión, sin audio (gasta detector)
+npm run eval:reverify -- <captura> <salida>               # vuelve a verificar las afirmaciones de una pasada (gasta búsquedas)
 ```
+
+Las pasadas con audio real y su puntuación con Careo están en [eval/careo-replays/](eval/careo-replays/RESULTADOS.md).
 
 ## Coste y nivel gratuito (consultado el 11-12-2026)
 
@@ -61,6 +86,10 @@ npm run eval:detector -- 10      # solo las 10 primeras
 - **Google Search grounding**: **no está en el nivel gratuito** para Gemini 3.x. Con facturación activada incluye
   5.000 búsquedas al mes gratis (compartidas entre los modelos Gemini 3+). Después, 14 $ por 1.000 búsquedas, con un
   tope de 1.500 al día.
+- **Comprobaciones automáticas**: `MAX_VERIFY_PER_MIN` (6) es la media por minuto. Los ratos tranquilos ahorran hasta
+  `VERIFY_BURST` (12) para una ráfaga: un minuto puede llegar a 18 (las 12 ahorradas más las 6 que se recargan en
+  ese minuto) si los anteriores gastaron poco. El tope por sesión sigue en `MAX_VERIFY_PER_SESSION` (150). En un
+  tramo de 10 minutos el máximo pasa de 60 a 72 búsquedas.
 - En el nivel gratuito **Google puede usar el contenido para mejorar sus productos**. En el de pago, no. Son
   conversaciones privadas: tenlo en cuenta.
 

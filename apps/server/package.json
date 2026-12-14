@@ -6,16 +6,19 @@
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "test": "tsx --test src/**/*.test.ts",
-    "eval:detector": "tsx --env-file-if-exists=.env src/eval/detector.ts"
+    "eval:detector": "tsx --env-file-if-exists=.env src/eval/detector.ts",
+    "eval:replay": "tsx --env-file-if-exists=.env src/eval/replay.ts",
+    "eval:reverify": "tsx --env-file-if-exists=.env src/eval/reverify.ts",
+    "login:chatgpt": "tsx --env-file-if-exists=.env src/chatgpt-login.ts"
   },
   "dependencies": {
     "@fcl/shared": "*",
     "@google/genai": "^3.9.0",
+    "tsx": "^4.23.15",
     "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/ws": "^8.18.2",
-    "tsx": "^4.23.15"
+    "@types/ws": "^8.18.2"
   }
 }
