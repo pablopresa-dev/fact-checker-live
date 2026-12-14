@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Claim } from "@fcl/shared";
 import { Session } from "./session.ts";
-import { conflictingDetails, correctedQuote, couldBeSameClaim, coveringClaim, figures, isSameClaim } from "./text.ts";
+import { conflictingDetails, correctedQuote, couldBeSameClaim, coveringClaim, figures, isSameClaim, numbersIn } from "./text.ts";
 
 const changes = [
   ["El puerto recibió 17 barcos en 2025", "El puerto recibió 19 barcos en 2025"],
@@ -58,7 +58,29 @@ test("figures keep their unit and leave out years, periods, labels and small bar
   assert.deepEqual(figures("Comprar es un 76% más caro y alquilar un 45 por ciento"), ["76%", "45%"]);
   assert.deepEqual(figures("Hay 3 millones y medio de autónomos y 3 millones de parados"), ["3.5 millones", "3 millones"]);
   assert.deepEqual(figures("En 2024, durante ocho años, el artículo 47 y Antena 3 dieron 2 avisos"), []);
-  assert.deepEqual(figures("Se han terminado 726.000 viviendas"), ["726.000"]);
+  assert.deepEqual(figures("Se han terminado 726.000 viviendas"), ["726000"]);
+});
+
+test("spoken, mixed and grouped numbers agree without losing scale or short decimals", () => {
+  for (const [amount, forms] of [
+    ["6027000", ["6 millones 27.000", "6 millones 27 mil", "seis millones veintisiete mil", "6.027.000", "6027000"]],
+    ["5000000000", ["5.000 millones", "5000 millones", "cinco mil millones"]],
+    ["2000000", ["dos millones", "2 millones", "2.000.000"]],
+    ["1027000", ["un millón 27 mil", "1.027.000"]],
+  ] as const) {
+    for (const form of forms) {
+      assert.deepEqual(numbersIn(form), [amount], form);
+      assert.equal(conflictingDetails("Hubo " + form + " visitas", "Hubo " + amount + " visitas"), false, form);
+    }
+  }
+  assert.deepEqual(numbersIn("2,1 y 3,5 y 4,2 %"), ["2.1", "3.5", "4.2"]);
+  assert.deepEqual(figures("Subió el 4,2 %"), ["4.2%"]);
+  assert.deepEqual(numbersIn("3,5 millones en 2025"), ["3500000", "2025"]);
+  assert.deepEqual(numbersIn("tres millones y medio"), ["3500000"]);
+  assert.deepEqual(numbersIn("6 millones, 27 mil"), ["6000000", "27000"]);
+  assert.ok(conflictingDetails("2,1", "21"));
+  assert.ok(conflictingDetails("6 millones 27 mil", "6.270.000"));
+  assert.ok(conflictingDetails("5.000 millones", "5.000"));
 });
 
 test("a claim that only restates figures already heard repeats them; a new figure or subject does not", () => {

@@ -119,6 +119,12 @@ html, body, #root {
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
+.top-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .modes {
   display: inline-flex;
   padding: 3px;
@@ -138,6 +144,17 @@ html, body, #root {
   border-radius: 9px;
   cursor: pointer;
   transition: all 150ms ease;
+}
+
+.languages button {
+  padding-inline: 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 420px) {
+  .top-controls .modes button {
+    padding-inline: 6px;
+  }
 }
 
 .modes button:hover {

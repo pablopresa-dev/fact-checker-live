@@ -4,7 +4,7 @@ import type { ClientMsg, ServerMsg } from "@fcl/shared";
 import { config, publicConfig, verifierModelFor } from "./config.ts";
 import { errorMessage } from "./gemini.ts";
 import { Session } from "./session.ts";
-import { createLiveToken } from "./token.ts";
+import { createLiveToken, InvalidTokenRequest, tokenLanguageCodes } from "./token.ts";
 
 function json(res: import("node:http").ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -18,10 +18,17 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ok: true, hasKey: !!config.apiKey, config: publicConfig() });
     }
     if (req.method === "POST" && url.pathname === "/api/token") {
-      return json(res, 200, await createLiveToken());
+      let raw = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        raw += chunk;
+        if (raw.length > 1024) return json(res, 413, { error: "Solicitud demasiado grande." });
+      }
+      return json(res, 200, await createLiveToken(tokenLanguageCodes(raw)));
     }
     json(res, 404, { error: "not found" });
   } catch (err) {
+    if (err instanceof InvalidTokenRequest) return json(res, 400, { error: err.message });
     console.error("[http]", url.pathname, errorMessage(err));
     json(res, 500, { error: errorMessage(err) });
   }

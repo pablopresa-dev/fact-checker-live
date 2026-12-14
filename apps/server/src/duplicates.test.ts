@@ -109,6 +109,38 @@ test("a combined claim folds only when every part repeats a fact already heard",
   assert.equal(otherPlace.checked.length, 3, "Italia for Francia");
 });
 
+test("a previously checked compound covers either part, with each figure tied to its place and subject", async () => {
+  const claim = "Hubo 46 muertos en Adamuz y 69 muertos en Urda";
+  const previous = { claim, quote: claim };
+  const parts = ["Hubo 46 muertos en Adamuz", "Hubo 69 muertos en Urda"];
+  for (const part of parts) assert.equal(coveringClaim(part, part, [previous]), previous);
+  const { checked, cards } = await play([claim, ...parts]);
+  assert.deepEqual(checked, [claim]);
+  assert.equal(cards.length, 1);
+  for (const part of ["Hubo 46 muertos en Urda", "Hubo 69 heridos en Urda", "No hubo 46 muertos en Adamuz",
+    "Hubo 46 mil muertos en Adamuz", "Hubo 69 muertos en Urda en 2025", claim + " y 46 heridos en Ferrol"]) {
+    assert.equal(coveringClaim(part, part, [previous]), undefined, part);
+  }
+  const house = "La casa tiene una terraza de 200 m² y un garaje de 40 m²";
+  const other = "La casa tiene una vivienda de 200 m²";
+  assert.equal(coveringClaim(other, other, [{ claim: house, quote: house }]), undefined);
+  assert.equal((await play([house, other])).checked.length, 2);
+});
+
+test("identical normalized rewrites tolerate extra quote numbers but never a denial or an opposite trend", async () => {
+  const claim = "El empleo subió a 6.027.000 personas.";
+  const first = "El empleo ha subido a 6 millones 27.000 personas desde 2020.";
+  for (const repeatOf of [undefined, 1]) {
+    const rewrite = (_: string, turn: number) => ({ claim: turn ? claim.toUpperCase() : claim, repeatOf: turn ? repeatOf : undefined });
+    const same = await play([first, "El empleo ha subido a 6.027.000 personas."], rewrite);
+    assert.equal(same.checked.length, 1);
+    for (const verb of ["no ha subido", "ha bajado"]) {
+      const other = await play([first, first.replace("ha subido", verb)], rewrite);
+      assert.equal(other.checked.length, 2, verb);
+    }
+  }
+});
+
 test("a real repetition still goes on the earlier card and is not paid for again", async () => {
   const restated: [string, string, string][] = [
     ["number as a word", "En sus últimos cuatro años de mandato en Galicia hizo solo 16 viviendas protegidas.",

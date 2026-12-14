@@ -11,6 +11,7 @@ import {
   coveringClaim,
   isSameClaim,
   normalize,
+  oppositeQuotes,
   sameUtterance,
   scannedPrefixEnd,
   textAroundQuote,
@@ -49,7 +50,7 @@ export interface SessionOptions {
 }
 
 const DEDUPE_WINDOW_MS = 15 * 60_000;
-const MAX_PARALLEL_VERIFY = 3;
+const MAX_PARALLEL_VERIFY = 5;
 /** Most checks the budget can save up. Never below the per-minute rate. */
 const verifyCapacity = () => Math.max(config.verifyBurst, config.maxVerifyPerMin);
 /** A model call that never answers must not stall the session: detection waits for one call at a time. */
@@ -211,8 +212,8 @@ export class Session {
 
   /**
    * Scans interim text in real time while the speaker is still talking:
-   * - Immediately every ~55 new chars (~9-10 words), throttled to ~1.2 s so continuous speech never starves detection.
-   * - Or after a short pause (450 ms) once at least ~25 new chars arrived.
+   * - Immediately every 45 new chars, throttled to 900 ms so continuous speech never starves detection.
+   * - Or after a short pause (350 ms) once at least 25 new chars arrived.
    */
   private onInterim(seq: number, text: string): void {
     const clean = text.trim();
@@ -225,13 +226,13 @@ export class Session {
       : clean.length;
     const now = Date.now();
 
-    if (delta >= 55 && now - this.lastSpeculativeAt >= 1_200) {
+    if (delta >= 45 && now - this.lastSpeculativeAt >= 900) {
       this.lastSpeculativeAt = now;
       this.requestDetect();
       return;
     }
 
-    const pauseMs = Math.min(config.interimStableMs, 450);
+    const pauseMs = Math.min(config.interimStableMs, 350);
     this.interimTimer = setTimeout(() => {
       if (!this.interim || this.interim.text !== clean) return;
       if (delta < 25) return;
@@ -334,15 +335,8 @@ export class Session {
         }
         const meta: DetectMeta = { trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
-        // The hint is the detector's guess: a claim with a changed subject, place or unit is checked on its own.
-        const sameQuote = normalize(d.quote).length >= 24 && normalize(d.quote) === normalize(repeated?.quote ?? "");
-        if (repeated && this.claims.has(repeated.id) && couldBeSameClaim(repeated.claim, d.claim, sameQuote)
-          && !conflictingDetails(repeated.quote, d.quote)) {
-          this.noteRepeat(repeated, d, meta);
-          continue;
-        }
         const evidenceContext = textAroundQuote(transcript, d.quote, context.slice(-300).length);
-        this.addClaim(d, meta, evidenceContext);
+        this.addClaim(d, meta, evidenceContext, repeated);
       }
     } catch (err) {
       if (this.closed) return;
@@ -378,19 +372,23 @@ export class Session {
   }
 
   /** Creates (or ignores, if duplicate) a claim and verifies it when the mode allows. */
-  private addClaim(d: DetectedClaim, meta: DetectMeta, evidenceContext: string): Claim | undefined {
+  private addClaim(d: DetectedClaim, meta: DetectMeta, evidenceContext: string, hint?: Claim): Claim | undefined {
     if (d.score < config.buttonThreshold) return undefined;
 
     const now = Date.now();
     const quote = normalize(d.quote);
-    const dup = [...this.claims.values()].find((c) => {
-      if (now - c.createdAt >= DEDUPE_WINDOW_MS) return false;
+    const claimText = normalize(d.claim);
+    const recent = [...this.claims.values()].filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS);
+    const matches = (c: Claim) => {
+      if (normalize(c.claim) === claimText) return !oppositeQuotes(c.quote, d.quote);
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
-      return isSameClaim(c.claim, d.claim, sameQuote) && !conflictingDetails(c.quote, d.quote);
-    });
-    // "Comprar es un 76 % más caro y alquilar un 45 %" after both figures were already heard: nothing new to check.
-    const covering = dup ?? (meta.trigger === "button" ? undefined : coveringClaim(d.claim, d.quote,
-      [...this.claims.values()].filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS)));
+      const compare = c === hint ? couldBeSameClaim : isSameClaim;
+      return compare(c.claim, d.claim, sameQuote) && !conflictingDetails(c.quote, d.quote);
+    };
+    const dup = hint && recent.includes(hint) && matches(hint) ? hint : recent.find(matches);
+    // An identical rewrite rejected for an opposite quote cannot qualify as a partial match.
+    const covering = dup ?? (meta.trigger === "button" ? undefined :
+      coveringClaim(d.claim, d.quote, recent.filter((c) => normalize(c.claim) !== claimText)));
     if (covering) {
       this.noteRepeat(covering, d, meta);
       return covering;

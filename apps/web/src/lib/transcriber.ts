@@ -70,13 +70,23 @@ export class Transcriber {
   private utteranceSince = new WeakMap<Session, number>();
   private pauses = new SpeechPauses();
   private rotating = false;
+  private rotateAfterHandoff = false;
 
-  constructor(private readonly ev: TranscriberEvents) {}
+  constructor(private readonly ev: TranscriberEvents, private languageCodes: readonly string[] = ["es-ES"]) {}
+
+  setLanguageCodes(codes: readonly string[]): void {
+    if (codes.join() === this.languageCodes.join()) return;
+    this.languageCodes = codes;
+    if (this.stopped || !this.active || this.rotating) return;
+    // Only one previous stream can owe a final at a time.
+    if (this.handoff) this.rotateAfterHandoff = true;
+    else void this.rotate();
+  }
 
   async start(): Promise<void> {
     this.stopped = false;
     this.ev.onStatus("connecting");
-    const session = await this.open();
+    const session = await this.openSelected();
     if (this.stopped) return session.close();
     this.active = session;
     this.ev.onStatus("live");
@@ -108,19 +118,22 @@ export class Transcriber {
   }
 
   private async rotate(): Promise<void> {
-    if (this.stopped || this.rotating) return;
+    if (this.stopped || this.rotating || !this.active) return;
+    clearTimeout(this.rotateTimer);
     this.rotating = true;
     try {
-      const next = await this.open();
+      const next = await this.openSelected();
       if (this.stopped) return next.close();
       const old = this.active;
       this.active = next;
       if (old) this.retire(old);
+      else this.ev.onStatus("live");
       this.scheduleRotate();
     } catch (err) {
       if (this.stopped) return;
       this.ev.onError(`No se pudo renovar la sesión de transcripción: ${String(err)}`);
-      this.rotateTimer = setTimeout(() => void this.rotate(), 5_000);
+      if (this.active) this.rotateTimer = setTimeout(() => void this.rotate(), 5_000);
+      else void this.reconnect();
     } finally {
       this.rotating = false;
     }
@@ -155,6 +168,10 @@ export class Transcriber {
     this.handoff = undefined;
     for (const line of waiting.finals) this.ev.onFinal(line.text, line.languageCode);
     if (waiting.partial && !this.stopped) this.ev.onInterim(waiting.partial);
+    if (this.rotateAfterHandoff) {
+      this.rotateAfterHandoff = false;
+      void this.rotate();
+    }
   }
 
   private async reconnect(): Promise<void> {
@@ -164,7 +181,7 @@ export class Transcriber {
     await new Promise((r) => setTimeout(r, delay));
     if (this.stopped) return;
     try {
-      const session = await this.open();
+      const session = await this.openSelected();
       if (this.stopped) return session.close();
       this.active = session;
       this.retries = 0;
@@ -176,8 +193,22 @@ export class Transcriber {
     }
   }
 
-  private async open(): Promise<Session> {
-    const res = await fetch("/api/token", { method: "POST" });
+  /** Discard a connection opened for an obsolete choice, even during startup or reconnection. */
+  private async openSelected(): Promise<Session> {
+    for (;;) {
+      const codes = this.languageCodes;
+      const session = await this.open(codes);
+      if (this.stopped || codes === this.languageCodes) return session;
+      session.close();
+    }
+  }
+
+  private async open(languageCodes: readonly string[]): Promise<Session> {
+    const res = await fetch("/api/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ languageCodes }),
+    });
     const body = (await res.json()) as TokenResponse;
     if (!res.ok) throw new Error(body.error ?? `token: HTTP ${res.status}`);
 
@@ -196,7 +227,7 @@ export class Transcriber {
           if (session === this.active) {
             if (e.reason) this.ev.onError(`Transcripción cerrada: ${e.reason}`);
             this.active = undefined;
-            void this.reconnect();
+            if (!this.rotating) void this.reconnect();
           }
         },
       },

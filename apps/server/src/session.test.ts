@@ -4,6 +4,7 @@ import type { Claim, ServerMsg } from "@fcl/shared";
 import { stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { config } from "./config.ts";
 import { Session } from "./session.ts";
+import { completedInterimText } from "./text.ts";
 import type { VerifyInput } from "./verify/types.ts";
 import type { VerifyOutcome } from "./verify/index.ts";
 
@@ -52,6 +53,28 @@ test("a repetition in other words goes on the same card and is not checked again
   h.session.close();
 });
 
+test("identical claims with a repeat hint expire at the 15-minute boundary", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const claim = { claim: "Hubo 46 muertos en Adamuz", quote: "Hubo 46 muertos en Adamuz", kind: "cifra" as const, score: .9 };
+  const repeated = { ...claim, repeatOf: 1 };
+  const h = harness([[claim], [repeated], [repeated]]);
+  const send = async (seq: number) => {
+    h.session.handle({ type: "text_input", seq, text: claim.quote });
+    await new Promise((r) => setImmediate(r));
+  };
+  try {
+    await send(1);
+    t.mock.timers.tick(15 * 60_000 - 1);
+    await send(2);
+    assert.equal(h.verified(), 1);
+    t.mock.timers.tick(1);
+    await send(3);
+    assert.equal(h.verified(), 2);
+  } finally {
+    h.session.close();
+  }
+});
+
 test("a re-scan of the same words is not a repetition", async () => {
   const claim = { quote: "aumentamos la acogida a más de 7000 plazas", claim: "El Gobierno aumentó la acogida temporal a más de 7.000 plazas", score: 0.9, kind: "cifra" as const };
   const h = harness([[claim], [{ ...claim, quote: "aumentamos la capacidad de acogida temporal a más de 7000 plazas", repeatOf: 1 }]]);
@@ -62,6 +85,43 @@ test("a re-scan of the same words is not a repetition", async () => {
   assert.equal([...h.claims.values()][0]?.repeats, undefined);
   assert.equal(h.verified(), 1);
   h.session.close();
+});
+
+test("interim punctuation needs exactly two following words", () => {
+  for (const end of [".", "!", "?"]) {
+    const sentence = "El IPC subió un 2.1 %" + end;
+    assert.equal(completedInterimText(sentence + " El"), "");
+    assert.equal(completedInterimText(sentence + " El paro"), sentence);
+    assert.equal(completedInterimText(sentence + " El paro cayó. Y"), sentence);
+  }
+  assert.equal(completedInterimText("La deuda llegó a 6.027.000 de euros"), "");
+});
+
+test("interim scans start at 45 characters after 900 ms or after a 350 ms pause", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const h = harness([]);
+  const send = (seq: number, text: string) => h.session.handle({ type: "transcript", kind: "interim", seq, text });
+  try {
+    const first = "a".repeat(40) + ".";
+    send(1, first + " y b");
+    assert.equal(h.inputs[0]?.fresh, first);
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(899);
+    const second = first + " " + "b".repeat(39) + ".";
+    send(2, second + " y c");
+    assert.equal(h.inputs.length, 1);
+    t.mock.timers.tick(1);
+    send(3, second + " y c");
+    assert.equal(h.inputs.length, 2);
+    await new Promise((r) => setImmediate(r));
+    send(4, second + " El paro bajó un 5 por ciento. Y ahora");
+    t.mock.timers.tick(349);
+    assert.equal(h.inputs.length, 2);
+    t.mock.timers.tick(1);
+    assert.equal(h.inputs.length, 3);
+  } finally {
+    h.session.close();
+  }
 });
 
 test("a final transcript only sends the detector what the interim text had not reached", async () => {
@@ -192,6 +252,31 @@ test("an exhausted Gemini balance is reported once, not as a rate limit", async 
   assert.equal(notices.length, 1);
   assert.match(notices[0]!, /saldo/);
   session.close();
+});
+
+test("five checks run in parallel and a sixth waits for a free slot", async () => {
+  const pending: (() => void)[] = [];
+  const session = new Session(() => {}, {
+    detect: async () => Array.from({ length: 6 }, (_, i) => {
+      const claim = `Hubo ${40 + i} visitantes.`;
+      return { claim, quote: claim, kind: "cifra", score: .95 };
+    }),
+    verify: async () => {
+      await new Promise<void>((resolve) => pending.push(resolve));
+      return { label: "respaldado", summary: "ok", sources: [], verifier: "google" };
+    },
+  });
+  try {
+    session.handle({ type: "text_input", seq: 1, text: "Seis datos." });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pending.length, 5);
+    pending.shift()!();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pending.length, 5);
+  } finally {
+    session.close();
+    for (const finish of pending) finish();
+  }
 });
 
 test("a burst spends the checks saved up, then the budget refills at the per-minute rate", async (t) => {

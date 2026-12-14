@@ -11,7 +11,7 @@ export function stripAccents(s: string): string {
 }
 
 // Live transcription writes the same number as a word or in digits from one pass to the next
-// ("cuatro años" while speaking, "4 años" in the final). "Un", "uno" and "una" stay words: they are usually articles.
+// ("cuatro años" while speaking, "4 años" in the final). Keep articles as words except in "un millón".
 const UNIT_WORDS = ["dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"];
 const NUMBER_WORDS: Record<string, number> = {
   ...Object.fromEntries(UNIT_WORDS.map((w, i) => [w, i + 2])),
@@ -26,13 +26,23 @@ const NUMBER_WORD = new RegExp(`\\b(${Object.keys(NUMBER_WORDS).join("|")})\\b`,
 function numberWordsToDigits(s: string): string {
   return s
     .replace(TENS_AND_UNIT, (_, tens: string, unit: string) => String(NUMBER_WORDS[tens]! + (NUMBER_WORDS[unit] ?? 1)))
-    .replace(NUMBER_WORD, (w) => String(NUMBER_WORDS[w]));
+    .replace(NUMBER_WORD, (w) => String(NUMBER_WORDS[w]))
+    .replace(/\bun(?=\s+millon\b)/g, "1");
+}
+
+/** Collapse grouped thousands before decimals, then join only an explicit thousands remainder to millions. */
+function normalizeNumbers(s: string): string {
+  return numberWordsToDigits(s)
+    .replace(/\b[1-9]\d{0,2}(?:\.\d{3})+\b/g, (n) => n.replaceAll(".", ""))
+    .replace(/\b(\d+),(\d+)\b/g, "$1.$2")
+    .replace(/(?<!\d\.)\b(\d+)\s+millon(?:es)?\s+(\d{1,3})(?:\s+mil|000)\b(?!\.\d)/g,
+      (_, millions: string, thousands: string) => millions + thousands.padStart(3, "0") + "000")
+    .replace(/(\d)\s+%/g, "$1%");
 }
 
 /** Lowercase, no accents, numbers kept ("3,5" and "3.5" both become "3.5", "cuatro" becomes "4"), punctuation removed. */
 export function normalize(s: string): string {
-  return numberWordsToDigits(stripAccents(s.toLowerCase()))
-    .replace(/(\d)[.,](\d)/g, "$1.$2")
+  return normalizeNumbers(stripAccents(s.toLowerCase()))
     .replace(/[^\p{L}\p{N}.%\s]/gu, " ")
     .replace(/(?<!\d)\.|\.(?!\d)/g, " ")
     .replace(/\s+/g, " ")
@@ -47,8 +57,22 @@ export function contentTokens(s: string): Set<string> {
   );
 }
 
+const SCALE_PLACES: Record<string, number> = { mil: 3, millon: 6, millones: 6, "mil millones": 9, billon: 12, billones: 12 };
+
+function withHalves(s: string): string {
+  return normalize(s).replace(/\b(\d+) (mil|millones|billones) y medio\b/g, "$1.5 $2");
+}
+
 export function numbersIn(s: string): string[] {
-  return normalize(s).match(/\d+(?:\.\d+)?/g) ?? [];
+  // Compare absolute amounts without rounding large integers or short decimals.
+  const text = withHalves(s).replace(/\b(\d+)(?:\.(\d+))? (mil millones|mil|millon|millones|billon|billones)\b/g,
+    (_, whole: string, fraction: string = "", scale: string) => {
+      const places = SCALE_PLACES[scale]!;
+      const digits = whole + fraction.padEnd(places, "0").slice(0, places);
+      const rest = fraction.slice(places);
+      return digits.replace(/^0+(?=\d)/, "") + (rest ? "." + rest : "");
+    });
+  return text.match(/\d+(?:\.\d+)?/g) ?? [];
 }
 
 export function jaccard(a: Set<string>, b: Set<string>): number {
@@ -106,9 +130,7 @@ const MAGNITUDE = /^(?:mil|miles|millon|millones|billon|billones)$/;
  * ("ocho años"), a label ("artículo 47", "Antena 3") or a bare number under 10, which names too many things.
  */
 export function figures(s: string): string[] {
-  const text = normalize(s)
-    .replace(/ por ciento\b/g, "%")
-    .replace(/\b(\d+) (mil|millones|billones) y medio\b/g, "$1.5 $2");
+  const text = withHalves(s).replace(/ por ciento\b/g, "%");
   const out: string[] = [];
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)(%)?(?: ([\p{L}]+))?/gu)) {
     const [, n, pct, next] = m;
@@ -172,6 +194,11 @@ function directions(list: Word[]): Set<string> {
 function oppositeDirection(a: Word[], b: Word[]): boolean {
   const x = directions(a), y = directions(b);
   return x.size === 1 && y.size === 1 && [...x][0] !== [...y][0];
+}
+
+/** Even a verbatim detector rewrite may have lost a spoken denial or reversed a trend. */
+export function oppositeQuotes(a: string, b: string): boolean {
+  return negative(a) !== negative(b) || oppositeDirection(words(a), words(b));
 }
 
 /**
@@ -268,7 +295,7 @@ function clauseOf(claim: string, figure: string): string {
 
 /** The stretch of a quote around a number, so "subió aquí mientras bajaba allí" is read one part at a time. */
 function quoteAround(quote: string, figure: string): string {
-  const n = figure.split(/[ %]/)[0]!;
+  const n = numbersIn(figure)[0]!;
   return clauses(quote).find((p) => numbersIn(p).includes(n)) ?? quote;
 }
 
@@ -288,19 +315,24 @@ function overlap(clause: string, earlier: string): number {
  */
 export function coveringClaim<T extends { claim: string; quote: string }>(claim: string, quote: string, earlier: T[]): T | undefined {
   const own = figures(claim);
-  if (!own.length) return undefined;
+  // A figure must identify a unique clause. Otherwise a new fact ("46 heridos") could be
+  // mistaken for the first occurrence of the same figure ("46 muertos").
+  if (!own.length || new Set(own).size !== own.length) return undefined;
   const mine = stems(claim);
   const used: T[] = [];
   for (const f of own) {
     const clause = clauseOf(claim, f);
     const said = quoteAround(quote, f);
     const by = earlier.find((e) => {
-      if (!figures(e.claim).includes(f) || differentFacts(clause, e.claim)) return false;
+      const previous = figures(e.claim);
+      if (!previous.includes(f) || previous.indexOf(f) !== previous.lastIndexOf(f)) return false;
+      const part = previous.length > 1 ? clauseOf(e.claim, f) : e.claim;
+      if (differentFacts(clause, part)) return false;
       const heard = quoteAround(e.quote, f);
-      if (negative(said) !== negative(heard) || oppositeDirection(words(said), words(heard))) return false;
+      if (oppositeQuotes(said, heard)) return false;
       let common = 0;
-      for (const s of stems(e.claim)) if (mine.has(s)) common++;
-      return common >= 2 && overlap(clause, e.claim) >= 0.5;
+      for (const s of stems(part)) if (mine.has(s)) common++;
+      return common >= 2 && overlap(clause, part) >= 0.5;
     });
     if (!by) return undefined;
     used.push(by);
@@ -319,9 +351,9 @@ export function isSameClaim(a: string, b: string, sameQuote = false): boolean {
   return na.length > 0 && na.join("|") === numbersIn(b).join("|");
 }
 
-/** A provisional sentence needs punctuation and four following words before it is safe to read. */
+/** A provisional sentence needs punctuation and two following words before it is safe to read. */
 export function completedInterimText(text: string): string {
-  const last = [...text.matchAll(/[.!?]+(?=\s+(?:\S+\s+){3}\S+)/g)].at(-1);
+  const last = [...text.matchAll(/[.!?]+(?=\s+(?:\S+\s+){1}\S+)/g)].at(-1);
   return last ? text.slice(0, last.index + last[0].length).trim() : "";
 }
 

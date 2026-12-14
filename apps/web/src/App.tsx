@@ -37,6 +37,13 @@ const MODE_INFO: Record<Mode, { name: string; hint: string }> = {
   manual: { name: "Manual", hint: "Solo comprueba cuando pulsas «¿Es verdad?»." },
 };
 
+const LANGUAGES = {
+  ES: { codes: ["es-ES"], name: "Español" },
+  EN: { codes: ["en-US"], name: "Inglés" },
+  Auto: { codes: [], name: "Detección automática" },
+} as const;
+type Language = keyof typeof LANGUAGES;
+
 const LABEL_ICON: Record<Label, string> = {
   respaldado: "✓",
   en_parte: "◐",
@@ -60,6 +67,10 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [config, setConfig] = useState<PublicConfig>();
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") as Mode) || "radar");
+  const [language, setLanguage] = useState<Language>(() => {
+    const saved = localStorage.getItem("transcriptionLanguage");
+    return saved === "EN" || saved === "Auto" ? saved : "ES";
+  });
   const [status, setStatus] = useState<ListenStatus>("idle");
   const [level, setLevel] = useState(0);
   const [claims, setClaims] = useState<Record<string, Claim>>({});
@@ -138,6 +149,12 @@ export function App() {
     link.current?.send({ type: "set_mode", mode });
   }, [mode]);
 
+  useEffect(() => {
+    localStorage.setItem("transcriptionLanguage", language);
+    transcriber.current?.setLanguageCodes(LANGUAGES[language].codes);
+    setLang(undefined);
+  }, [language]);
+
   const sendTranscript = useCallback((kind: "final" | "interim", text: string) => {
     const s = ++seq.current;
     sentAt.current.set(s, Date.now());
@@ -172,7 +189,7 @@ export function App() {
         },
         onStatus: setStatus,
         onError: (m) => notify("error", m),
-      });
+      }, LANGUAGES[language].codes);
       transcriber.current = t;
       await t.start();
       mic.current = await startMic((b64, rms) => {
@@ -184,7 +201,7 @@ export function App() {
       notify("error", `No se pudo empezar: ${err instanceof Error ? err.message : String(err)}`);
       stop();
     }
-  }, [notify, sendTranscript, stop]);
+  }, [language, notify, sendTranscript, stop]);
 
   const askButton = useCallback(() => {
     setAsking(true);
@@ -227,22 +244,38 @@ export function App() {
                     ? "Reconectando…"
                     : "En pausa"}
             </span>
-            {lang && listening ? <span className="lang">{lang}</span> : null}
+            {language === "Auto" && lang && listening ? <span className="lang">{lang}</span> : null}
           </div>
           {!connected ? <span className="warn-badge">Sin servidor</span> : null}
         </div>
 
-        <div className="modes" role="radiogroup" aria-label="Modo de verificación">
-          {(["radar", "auto", "manual"] as Mode[]).map((m) => (
-            <button
-              key={m}
-              className={mode === m ? "active" : ""}
-              onClick={() => setMode(m)}
-              title={MODE_INFO[m].hint}
-            >
-              {MODE_INFO[m].name}
-            </button>
-          ))}
+        <div className="top-controls">
+          <div className="modes" role="group" aria-label="Modo de verificación">
+            {(["radar", "auto", "manual"] as Mode[]).map((m) => (
+              <button
+                key={m}
+                className={mode === m ? "active" : ""}
+                aria-pressed={mode === m}
+                onClick={() => setMode(m)}
+                title={MODE_INFO[m].hint}
+              >
+                {MODE_INFO[m].name}
+              </button>
+            ))}
+          </div>
+          <div className="modes languages" role="group" aria-label="Idioma de transcripción">
+            {(Object.keys(LANGUAGES) as Language[]).map((key) => (
+              <button
+                key={key}
+                className={language === key ? "active" : ""}
+                aria-pressed={language === key}
+                onClick={() => setLanguage(key)}
+                title={LANGUAGES[key].name}
+              >
+                {key}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
@@ -330,9 +363,7 @@ function SpectrumBar({ sources, consensus }: { sources: Source[]; consensus?: st
   const counts: Record<SourceLean, number> = { izquierda: 0, centro: 0, derecha: 0, oficial: 0, local: 0, especializado: 0, otro: 0 };
   for (const s of sources) counts[s.lean ?? "otro"]++;
   const total = sources.length || 1;
-  const segments: { lean: SourceLean; count: number }[] = (
-    ["izquierda", "centro", "derecha", "oficial", "otro"] as SourceLean[]
-  )
+  const segments = (Object.keys(counts) as SourceLean[])
     .map((lean) => ({ lean, count: counts[lean] }))
     .filter((x) => x.count > 0);
 
