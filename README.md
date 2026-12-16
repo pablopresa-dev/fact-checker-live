@@ -8,7 +8,7 @@ navegador ── micro → PCM 16 kHz (100 ms) ──WS + token temporal──�
     │            ◄── texto provisional / final ──┘
     └── texto ──WS──► servidor Node
                        ├─ detector (Gemini Flash-Lite, JSON): ¿hay un dato falsable? cita literal, nota 0–1
-                       ├─ duplicados, umbral, N comprobaciones/min de media (hasta 12 ahorradas para ráfagas)
+                       ├─ filtro de interés, duplicados, umbral, N comprobaciones/min de media (hasta 12 ahorradas para ráfagas)
                        └─ verificador: Gemini + Google Search  (o Wikipedia, alternativa gratuita)
     ◄── tarjeta: etiqueta + resumen + fuente ──┘
 ```
@@ -28,6 +28,20 @@ umbral más bajo.
 En **Historial**, cada afirmación pendiente explica por qué espera. Pulsa **Comprobar** en su fila para verificarla
 incluso después del último minuto o para reintentar un error. Las comprobaciones manuales pueden consumir cuota.
 
+### Qué se queda sin comprobar
+
+Estas afirmaciones aparecen en el historial con una nota y el botón **Comprobar**, pero no gastan una comprobación
+automática:
+
+- **Obviedades y biografía de relleno** («Madrid es la capital de España», «la ministra es gallega»). Las señala el
+  detector, y el código lo ignora si hay una cifra, una ley, una cita, una acusación, un récord, una comparación u otra
+  señal de que importa. Ante la duda, se comprueba. Se desactiva con `INTEREST_FILTER=off` en `apps/server/.env`.
+- **Afirmaciones sin sujeto conocido** («el hablante votó en contra»), cuando sin saber quién es no se pueden
+  comprobar. Si el dato se entiende solo, se quita «El hablante dice que…» y se comprueba.
+
+Cuando alguien cuenta lo que dijo otra persona, el texto deja claro qué se comprueba: «Marta Gil dijo que el paro
+bajó» (que lo dijo) o «El paro bajó» (que es cierto). Son dos afirmaciones distintas y no comparten veredicto.
+
 Etiquetas: **Respaldado · En parte · Contradicho · Sin datos claros**. Nunca «verdadero» o «falso»: la etiqueta dice lo
 que muestran las fuentes. Sin fuentes reales de la búsqueda no hay etiqueta.
 
@@ -46,6 +60,27 @@ Abre <http://localhost:5173>. Sin micro, abre **Historial** y escribe frases en 
 **En el móvil** (misma wifi): `LAN=1 npm run dev`. Abre `https://<ip-del-portátil>:5173` y acepta el certificado
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red
 local, y cualquiera en ella podría gastar tu cuota.
+
+## Ficha de la conversación (opcional)
+
+Tema, participantes (nombre, quién es y, en una llamada, en qué lado está) y vocabulario. Sin ficha, los nombres
+funcionan como siempre. Con ella:
+
+- El detector corrige nombres mal oídos y atribuye frases, pero solo si lo que se ha oído lo confirma. Si pone un
+  nombre de la ficha que nadie ha dicho, ni siquiera su cargo, la afirmación espera como candidata.
+- Si en un lado de la llamada pones a una sola persona, se entiende que es quien habla en él. Si hay varias, ponlas todas.
+- La transcripción recibe los nombres y el vocabulario como `customVocabulary`, junto a `CUSTOM_VOCABULARY`. La
+  [documentación de Google](https://aistudio.google.com/docs/live-api/live-transcribe) admite hasta 1.000 términos en
+  `gemini-transcribe-live-1` y recomienda
+  [hasta 100](https://aistudio.google.com/docs/live-api/capabilities): con ficha se envían 100 como mucho, primero los
+  suyos. Si cambias la ficha a mitad, se abre otra sesión de transcripción.
+
+El servidor la recorta: tema de 200 caracteres, 12 participantes (nombre de 60, descripción de 100) y 40 términos de 60.
+El modelo la recibe como datos, nunca como instrucciones. Vive en la memoria de la sesión y se borra al reiniciarla.
+
+Para la interfaz: se envía con `set_brief` (la ficha entera, o `null` para quitarla) y el servidor responde con `brief`,
+la versión que ha guardado. `ServerLink` la reenvía si se corta la conexión. A cada `Transcriber` hay que pasarle
+`setVocabulary(briefVocabulary(ficha))`.
 
 ## Modo llamada
 
@@ -137,7 +172,8 @@ gratis y la cita se comprueba en la página, pero cubre poco: dirá «sin datos�
 
 - `packages/shared`: tipos y mensajes del WebSocket.
 - `apps/server`: token temporal (`token.ts`), detector (`detector.ts`), verificadores (`verify/`) y sesión
-  (`session.ts`: planificación, duplicados, límites, qué interrumpe; `echo.ts`: eco de la llamada en el micro).
+  (`session.ts`: planificación, duplicados, límites, qué interrumpe; `echo.ts`: eco de la llamada en el micro;
+  `brief.ts`: ficha de la conversación).
 - `apps/web`: micro (`public/pcm-worklet.js`, `lib/mic.ts`), audio de la llamada (`lib/call-audio.ts`), transcripción en el navegador con rotación de sesiones
   de 10 min (`lib/transcriber.ts`) y UI (`App.tsx`).
 - `eval/`: frases de sobremesa etiquetadas (dato / opinión).
@@ -159,6 +195,9 @@ licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 El audio va directo del navegador a Google con un token de un solo uso. La API key se queda en el servidor. La
 transcripción vive en memoria y se pierde al cerrar. No se guarda nada en disco.
+
+La ficha de la conversación tampoco se guarda en disco, pero sus datos van a Google con cada lectura del detector, y
+los nombres y el vocabulario, también con la transcripción.
 
 En el modo llamada también va a Google el audio de las demás personas (y, si compartes todo el sistema, el de cualquier
 otra aplicación). El navegador obliga a pedir vídeo para dar el audio: la aplicación no lo lee, guarda ni envía. Al

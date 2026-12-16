@@ -266,6 +266,36 @@ function changedUnits(a: string, b: string): boolean {
   return false;
 }
 
+/** Verbs that report words, in the forms a claim uses: "dijo", "ha dicho", "afirma", "aseguraba", "llamaron". */
+const SAY = String.raw`(?:(?:ha|han|habia|habian) (?:dicho|afirmado|asegurado|declarado|sostenido|explicado|senalado|comentado|mencionado|indicado|recordado|admitido|reconocido|anunciado|prometido|negado|llamado)`
+  + String.raw`|dijo|dijeron|dice|dicen|decia|decian|(?:afirm|asegur|declar|explic|senal|coment|mencion|indic|anunci|llam)(?:o|aron|a|an|aba|aban)|sostuvo|sostuvieron|sostiene|sostienen`
+  + String.raw`|recordo|recuerda|admitio|admite|reconocio|reconoce|prometio|promete|nego|negaron|niega|niegan)`;
+/** "X dijo [en el Congreso] que…", "X llamó garrapatas a…": who said it, and that it was said. */
+const REPORTED = new RegExp(String.raw`^(?:(.{1,80}?) )??(?:se |les? |nos )?(?:${SAY}\b(?: (?!que\b)\S+){0,8}? que\b|(?:ha |han )?llam(?:o|aron|a|an|ado|aba|aban) \S+(?: \S+)? (?:a|al)\b)`);
+
+/** Who a claim says said something ("" when it does not name them), or undefined when it is not about somebody's words. */
+export function reportedAuthor(claim: string): string | undefined {
+  const m = REPORTED.exec(normalize(claim));
+  const author = m?.[1] ?? "";
+  // "Había un presupuesto que decía que…", "cuando el Gobierno dice que…": the words are not what is claimed.
+  return m && !/\b(?:que|cuando|si|donde|quien|aunque|como|mientras|porque)\b/.test(author) ? author : undefined;
+}
+
+/** That somebody said it is one fact and what they said is another; so is the same thing said by two people. */
+function otherStatement(a: string, b: string): boolean {
+  const x = reportedAuthor(a), y = reportedAuthor(b);
+  if (x === undefined || y === undefined) return x !== y;
+  const left = contentTokens(x), right = contentTokens(y);
+  return left.size > 0 && right.size > 0 && ![...left].some((w) => [...right].some((o) => sameWord(w, o)));
+}
+
+/** "Votó a favor" and "votó en contra" differ in words every other comparison ignores. */
+function oppositeStance(a: string, b: string): boolean {
+  const FOR = /\ba favor\b/, AGAINST = /\ben contra\b/;
+  const x = normalize(a), y = normalize(b);
+  return (FOR.test(x) && AGAINST.test(y) && !FOR.test(y)) || (AGAINST.test(x) && FOR.test(y) && !FOR.test(x));
+}
+
 /**
  * Whether two claims state different facts, so one cannot take the other's verdict: changed negation, direction,
  * figures, months, names or units (conflictingDetails and changedUnits) and, unless `swaps` is 0, a changed subject,
@@ -274,6 +304,8 @@ function changedUnits(a: string, b: string): boolean {
  */
 export function differentFacts(a: string, b: string, swaps = 2): boolean {
   if (conflictingDetails(a, b) || changedUnits(a, b) || oppositeDirection(words(a), words(b))) return true;
+  // "Alguien robó dinero" must not pass its verdict to whoever is named next.
+  if (otherStatement(a, b) || oppositeStance(a, b) || anonymousSubject(a) !== anonymousSubject(b)) return true;
   return swaps > 0 && normalize(a) !== normalize(b) && changedWording(a, b, swaps);
 }
 
@@ -319,6 +351,8 @@ export function coveringClaim<T extends { claim: string; quote: string }>(claim:
   // mistaken for the first occurrence of the same figure ("46 muertos").
   if (!own.length || new Set(own).size !== own.length) return undefined;
   const mine = stems(claim);
+  // One part of "X dijo que A y B" reads like the plain fact B, so the whole claims are compared first.
+  earlier = earlier.filter((e) => !otherStatement(claim, e.claim));
   const used: T[] = [];
   for (const f of own) {
     const clause = clauseOf(claim, f);
@@ -349,6 +383,71 @@ export function isSameClaim(a: string, b: string, sameQuote = false): boolean {
   if (j >= 0.6 || sameQuote) return true;
   const na = numbersIn(a);
   return na.length > 0 && na.join("|") === numbersIn(b).join("|");
+}
+
+/**
+ * Subjects that name nobody: the one speaking or "alguien". Not a group or a case that can be checked: "los hablantes
+ * de catalán", "los entrevistados por el CIS", "alguien que ha cotizado 37 años".
+ */
+const NOBODY = /^(?:(?:(?:el|la|un|una|otro|otra) )?(?:hablante(?! (?:de|nativ))|interlocutora?|locutora?|entrevistad[oa](?! por))|la persona que habla|alguien(?! (?:que|con|sin|de)\b)|yo)\b/;
+
+/** Whether a claim starts with a subject that names nobody. "La llamada" is a common noun; "LLAMADA" is a side of a call. */
+export function anonymousSubject(claim: string): boolean {
+  return NOBODY.test(normalize(claim)) || /^\W*LLAMADA\b/.test(claim);
+}
+
+/** Somebody or something left open: "a alguien", "de una persona". */
+const OPEN = /\b(a|de|con|contra|por|para|sobre) (?:alguien|una persona|alguna persona|algunas personas|unas personas|otra persona|un colectivo|un grupo de personas)(?= |$)/;
+const SAYING = new RegExp(`^(?:${SAY}|dicho|decir|llamado|llamar|son|eran)$`);
+const DENIES = /\b(?:neg(?:o|aron|ado|aba|aban)|nieg(?:a|an)|desmin\w+|desmient\w+)\b/;
+
+/**
+ * The same idea said again seconds later, with no figure to compare: "llamó garrapatas a alguien" and "llamó
+ * garrapatas a los maestros". Only one claim may say more than the other, and only where the other leaves it open
+ * ("a alguien", or who did it); two claims that each have something of their own are two facts. `later` never
+ * brings a name or a subject the earlier card lacks, because the card keeps its text and its verdict.
+ */
+export function isNearRepeat(earlier: string, later: string): boolean {
+  if (numbersIn(earlier).length || numbersIn(later).length) return false;
+  if (anonymousSubject(earlier) && !anonymousSubject(later)) return false;
+  // The capital of the first word says nothing about it being a name.
+  const plain = (s: string) => s.trim().replace(/^\p{Lu}/u, (c) => c.toLowerCase());
+  const a = plain(earlier), b = plain(later);
+  if (conflictingDetails(a, b) || otherStatement(a, b) || oppositeStance(a, b)) return false;
+  if (DENIES.test(normalize(a)) !== DENIES.test(normalize(b))) return false;
+  const read = (s: string) => {
+    const text = s.replace(/\s+/g, " ");
+    const open = OPEN.test(normalize(text));
+    const anonymous = anonymousSubject(text);
+    const bare = normalize(text).replace(OPEN, "$1").replace(NOBODY, "");
+    const proper = names(text);
+    const list = words(bare).map((w) => ({ ...w, name: proper.has(w.key), content: w.content && !SAYING.test(w.key) }));
+    return { open, anonymous, list };
+  };
+  const x = read(a), y = read(b);
+  if (oppositeDirection(x.list, y.list)) return false;
+  const missing = (mine: Word[], other: Word[]) =>
+    mine.flatMap((w, i) => (w.content && !other.some((o) => o.content && sameWord(w.key, o.key)) ? [i] : []));
+  const onlyEarlier = missing(x.list, y.list), onlyLater = missing(y.list, x.list);
+  const shared = y.list.filter((w) => w.content).length - onlyLater.length;
+  const bothSay = reportedAuthor(a) !== undefined && reportedAuthor(b) !== undefined;
+  if (shared < (bothSay && (x.open || y.open) ? 1 : 2)) return false;
+  if (onlyEarlier.length && onlyLater.length) return false;
+
+  /** The words fill the gap the other claim leaves open: "a los maestros". */
+  const fillsGap = (list: Word[], at: number[]) => {
+    if (!at.length) return true;
+    const first = at[0]!;
+    const before = ARTICLE.test(list[first - 1]?.key ?? "") ? list[first - 2] : list[first - 1];
+    return at.length <= 2 && at.at(-1)! - first < 2 && /^(?:a|al|de|del|con|contra|por|para|sobre)$/.test(before?.key ?? "");
+  };
+  if (onlyLater.length) return x.open && !onlyLater.some((i) => y.list[i]!.name) && fillsGap(y.list, onlyLater);
+  if (!onlyEarlier.length) return true;
+  if (y.open && fillsGap(x.list, onlyEarlier)) return true;
+  // The later one only leaves out who did it. A place or a time in front is not who.
+  const firstShared = x.list.findIndex((w, i) => w.content && !onlyEarlier.includes(i));
+  return onlyEarlier.every((i) => i < firstShared)
+    && !x.list.slice(0, firstShared).some((w) => PREPOSITION.test(w.key));
 }
 
 /** A provisional sentence needs punctuation and two following words before it is safe to read. */

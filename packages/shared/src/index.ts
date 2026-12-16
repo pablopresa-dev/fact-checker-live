@@ -15,6 +15,14 @@ export type ClaimStatus = "candidate" | "checking" | "done" | "skipped" | "error
 /** Who is heard in call mode: the microphone ("yo") or the shared audio of the call ("llamada"). */
 export type Speaker = "yo" | "llamada";
 
+/**
+ * Why a claim is not checked on its own, although the button still checks it:
+ * - obviedad: true or false, but nobody at the table would doubt it.
+ * - biografia: filler about somebody's life that nobody is arguing about.
+ * - identidad: it depends on who it is about, and that is not known.
+ */
+export type ClaimHold = "obviedad" | "biografia" | "identidad";
+
 export type ClaimKind = "cifra" | "hecho" | "cita" | "ley" | "ciencia" | "otro";
 
 export type SourceLean = "oficial" | "izquierda" | "centro" | "derecha" | "local" | "especializado" | "otro";
@@ -49,6 +57,10 @@ export interface Claim {
   kind: ClaimKind;
   /** Who said it, in call mode. Missing in in-person mode. */
   speaker?: Speaker;
+  /** For reported speech: whether the check is about somebody having said it ("dicho") or about it being true ("hecho"). */
+  about?: "dicho" | "hecho";
+  /** Set while the claim waits as a candidate for one of these reasons; `note` explains it. */
+  hold?: ClaimHold;
   status: ClaimStatus;
   label?: Label;
   /** One short sentence for the table, ≤ 25 words. */
@@ -86,6 +98,40 @@ export interface PublicConfig {
   maxVerifyPerMin: number;
 }
 
+/** Somebody in the conversation, as written by the person using the app. */
+export interface BriefParticipant {
+  name: string;
+  /** Who they are: "presidenta del Banco Central Europeo", "mi cuñado". */
+  role?: string;
+  /** Call mode: the side they are heard on. The detector takes the only participant of a side as the one speaking there. */
+  speaker?: Speaker;
+}
+
+/** Optional card about the conversation. It helps with names and references; it is never a source of claims. */
+export interface SessionBrief {
+  topic?: string;
+  participants?: BriefParticipant[];
+  /** Names and terms that are easy to mishear. */
+  vocabulary?: string[];
+}
+
+/** What the server keeps of a brief: anything longer is cut. Characters, except where it says how many. */
+export const BRIEF_LIMITS = {
+  topic: 200,
+  participants: 12,
+  name: 60,
+  role: 100,
+  /** Terms in `vocabulary`. */
+  vocabulary: 40,
+  term: 60,
+} as const;
+
+/** Names and terms of a brief as vocabulary for the transcription, without repetitions. */
+export function briefVocabulary(brief: SessionBrief | null | undefined): string[] {
+  const terms = [...(brief?.participants ?? []).map((p) => p.name), ...(brief?.vocabulary ?? [])];
+  return [...new Set(terms.map((t) => t.trim()).filter(Boolean))];
+}
+
 // ---------- client -> server ----------
 export type ClientMsg =
   | { type: "hello"; mode: Mode }
@@ -98,6 +144,9 @@ export type ClientMsg =
   /** The "¿Es verdad?" button: check what was said in the last windowMs. */
   | { type: "check_recent"; windowMs: number }
   | { type: "check_claim"; claimId: string }
+  /** Sets or replaces the whole brief; null removes it. Answered with "brief". */
+  | { type: "set_brief"; brief: SessionBrief | null }
+  /** Forgets the transcript, the claims and the brief. */
   | { type: "reset" };
 
 // ---------- server -> client ----------
@@ -107,7 +156,9 @@ export type ServerMsg =
   /** Answer to check_recent: which claims to bring to the front. */
   | { type: "focus"; claimIds: string[]; message?: string }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string }
-  | { type: "detector_state"; busy: boolean };
+  | { type: "detector_state"; busy: boolean }
+  /** The brief in use, already cut to BRIEF_LIMITS, or null: after set_brief, and after a reset that removed one. */
+  | { type: "brief"; brief: SessionBrief | null };
 
 export const LABEL_TEXT: Record<Label, string> = {
   respaldado: "Verdadero",

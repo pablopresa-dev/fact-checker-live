@@ -91,11 +91,26 @@ export class Transcriber {
   private rotating = false;
   private rotateAfterHandoff = false;
 
-  constructor(private readonly ev: TranscriberEvents, private languageCodes: readonly string[] = ["es-ES"]) {}
+  constructor(
+    private readonly ev: TranscriberEvents,
+    private languageCodes: readonly string[] = ["es-ES"],
+    private vocabulary: readonly string[] = [],
+  ) {}
 
   setLanguageCodes(codes: readonly string[]): void {
     if (codes.join() === this.languageCodes.join()) return;
     this.languageCodes = codes;
+    this.renew();
+  }
+
+  /** Names the transcription should get right: briefVocabulary(brief). They are fixed when a session opens, so a change opens another. */
+  setVocabulary(terms: readonly string[]): void {
+    if (terms.join("\n") === this.vocabulary.join("\n")) return;
+    this.vocabulary = terms;
+    this.renew();
+  }
+
+  private renew(): void {
     if (this.stopped || !this.active || this.rotating) return;
     // Only one previous stream can owe a final at a time.
     if (this.handoff) this.rotateAfterHandoff = true;
@@ -215,19 +230,19 @@ export class Transcriber {
   /** Discard a connection opened for an obsolete choice, even during startup or reconnection. */
   private async openSelected(): Promise<Session> {
     for (;;) {
-      const codes = this.languageCodes;
-      const session = await this.open(codes);
-      if (this.stopped || codes === this.languageCodes) return session;
+      const codes = this.languageCodes, terms = this.vocabulary;
+      const session = await this.open(codes, terms);
+      if (this.stopped || (codes === this.languageCodes && terms === this.vocabulary)) return session;
       session.close();
     }
   }
 
-  private async open(languageCodes: readonly string[]): Promise<Session> {
+  private async open(languageCodes: readonly string[], vocabulary: readonly string[]): Promise<Session> {
     const code = storedCode();
     const res = await fetch("/api/token", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(code && { "X-Access-Code": code }) },
-      body: JSON.stringify({ languageCodes }),
+      body: JSON.stringify({ languageCodes, ...(vocabulary.length && { vocabulary }) }),
     });
     const body = await readTokenResponse(res, () => {
       if (!this.stopped) this.ev.onAuthError?.();

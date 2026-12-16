@@ -1,4 +1,4 @@
-import type { ClientMsg, ServerMsg } from "@fcl/shared";
+import type { ClientMsg, ServerMsg, SessionBrief } from "@fcl/shared";
 
 const ACCESS_KEY = "fcl_access_code";
 
@@ -20,6 +20,8 @@ export class ServerLink {
   private ws: WebSocket | undefined;
   private retries = 0;
   private retryTimer?: ReturnType<typeof setTimeout>;
+  /** The server keeps the brief only while the connection lasts, so it is sent again after a reconnection. */
+  private brief: SessionBrief | null = null;
 
   constructor(
     private readonly onMessage: (msg: ServerMsg) => void,
@@ -31,6 +33,8 @@ export class ServerLink {
   }
 
   send(msg: ClientMsg): void {
+    if (msg.type === "set_brief") this.brief = msg.brief;
+    else if (msg.type === "reset") this.brief = null;
     if (this.ws?.readyState === window.WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
@@ -57,6 +61,7 @@ export class ServerLink {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.onOpen();
+      if (this.brief) this.send({ type: "set_brief", brief: this.brief });
     };
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
