@@ -1,6 +1,7 @@
 import type { Source } from "@fcl/shared";
 import { parseGoogleVerdict } from "./google.ts";
-import type { VerifyPartial } from "./types.ts";
+import { ONLY_SAID_SUMMARY, onlySaid } from "./only-said.ts";
+import type { VerifyInput, VerifyPartial } from "./types.ts";
 
 /** The five lines the label and the headline depend on, each one complete (closed by a line break). */
 const HEADLINE_LINES = ["ALCANCE", "N[UÚ]CLEO", "DETALLES", "VEREDICTO", "RESUMEN"]
@@ -19,7 +20,10 @@ export class HeadlineWatcher {
   written = false;
   private started = false;
 
-  constructor(private readonly onPartial: (partial: VerifyPartial) => void) {}
+  constructor(
+    private readonly onPartial: (partial: VerifyPartial) => void,
+    private readonly input?: Pick<VerifyInput, "claim" | "about">,
+  ) {}
 
   update(text: string, sources: Source[]): void {
     if (this.sent) return;
@@ -35,6 +39,10 @@ export class HeadlineWatcher {
     if (parsed.malformed || !parsed.summary || !parsed.core || !parsed.details) return;
     if (parsed.label !== "sin_datos" && (!parsed.scopeMatches || sources.length === 0)) return;
     this.sent = true;
-    this.onPartial({ kind: "headline", label: parsed.label, summary: parsed.summary });
+    // The same correction that finishVerdict will make, so the headline never shows a verdict that is later taken back.
+    const said = !!this.input && onlySaid(this.input, parsed.label, parsed.summary);
+    this.onPartial(said
+      ? { kind: "headline", label: "sin_datos", summary: ONLY_SAID_SUMMARY }
+      : { kind: "headline", label: parsed.label, summary: parsed.summary });
   }
 }

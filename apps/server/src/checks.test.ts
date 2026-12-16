@@ -361,3 +361,26 @@ test("the report gives each stage and who won, without any text", () => {
   assert.equal(s.stages.transcribeMs, undefined);
   assert.match(timesReport(s), /comprobación → primer veredicto\s+4\s+3000\s+9000/);
 });
+
+test("the checks are told whether the claim is about words or about the fact", async (t) => {
+  withConfig(t, {});
+  const asked: unknown[] = [];
+  let about: "dicho" | "hecho" | undefined;
+  const session = new Session(() => {}, {
+    detect: async ({ fresh }) => [{ quote: fresh, claim: fresh, kind: "cifra", score: 0.9, ...(about && { about }) }],
+    verify: async (input) => {
+      asked.push(input.about);
+      return FAST;
+    },
+    verifyDeep: async () => DEEP,
+  });
+  t.after(() => session.close());
+  session.handle({ type: "hello", mode: "auto" });
+  const said = [[undefined, SAID], ["hecho", "La inflación de 2022 fue del 8,4 por ciento."], ["dicho", "Marta Gil dijo que el hospital de Lorca cerró en 2019."]] as const;
+  for (const [i, [kind, text]] of said.entries()) {
+    about = kind;
+    session.handle({ type: "text_input", text, seq: i + 1 });
+    await tick();
+  }
+  assert.deepEqual(asked, [undefined, "hecho", "dicho"]);
+});

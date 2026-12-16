@@ -920,7 +920,7 @@ export class Session {
   }
 
   private verifyInput(claim: Claim) {
-    return { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today() };
+    return { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today(), ...(claim.about && { about: claim.about }) };
   }
 
   /**

@@ -38,7 +38,7 @@ export async function verifyFast(input: VerifyInput, signal: AbortSignal): Promi
     // The SDK reports both kinds of stop the same way.
     throw deadline.aborted && !signal.aborted ? deadline.reason : err;
   });
-  return finishVerdict(res.text ?? "", groundingSources(res), "google");
+  return finishVerdict(res.text ?? "", groundingSources(res), "google", input);
 }
 
 /** A verdict worth showing: it says something, and links say why. */

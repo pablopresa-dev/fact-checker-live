@@ -28,7 +28,7 @@ export interface DeepResult extends VerifyResult {
 const ADDRESS = /\bhttps?:\/\/\S+|\bwww\.\S+/gi;
 
 /** Turns the answer into a result. Only pages the tool reports as opened count as read, never what the text says. */
-export function deepVerdict(res: GenerateContentResponse): DeepResult {
+export function deepVerdict(res: GenerateContentResponse, input?: VerifyInput): DeepResult {
   const pages = (res.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [])
     .filter((p) => p.urlRetrievalStatus === UrlRetrievalStatus.URL_RETRIEVAL_STATUS_SUCCESS && isPublicUrl(p.retrievedUrl))
     .map((p) => ({ title: normalizeHost(p.retrievedUrl!), url: p.retrievedUrl! }));
@@ -41,7 +41,7 @@ export function deepVerdict(res: GenerateContentResponse): DeepResult {
   const read = cited.length ? pages.filter((p) => hosts.has(normalizeHost(p.url))) : pages;
   // A page could slip an address into the prose; links only come from the tools.
   const text = (res.text ?? "").replace(ADDRESS, "").replace(/\(\s*\)/g, "");
-  return { ...finishVerdict(text, selectSources([...read, ...cited]), "google"), pagesRead: pages.length };
+  return { ...finishVerdict(text, selectSources([...read, ...cited]), "google", input), pagesRead: pages.length };
 }
 
 /**
@@ -72,7 +72,7 @@ export async function verifyDeep(input: VerifyInput, signal?: AbortSignal): Prom
         abortSignal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       },
     });
-    const result = deepVerdict(res);
+    const result = deepVerdict(res, input);
     lane.outcome = "ok";
     lane.label = result.label;
     return { ...result, lane };

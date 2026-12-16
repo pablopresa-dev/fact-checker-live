@@ -5,6 +5,7 @@ import { gemini, parseJsonObject } from "../gemini.ts";
 import { classifySource, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
 import type { StreamMarks } from "./lanes.ts";
 import { HeadlineWatcher } from "./stream.ts";
+import { ONLY_SAID_SUMMARY, onlySaid } from "./only-said.ts";
 import { asLabel, type VerifyInput, type VerifyPartial, type VerifyResult } from "./types.ts";
 
 const SYSTEM = `Eres un verificador de datos en directo para conversaciones en España con enfoque estilo Ground News.
@@ -28,7 +29,7 @@ Mójate cuando los datos sean claros:
 Un supuesto o un ejemplo ilustrativo («si te suben un tanto por ciento…», «supongamos que…», «imagina que…») que no afirma un dato histórico ni una norma real no se comprueba: ALCANCE: no_coincide y VEREDICTO: sin_datos, nunca falso, aunque las cuentas del ejemplo no salgan con datos reales.
 Una afirmación que solo describe lo que alguien dijo, mencionó o planteó en esta conversación («el hablante hace referencia a…», «el entrevistado menciona…») no afirma ningún dato: ALCANCE: no_coincide y VEREDICTO: sin_datos.
 Si la afirmación es que alguien dijo, criticó, pidió o votó algo, comprueba que lo hizo (declaraciones, entrevistas, redes, actas), no si tenía razón: el núcleo es que lo dijo o lo hizo; el motivo y las palabras exactas son detalles, y una paráfrasis fiel de lo que dijo cuenta como DETALLES: exactos. Una clasificación entre comunidades o países se compara con la medida habitual (% del PIB, por habitante); una tendencia sin medida («los precios suben», «más empleo que nunca») se juzga en euros corrientes, salvo que la frase pida otra. Antes de dar por falsa una cifra de recaudación, gasto o deuda, compárala con las bases habituales (Estado o todas las administraciones, con o sin cotizaciones): si encaja con una de ellas, es debatible.
-Lo que quien habla dice en esta conversación no es prueba de sí mismo. Las noticias que recogen esta entrevista o debate («X afirmó en la entrevista que…», «X negó ante…») no confirman ni desmienten lo que dice. Si de lo que el hablante cuenta de sí mismo solo hay sus propias declaraciones, NUCLEO: dudoso. Si la reformulación dice que el hablante afirma o niega algo, comprueba lo que afirma o niega, no que lo dijo. Una promesa o un plan de quien habla («bajaremos el IVA», «vamos a construir») no se comprueba, ni si se cumplirá ni que lo haya propuesto, salvo que la frase diga expresamente que la propuesta existe.
+Lo que quien habla dice en esta conversación no es prueba de sí mismo. Las noticias que recogen esta entrevista o debate («X afirmó en la entrevista que…», «X negó ante…») no confirman ni desmienten lo que dice. Si la afirmación es un hecho y solo encuentras que esa frase se pronunció («X pronunció esta frase en el debate»), eso no prueba nada: NUCLEO: dudoso. Si de lo que el hablante cuenta de sí mismo solo hay sus propias declaraciones, NUCLEO: dudoso. Si la reformulación dice que el hablante afirma o niega algo, comprueba lo que afirma o niega, no que lo dijo. Una promesa o un plan de quien habla («bajaremos el IVA», «vamos a construir») no se comprueba, ni si se cumplirá ni que lo haya propuesto, salvo que la frase diga expresamente que la propuesta existe.
 
 Antes de emitir el veredicto indica si la cita expresa realmente lo que se busca y si las fuentes se refieren al mismo asunto. Marca no_coincide si compruebas la legislación vigente para responder a una promesa, si las fuentes tratan de otro suceso similar o si se desconoce un detalle imprescindible. Sí se puede comprobar la afirmación explícita de que una propuesta existe o de lo que contiene, usando pruebas sobre esa propuesta.
 Responde en exactamente siete líneas, sin markdown ni texto extra:
@@ -185,10 +186,10 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal,
     };
     if (retry && opts.marks) opts.marks.retried = true;
     // The retry is not streamed: it only runs when the stream was cut or its answer was unusable.
-    if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal);
+    if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal, input);
     const res = await gemini().models.generateContent(request);
     return { text: res.text ?? "", sources: groundingSources(res) };
-  }, "google", signal);
+  }, "google", signal, input);
 }
 
 export interface GoogleOptions {
@@ -211,11 +212,12 @@ async function streamAttempt(
   onPartial: (partial: VerifyPartial) => void,
   marks: StreamMarks | undefined,
   signal?: AbortSignal,
+  input?: VerifyInput,
 ): Promise<VerifierAttempt> {
   const t0 = performance.now();
   const elapsed = () => Math.round(performance.now() - t0);
   const stream = await gemini().models.generateContentStream(request);
-  const watcher = new HeadlineWatcher(onPartial);
+  const watcher = new HeadlineWatcher(onPartial, input);
   const candidates: SourceCandidate[] = [];
   let text = "";
   let sources: Source[] = [];
@@ -280,27 +282,34 @@ export async function verifyWithRetry(
   attempt: (retry: boolean) => Promise<VerifierAttempt>,
   verifier: VerifyResult["verifier"],
   signal?: AbortSignal,
+  input?: VerifyInput,
 ): Promise<VerifyResult> {
   const first = await attempt(false);
-  if (!shouldRetryVerdict(first.text, first.sources)) return finishVerdict(first.text, first.sources, verifier);
+  if (!shouldRetryVerdict(first.text, first.sources)) return finishVerdict(first.text, first.sources, verifier, input);
   signal?.throwIfAborted();
   let second: VerifierAttempt;
   try {
     second = await attempt(true);
   } catch (err) {
     if (signal?.aborted || first.broken) throw err;
-    return finishVerdict(first.text, first.sources, verifier);
+    return finishVerdict(first.text, first.sources, verifier, input);
   }
   const keepFirst = parseGoogleVerdict(second.text).malformed && !parseGoogleVerdict(first.text).malformed;
   const chosen = keepFirst ? first : second;
-  return finishVerdict(chosen.text, chosen.sources, verifier);
+  return finishVerdict(chosen.text, chosen.sources, verifier, input);
 }
 
 /**
  * Turns the model's seven-line answer and the sources its search returned into the card's result. An answer without
  * linked sources, or whose sources do not match the claim's scope, is no label: the model's own memory is not evidence.
+ * Nor is one that only proves that the claim was said (see only-said.ts), which needs the claim in `input`.
  */
-export function finishVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"]): VerifyResult {
+export function finishVerdict(
+  text: string,
+  sources: Source[],
+  verifier: VerifyResult["verifier"],
+  input?: Pick<VerifyInput, "claim" | "about">,
+): VerifyResult {
   const { label, summary, explanation, contrast, scopeMatches, core, adjusted, malformed } = parseGoogleVerdict(text);
   if (!scopeMatches && label !== "sin_datos") {
     return {
@@ -320,6 +329,9 @@ export function finishVerdict(text: string, sources: Source[], verifier: VerifyR
       verifier,
       doubtful: true,
     };
+  }
+  if (input && onlySaid(input, label, summary)) {
+    return { label: "sin_datos", summary: ONLY_SAID_SUMMARY, sources, verifier, doubtful: true };
   }
   // Out of scope (a promise, an example) is settled; missing data on a real claim is not. "En parte" is doubtful when
   // the model contradicted itself or when neither an official record nor a human fact-checker backs it.

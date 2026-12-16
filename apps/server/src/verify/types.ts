@@ -5,6 +5,8 @@ export interface VerifyInput {
   quote: string;
   context?: string;
   today?: string;
+  /** Whether the claim is that somebody said it or the fact itself, when the detector settled it. */
+  about?: "dicho" | "hecho";
 }
 
 /**

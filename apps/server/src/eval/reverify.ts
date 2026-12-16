@@ -63,7 +63,7 @@ async function worker(): Promise<void> {
     const t0 = Date.now();
     let firstMs: number | undefined;
     try {
-      const r = await verify({ claim: c.claim, quote: c.quote, context, today }, undefined, { onFirst: () => (firstMs = Date.now() - t0) });
+      const r = await verify({ claim: c.claim, quote: c.quote, context, today, about: c.about }, undefined, { onFirst: () => (firstMs = Date.now() - t0) });
       firstMs ??= Date.now() - t0;
       results.set(c.id, {
         label: r.label, summary: r.summary, explanation: r.explanation, sources: r.sources, note: r.note, from: r.from, second: r.second, unconfirmed: r.unconfirmed,
