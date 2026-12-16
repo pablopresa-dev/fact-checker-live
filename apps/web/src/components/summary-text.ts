@@ -36,6 +36,12 @@ export function summaryText(claims: Claim[], place: Place, now = new Date()): st
       `«${c.claim}»`,
       factOf(c),
       ...c.sources.map((s) => `- ${s.title}: ${s.url}`),
+      ...(c.second
+        ? [
+            `Una segunda comprobación no coincide: ${LABEL_TEXT[c.second.label].toUpperCase()}. ${c.second.summary}`,
+            ...c.second.sources.map((s) => `- ${s.title}: ${s.url}`),
+          ]
+        : []),
     ]
       .filter(Boolean)
       .join("\n"),

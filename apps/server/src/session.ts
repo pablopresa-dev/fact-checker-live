@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Claim, ClaimHold, ClientMsg, Mode, ServerMsg, SessionBrief, Speaker } from "@fcl/shared";
+import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings } from "@fcl/shared";
 import { cleanBrief, guessedParticipant } from "./brief.ts";
 import { config, publicConfig } from "./config.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
@@ -19,7 +19,7 @@ import {
   scannedPrefixEnd,
   textAroundQuote,
 } from "./text.ts";
-import { verify } from "./verify/index.ts";
+import { preferDeep, verify, verifyDeep, type VerifyOutcome } from "./verify/index.ts";
 
 interface Segment {
   seq: number;
@@ -52,6 +52,15 @@ interface Track {
   /** Order of its last detector call, so that neither speaker keeps the detector from the other. */
   lastTurn: number;
   timeouts: number;
+  /** The last texts received, to know when a sentence was first complete. Only for measuring. */
+  arrivals: Arrival[];
+}
+
+interface Arrival {
+  text: string;
+  at: number;
+  /** When the speech of this text ended, if the browser knew it. */
+  speechEnd?: number;
 }
 
 /** What a track has for the detector. */
@@ -72,6 +81,9 @@ interface DetectMeta {
   speculative: boolean;
   queueMs: number;
   detectMs: number;
+  /** When the detector call that found it started. Missing when a button started it. */
+  detectedFrom?: number;
+  track?: Track;
 }
 
 const SPEAKER_NAME: Record<Speaker, string> = { yo: "YO", llamada: "LLAMADA" };
@@ -85,6 +97,18 @@ function speakerLine(speaker: Speaker | undefined, text: string): string {
 export interface SessionDeps {
   detect: typeof detectClaims;
   verify: typeof verify;
+  verifyDeep?: typeof verifyDeep;
+}
+
+/** How long each stage of a checked card took. No text: it can be logged. */
+export interface ClaimTimes extends StageTimings {
+  id: string;
+  status: "done" | "error";
+  label?: Label;
+  trigger: Claim["trigger"];
+  speculative: boolean;
+  /** Both lanes ended and they agreed or not. Missing with a single verdict. */
+  agreed?: boolean;
 }
 
 export interface SessionOptions {
@@ -93,6 +117,8 @@ export interface SessionOptions {
    * broadcast date; a live session leaves it out and uses the current date at each call.
    */
   today?: string;
+  /** Told once per check, when every lane has ended. */
+  onTimes?: (times: ClaimTimes) => void;
 }
 
 const DEDUPE_WINDOW_MS = 15 * 60_000;
@@ -102,12 +128,25 @@ const verifyCapacity = () => Math.max(config.verifyBurst, config.maxVerifyPerMin
 /** A model call that never answers must not stall the session: detection waits for one call at a time. */
 const DETECT_TIMEOUT_MS = 30_000;
 const VERIFY_TIMEOUT_MS = 45_000;
+/** On top of the deep check's own deadline, for a call that does not obey it. */
+const DEEP_MARGIN_MS = 2_000;
 const MAX_SEGMENTS = 400;
+const MAX_ARRIVALS = 60;
+/** A browser clock reading older than this says nothing about the sentence that just arrived. */
+const MAX_SPEECH_AGO_MS = 60_000;
 /** Claims listed to the detector so it can say which one a sentence repeats. */
 const LISTED_CLAIMS = 25;
 const MAX_REPEATS = 5;
 /** An idea in other words is the same card only this soon after it was last said. */
 const NEAR_REPEAT_MS = 30_000;
+
+const UNCONFIRMED_NOTE = "La segunda comprobación no pudo terminar: el veredicto es solo de la comprobación rápida.";
+
+/** Everything a verdict leaves on a claim. */
+const NO_VERDICT = {
+  label: undefined, summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined, sources: [],
+  from: undefined, related: undefined, doubtful: undefined, completing: undefined, second: undefined, deep: undefined,
+} satisfies Partial<Claim>;
 
 const HOLD_NOTE: Record<ClaimHold, string> = {
   obviedad: "Parece algo que nadie pone en duda: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
@@ -122,10 +161,16 @@ class Timeout extends Error {
 /** Runs a call with its own deadline on top of the session's abort signal; on timeout it rejects and aborts the call. */
 async function withDeadline<T>(ms: number, outer: AbortSignal, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctl = new AbortController();
-  const onAbort = () => ctl.abort(outer.reason);
-  outer.addEventListener("abort", onAbort, { once: true });
+  let onAbort = () => {};
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
+    // Rejects by itself, so that a call that ignores the signal does not keep its slot.
+    onAbort = () => {
+      ctl.abort(outer.reason);
+      reject(outer.reason);
+    };
+    if (outer.aborted) return onAbort();
+    outer.addEventListener("abort", onAbort, { once: true });
     timer = setTimeout(() => {
       const err = new Timeout(`sin respuesta en ${ms / 1000} s`);
       ctl.abort(err);
@@ -169,6 +214,14 @@ export class Session {
   private verifyBacklog: Claim[] = [];
   /** When each claim joined the backlog. Its wait counts from here, not from when it was first heard with a low score. */
   private readonly queuedAt = new WeakMap<Claim, number>();
+  /** Checks in progress: aborting one stops both lanes, or the deep check. */
+  private readonly checks = new Map<Claim, AbortController>();
+  /** Cards taken off the screen. They come back only if the claim is said again or somebody asks. */
+  private readonly dismissed = new WeakSet<Claim>();
+  /** When the claim could be checked: when it was detected, or when somebody asked. */
+  private readonly readyAt = new WeakMap<Claim, number>();
+  /** When the text of the claim's sentence arrived. Missing once a person asks for the check later. */
+  private readonly heardAt = new WeakMap<Claim, number>();
   private backlogTimer: NodeJS.Timeout | undefined;
   private closed = false;
   private readonly abort = new AbortController();
@@ -208,10 +261,12 @@ export class Session {
         if (msg.type === "hello") this.send({ type: "ready", config: publicConfig(), mode: this.mode });
         return;
       case "transcript":
+        this.noteArrival(this.track(msg.speaker), msg.text, msg.speechAgoMs);
         if (msg.kind === "final") this.onFinal(this.track(msg.speaker), msg.seq, msg.text);
         else this.onInterim(this.track(msg.speaker), msg.seq, msg.text);
         return;
       case "text_input":
+        this.noteArrival(this.track(undefined), msg.text);
         this.onFinal(this.track(undefined), msg.seq, msg.text);
         return;
       case "check_recent":
@@ -219,6 +274,12 @@ export class Session {
         return;
       case "check_claim":
         this.checkClaim(msg.claimId);
+        return;
+      case "check_deep":
+        void this.checkDeep(msg.claimId);
+        return;
+      case "dismiss_claim":
+        this.dismiss(msg.claimId);
         return;
       case "set_brief":
         this.brief = cleanBrief(msg.brief);
@@ -234,6 +295,8 @@ export class Session {
         this.echo = new EchoFilter();
         this.claims.clear();
         this.verifyBacklog = [];
+        this.verifyQueue = [];
+        for (const ctl of this.checks.values()) ctl.abort();
         return;
     }
   }
@@ -243,6 +306,7 @@ export class Session {
     for (const t of this.tracks.values()) clearTimeout(t.interimTimer);
     clearTimeout(this.backlogTimer);
     this.abort.abort();
+    for (const ctl of this.checks.values()) ctl.abort();
   }
 
   // ---------------------------------------------------------------- transcript
@@ -253,10 +317,28 @@ export class Session {
     let track = this.tracks.get(speaker);
     if (!track) {
       track = { speaker, lastScannedSeq: -1, lastSpeculativeText: "", lastSpeculativeAt: 0, speculativeInFlight: "",
-        wanted: false, lastTurn: 0, timeouts: 0 };
+        wanted: false, lastTurn: 0, timeouts: 0, arrivals: [] };
       this.tracks.set(speaker, track);
     }
     return track;
+  }
+
+  private noteArrival(track: Track, text: string, speechAgoMs?: number): void {
+    const now = Date.now();
+    const known = typeof speechAgoMs === "number" && speechAgoMs >= 0 && speechAgoMs <= MAX_SPEECH_AGO_MS;
+    track.arrivals.push({ text, at: now, ...(known && { speechEnd: now - speechAgoMs }) });
+    if (track.arrivals.length > MAX_ARRIVALS) track.arrivals.shift();
+  }
+
+  /** When the whole sentence was first in the text, and when it was said if that text ended with it. */
+  private arrivalOf(track: Track, quote: string): { at: number; speechEnd?: number } | undefined {
+    const words = normalize(quote);
+    if (!words) return undefined;
+    for (const a of track.arrivals) {
+      const text = normalize(a.text);
+      if (text.includes(words)) return { at: a.at, ...(text.endsWith(words) && { speechEnd: a.speechEnd }) };
+    }
+    return undefined;
   }
 
   private lastSegment(track: Track): Segment | undefined {
@@ -279,8 +361,8 @@ export class Session {
       // Keep the withdrawn row for an explicit check, but detach any in-flight verdict.
       this.verifyBacklog = this.verifyBacklog.filter((x) => x !== c);
       this.verifyQueue = this.verifyQueue.filter((x) => x !== c);
-      const skipped: Claim = { ...c, status: "skipped", surface: false, sources: [], label: undefined,
-        summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined,
+      this.checks.get(c)?.abort();
+      const skipped: Claim = { ...c, ...NO_VERDICT, status: "skipped", surface: false,
         note: "La transcripción definitiva corrigió esta frase." };
       this.claims.set(c.id, skipped);
       this.verificationContext.set(skipped, this.verificationContext.get(c) ?? c.quote);
@@ -502,7 +584,8 @@ export class Session {
           arrived.scanned = 0;
           continue;
         }
-        const meta: DetectMeta = { speaker, trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
+        const meta: DetectMeta = { speaker, trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs,
+          detectedFrom: t0, track };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
         const evidenceContext = textAroundQuote(transcript, d.quote, context.slice(-300).length);
         this.addClaim(d, meta, evidenceContext, repeated);
@@ -596,6 +679,13 @@ export class Session {
       timings: { queueMs: Math.max(0, meta.queueMs), detectMs: meta.detectMs },
       createdAt: now,
     };
+    const arrival = meta.track && this.arrivalOf(meta.track, d.quote);
+    if (arrival && meta.detectedFrom !== undefined) {
+      claim.timings.settleMs = Math.max(0, meta.detectedFrom - arrival.at);
+      if (arrival.speechEnd !== undefined) claim.timings.transcribeMs = Math.round(arrival.at - arrival.speechEnd);
+      this.heardAt.set(claim, arrival.at);
+    }
+    this.readyAt.set(claim, now);
     this.claims.set(claim.id, claim);
     if (echoed) this.echoed.add(claim);
     this.verificationContext.set(claim, evidenceContext);
@@ -632,6 +722,13 @@ export class Session {
     const isNew = !heard.some((h) => sameUtterance(h.quote, d.quote));
     if (isNew && (claim.repeats?.length ?? 0) < MAX_REPEATS) {
       claim.repeats = [...(claim.repeats ?? []), { quote: d.quote, segSeq: meta.segSeq, at: Date.now(), ...(speaker && { speaker }) }];
+    }
+    if (this.dismissed.has(claim)) {
+      // Reading the same words again is no reason to bring the card back; saying it again is.
+      if (!isNew && meta.trigger !== "button") return;
+      this.dismissed.delete(claim);
+      claim.surface = this.surfaceWhenDone(claim);
+      this.readyAt.set(claim, Date.now());
     }
     const waiting = this.verifyBacklog.includes(claim);
     if (claim.status === "candidate" && (!waiting || meta.trigger === "button") && this.shouldVerify(d, meta.trigger)) {
@@ -707,11 +804,14 @@ export class Session {
     this.verifyTokensAt = now;
   }
 
-  /** Every check spends from the budget. A button press may overdraw it; automatic checks then wait longer. */
+  /** An automatic check spends one from the budget, whatever its lanes. What a person asks for spends none. */
   private startVerify(claim: Claim): void {
-    this.refillVerifyTokens(Date.now());
-    this.verifyTokens -= 1;
-    this.verifyTotal++;
+    if (claim.trigger === "auto") {
+      this.refillVerifyTokens(Date.now());
+      this.verifyTokens -= 1;
+      this.verifyTotal++;
+    }
+    Object.assign(claim, NO_VERDICT);
     claim.status = "checking";
     claim.note = undefined;
     claim.surface = this.surfaceWhileChecking(claim);
@@ -742,29 +842,140 @@ export class Session {
   }
 
   private async runVerify(claim: Claim): Promise<void> {
+    const ctl = this.beginCheck(claim);
+    const { timings } = claim;
     const t0 = Date.now();
-    try {
-      const input = { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today() };
-      const r = await withDeadline(VERIFY_TIMEOUT_MS, this.abort.signal, (signal) => this.deps.verify(input, signal));
-      if (this.claims.get(claim.id) !== claim) return;
+    timings.waitMs = Math.max(0, t0 - (this.readyAt.get(claim) ?? t0));
+    const stale = () => this.closed || ctl.signal.aborted || this.claims.get(claim.id) !== claim;
+    const firstVerdict = () => {
+      const now = Date.now();
+      timings.verifyMs = now - t0;
+      const heard = this.heardAt.get(claim);
+      if (heard !== undefined) timings.totalMs = now - heard;
+    };
+    const show = (r: VerifyOutcome) => {
+      const { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second } = r;
+      Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second });
       claim.status = "done";
-      claim.label = r.label;
-      claim.summary = r.summary;
-      claim.explanation = r.explanation;
-      claim.consensus = r.consensus;
-      claim.sources = r.sources;
-      claim.verifier = r.verifier;
-      claim.note = r.note;
+    };
+    const onFast = (r: VerifyOutcome) => {
+      if (stale()) return;
+      show(r);
+      claim.completing = true;
+      firstVerdict();
+      timings.lane = "fast";
+      claim.surface = this.surfaceWhenDone(claim);
+      this.emit(claim);
+    };
+    try {
+      const input = this.verifyInput(claim);
+      const r = await withDeadline(VERIFY_TIMEOUT_MS, ctl.signal, (signal) => this.deps.verify(input, signal, { onFast }));
+      if (stale()) return;
+      if (!claim.completing) {
+        firstVerdict();
+        timings.lane = r.from === "cache" || r.from === "factcheck" || r.from === "fast" ? r.from : "usual";
+      }
+      show(r);
+      if (r.unconfirmed) claim.note = UNCONFIRMED_NOTE;
       if (r.switchedReason) this.send({ type: "notice", level: "warn", text: r.switchedReason });
     } catch (err) {
-      if (this.closed || this.claims.get(claim.id) !== claim) return;
-      claim.status = "error";
-      claim.note = err instanceof Timeout
-        ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."
-        : errorMessage(err).slice(0, 200);
+      if (stale()) return;
+      if (claim.completing) claim.note = UNCONFIRMED_NOTE;
+      else {
+        firstVerdict();
+        claim.status = "error";
+        claim.note = err instanceof Timeout
+          ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."
+          : errorMessage(err).slice(0, 200);
+      }
+    } finally {
+      if (this.checks.get(claim) === ctl) this.checks.delete(claim);
     }
-    claim.timings.verifyMs = Date.now() - t0;
+    const twoLanes = claim.completing && claim.note !== UNCONFIRMED_NOTE;
+    if (claim.completing) timings.completeMs = Date.now() - t0;
+    claim.completing = undefined;
     claim.surface = this.surfaceWhenDone(claim);
+    this.emit(claim);
+    this.options.onTimes?.({
+      id: claim.id, status: claim.status === "error" ? "error" : "done", label: claim.label, trigger: claim.trigger,
+      speculative: claim.speculative, ...timings, ...(twoLanes && { agreed: !claim.second }),
+    });
+  }
+
+  private beginCheck(claim: Claim): AbortController {
+    const ctl = new AbortController();
+    this.checks.set(claim, ctl);
+    if (this.closed) ctl.abort();
+    return ctl;
+  }
+
+  private verifyInput(claim: Claim) {
+    return { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today() };
+  }
+
+  /**
+   * «Profundizar»: only when a person asks. It spends nothing from the automatic budget, and whatever goes wrong the
+   * card keeps the verdict it had.
+   */
+  private async checkDeep(claimId: string): Promise<void> {
+    const claim = this.claims.get(claimId);
+    if (!claim || !publicConfig().deep || claim.status !== "done" || claim.completing || this.checks.has(claim)) return;
+    if (claim.deep?.status === "done") return;
+    const ctl = this.beginCheck(claim);
+    const stale = () => this.closed || ctl.signal.aborted || this.claims.get(claim.id) !== claim;
+    this.dismissed.delete(claim);
+    claim.deep = { status: "running" };
+    this.emit(claim);
+    try {
+      const run = this.deps.verifyDeep ?? verifyDeep;
+      const deep = await withDeadline(config.deepTimeoutMs + DEEP_MARGIN_MS, ctl.signal, (signal) => run(this.verifyInput(claim), signal));
+      if (stale()) return;
+      const first = { label: claim.label ?? "sin_datos", summary: claim.summary ?? "", sources: claim.sources, verifier: claim.verifier ?? "google" };
+      if (preferDeep(first, deep) === deep) {
+        const before = [first.label, ...(claim.second ? [claim.second.label] : [])];
+        const { label, summary, explanation, consensus, sources, verifier, doubtful, note } = deep;
+        Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, doubtful, note, from: "deep", second: undefined });
+        claim.deep = { status: "done", before };
+      } else {
+        claim.deep = {
+          status: "kept",
+          note: deep.pagesRead
+            ? "Se han leído páginas completas, pero no aclaran el dato. Se mantiene el veredicto."
+            : "No se pudo leer ninguna página completa sobre este dato. Se mantiene el veredicto.",
+        };
+      }
+    } catch (err) {
+      if (stale()) return;
+      const msg = errorMessage(err);
+      const why = isOutOfCredit(msg) ? OUT_OF_CREDIT_TEXT
+        : err instanceof Timeout || /no terminó a tiempo/.test(msg) ? "Profundizar ha tardado demasiado."
+        : "No se pudo profundizar.";
+      claim.deep = { status: "error", note: `${why} Se mantiene el veredicto.` };
+    } finally {
+      if (this.checks.get(claim) === ctl) this.checks.delete(claim);
+    }
+    claim.surface = true;
+    this.emit(claim);
+  }
+
+  /** The card was taken off the screen: stops what is still being checked for it, and keeps the verdict it had. */
+  private dismiss(claimId: string): void {
+    const claim = this.claims.get(claimId);
+    if (!claim) return;
+    this.dismissed.add(claim);
+    this.checks.get(claim)?.abort();
+    this.checks.delete(claim);
+    this.verifyQueue = this.verifyQueue.filter((c) => c !== claim);
+    claim.surface = false;
+    if (claim.status === "checking") {
+      claim.status = "candidate";
+      claim.note = "Quitaste la tarjeta antes de terminar. Pulsa Comprobar si quieres verificarla.";
+    }
+    if (claim.completing) {
+      claim.completing = undefined;
+      claim.note = "Quitaste la tarjeta antes de la segunda comprobación.";
+    }
+    if (claim.deep?.status === "running") claim.deep = undefined;
     this.emit(claim);
   }
 
@@ -778,8 +989,8 @@ export class Session {
     if (claim.trigger === "button") return true;
     if (claim.status !== "done") return false;
     if (this.mode === "auto") return claim.label !== "sin_datos";
-    // radar: only what the sources contradict or qualify, and only with sources.
-    return claim.label === "contradicho" || claim.label === "en_parte";
+    // radar: only what the sources contradict or qualify, and only with sources. One of the two checks is enough.
+    return [claim.label, claim.second?.label].some((l) => l === "contradicho" || l === "en_parte");
   }
 
   // ---------------------------------------------------------------- button
@@ -789,7 +1000,16 @@ export class Session {
     if (!claim || claim.status === "checking" || claim.status === "done") return;
     claim.trigger = "button";
     claim.note = undefined;
+    this.askedFor(claim);
     this.enqueueVerify(claim);
+  }
+
+  /** A person wants it now: its wait starts here, and the time since it was said measures nothing. */
+  private askedFor(claim: Claim): void {
+    this.dismissed.delete(claim);
+    this.readyAt.set(claim, Date.now());
+    this.heardAt.delete(claim);
+    delete claim.timings.totalMs;
   }
 
   private async checkRecent(windowMs: number): Promise<void> {
@@ -798,8 +1018,11 @@ export class Session {
     if (recent.length) {
       for (const c of recent) {
         c.trigger = "button";
-        if (c.status === "candidate" || c.status === "skipped" || c.status === "error") this.enqueueVerify(c);
-        else {
+        if (c.status === "candidate" || c.status === "skipped" || c.status === "error") {
+          this.askedFor(c);
+          this.enqueueVerify(c);
+        } else {
+          this.dismissed.delete(c);
           c.surface = true;
           this.emit(c);
         }

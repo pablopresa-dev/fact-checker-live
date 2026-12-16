@@ -18,10 +18,12 @@ interface Props {
   place: Place;
   canCheck: (c: Claim) => boolean;
   onCheck: (id: string) => void;
+  canDeepen: (c: Claim) => boolean;
+  onDeepen: (id: string) => void;
   onClose: () => void;
 }
 
-export function History({ claims, place, canCheck, onCheck, onClose }: Props) {
+export function History({ claims, place, canCheck, onCheck, canDeepen, onDeepen, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [verdict, setVerdict] = useState<VerdictFilter>("todos");
   const [speaker, setSpeaker] = useState<Speaker | "todos">("todos");
@@ -78,7 +80,13 @@ export function History({ claims, place, canCheck, onCheck, onClose }: Props) {
                 <VerdictWord claim={c} size="sm" />
                 <Who claim={c} withTime />
               </div>
-              <VerdictBody claim={c} canCheck={canCheck(c)} onCheck={() => onCheck(c.id)} />
+              <VerdictBody
+                claim={c}
+                canCheck={canCheck(c)}
+                onCheck={() => onCheck(c.id)}
+                canDeepen={canDeepen(c)}
+                onDeepen={() => onDeepen(c.id)}
+              />
             </li>
           ))}
         </ul>

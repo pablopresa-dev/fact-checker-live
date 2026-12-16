@@ -1,8 +1,9 @@
 import { config } from "../config.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
-import type { Source, VerifierEngine } from "@fcl/shared";
+import type { SecondCheck, Source, VerdictFrom, VerifierEngine } from "@fcl/shared";
 import { cacheable, verdictCache } from "./cache.ts";
 import { factCheckEnabled, searchFactChecks, worthLookingUp, type FactCheckMatch } from "./factcheck.ts";
+import { isUseful, joinChecks, verifyFast } from "./fast.ts";
 import { verifyWithGoogle, type GoogleOptions } from "./google.ts";
 import { logLanes, type LaneTiming, type StreamMarks } from "./lanes.ts";
 import { verifyWithOpenRouter } from "./openrouter.ts";
@@ -28,18 +29,27 @@ export interface VerifyOutcome extends VerifyResult {
   /** Set when the verifier switched to the fallback for good, so the UI can say why. */
   switchedReason?: string;
   /** Who gave the verdict, when it was not the engine in `verifier`. */
-  from?: "cache" | "factcheck";
+  from?: VerdictFrom;
   /**
    * Reviews by human fact-checkers about the same matter. Apart from `sources` because Google's terms do not allow
    * mixing other content into a grounded result: show them as their own block.
    */
   related?: Source[];
+  /** The usual check, when it ended behind the fast verdict and does not agree with it. */
+  second?: SecondCheck;
+  /** The fast verdict stands alone: the usual check failed. */
+  unconfirmed?: boolean;
   lanes?: LaneTiming[];
 }
 
 export interface VerifyOptions {
   /** Early news of this check. Needs VERIFY_STREAM and the Google engine; otherwise it is never called. */
   onPartial?: (partial: VerifyPartial) => void;
+  /**
+   * The fast lane won: its verdict, before the usual check ends. Called at most once. The final result keeps this
+   * label and summary, and adds the explanation or the disagreement.
+   */
+  onFast?: (result: VerifyOutcome) => void;
 }
 
 export async function verify(input: VerifyInput, signal?: AbortSignal, options: VerifyOptions = {}): Promise<VerifyOutcome> {
@@ -56,12 +66,78 @@ export async function verify(input: VerifyInput, signal?: AbortSignal, options: 
       lanes.push({ lane: "cache", ms: Math.round(performance.now() - t0), outcome: known ? "hit" : "miss", label: known?.label });
       if (known) return { ...known, from: "cache", lanes };
     }
-    const result = await checkInParallel(input, signal, options.onPartial, lanes);
+    // Only next to Google: its search is the one the fast lane uses, and a key without it fails in both.
+    const result = config.verifyFast && activeVerifier() === "google"
+      ? await checkWithFastLane(input, signal, options, lanes)
+      : await checkInParallel(input, signal, options.onPartial, lanes);
     if (!result.from && cacheable(result.verifier)) verdictCache.set(input, result);
     return { ...result, lanes };
   } finally {
     logLanes(lanes, performance.now() - t0);
   }
+}
+
+/**
+ * Runs the fast lane next to the usual check. The first one with a verdict and links wins. A usual check that wins
+ * stops the fast one; a fast one that wins is reported at once and waits for the usual check to complete it. With no
+ * winner, the result (or the error) is the usual check's.
+ */
+async function checkWithFastLane(
+  input: VerifyInput,
+  signal: AbortSignal | undefined,
+  options: VerifyOptions,
+  lanes: LaneTiming[],
+): Promise<VerifyOutcome> {
+  const beaten = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, beaten.signal]) : beaten.signal;
+  let headlineShown = false;
+  let fastWon = false;
+  const onPartial = options.onPartial && ((partial: VerifyPartial) => {
+    if (fastWon) return;
+    if (partial.kind === "headline") headlineShown = true;
+    options.onPartial!(partial);
+  });
+  const usualEnd = settled(checkInParallel(input, signal, onPartial, lanes));
+  const fastEnd = settled(timed(lanes, { lane: "fast", engine: "google" }, signal, beaten.signal, async (lane) => {
+    const r = await verifyFast(input, stop);
+    lane.label = r.label;
+    if (!isUseful(r)) lane.outcome = "miss";
+    return r;
+  }));
+  try {
+    const first = await Promise.race([usualEnd, fastEnd.then(() => undefined)]);
+    if (first?.ok && isUseful(first.value)) return first.value;
+    const quick = await fastEnd;
+    // A headline already on screen can only be finished by the engine that wrote it.
+    if (!quick.ok || !isUseful(quick.value) || headlineShown || signal?.aborted) {
+      const usual = await usualEnd;
+      if (usual.ok) return usual.value;
+      throw usual.error;
+    }
+    fastWon = true;
+    const fast: VerifyOutcome = { ...quick.value, from: "fast" };
+    try {
+      options.onFast?.(fast);
+    } catch {
+      // A listener's mistake must not cost the verdict.
+    }
+    const usual = await usualEnd;
+    if (usual.ok) {
+      const { switchedReason } = usual.value;
+      return { ...joinChecks(fast, usual.value), ...(switchedReason && { switchedReason }) };
+    }
+    if (signal?.aborted) throw usual.error;
+    return { ...fast, unconfirmed: true };
+  } finally {
+    beaten.abort();
+  }
+}
+
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** Waits for a lane without letting its failure reach the other one. */
+function settled<T>(lane: Promise<T>): Promise<Settled<T>> {
+  return lane.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
 }
 
 /**

@@ -44,12 +44,16 @@ export function DebugPanel({ fc, onTyped }: { fc: FactCheck; onTyped: (text: str
         </button>
       </form>
       <p className="small">
-        Detección: {average(done.map((c) => c.timings.detectMs))} · Verificación: {average(done.map((c) => c.timings.verifyMs))} ·
+        Voz a texto: {average(done.map((c) => c.timings.transcribeMs))} · Espera al detector:{" "}
+        {average(done.map((c) => c.timings.settleMs))} · Detección: {average(done.map((c) => c.timings.detectMs))} · Espera a comprobar:{" "}
+        {average(done.map((c) => c.timings.waitMs))} · Primer veredicto: {average(done.map((c) => c.timings.verifyMs))}
+        {fc.config?.fastModel ? ` (gana el rápido: ${done.filter((c) => c.timings.lane === "fast").length} de ${done.length})` : ""} ·
         Total visible: {average(done.map(fc.latencyOf))} · Detector: {fc.detecting ? "ocupado" : "libre"}
       </p>
       {fc.config ? (
         <p className="small">
           {fc.config.transcribeModel} · {fc.config.detectorModel} · {fc.config.verifier} ({fc.config.verifierModel})
+          {fc.config.fastModel ? ` · rápido: ${fc.config.fastModel}` : ""}
           {engines.length ? ` · Usado: ${engines.join(", ")}` : ""}
         </p>
       ) : null}

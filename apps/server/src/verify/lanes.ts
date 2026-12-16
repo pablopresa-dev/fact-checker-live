@@ -1,7 +1,7 @@
 import type { Label } from "@fcl/shared";
 import { config } from "../config.ts";
 
-export type Lane = "cache" | "factcheck" | "engine" | "deep";
+export type Lane = "cache" | "factcheck" | "engine" | "fast" | "deep";
 
 /** When each part of a streamed answer arrived, in ms from the start of the call. */
 export interface StreamMarks {

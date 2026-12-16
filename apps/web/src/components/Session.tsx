@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { LABEL_TEXT } from "@fcl/shared";
+import { BriefButton } from "./Brief";
 import { Compact } from "./Compact";
 import { History } from "./History";
 import { MODES, SPEAKER_NAME, factOf, isUseful, labelOf, plural, type Place } from "./model";
@@ -50,6 +51,7 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
           <ModePicker {...settings} />
           <LanguagePicker {...settings} />
           {settings.language === "Auto" && listening.heardLanguage ? <span className="lang">{listening.heardLanguage}</span> : null}
+          <BriefButton small brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />
           {call ? (
             <button
               type="button"
@@ -87,7 +89,7 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
         <main className="stage">
           {floating.win ? null : (
             <p className="sr-only" role="status">
-              {newest ? `${LABEL_TEXT[labelOf(newest)]}: ${newest.claim} ${factOf(newest) ?? ""}` : ""}
+              {newest ? `${LABEL_TEXT[labelOf(newest)]}: ${newest.claim} ${factOf(newest) ?? ""}${newest.second ? ` Una segunda comprobación no coincide: ${LABEL_TEXT[newest.second.label]}.` : ""}` : ""}
             </p>
           )}
           {fc.answer ? (
@@ -99,7 +101,15 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
           {fc.cards.length > 0 ? (
             <section className="cards" aria-label="Veredictos">
               {fc.cards.map((c) => (
-                <Card key={c.id} claim={c} canCheck={fc.canCheck(c)} onCheck={() => fc.check(c.id)} onDismiss={() => fc.dismiss(c.id)} />
+                <Card
+                  key={c.id}
+                  claim={c}
+                  canCheck={fc.canCheck(c)}
+                  onCheck={() => fc.check(c.id)}
+                  canDeepen={fc.canDeepen(c)}
+                  onDeepen={() => fc.deepen(c.id)}
+                  onDismiss={() => fc.dismiss(c.id)}
+                />
               ))}
             </section>
           ) : (
@@ -130,7 +140,15 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
       )}
 
       {showHistory ? (
-        <History claims={useful} place={place} canCheck={fc.canCheck} onCheck={fc.check} onClose={() => setShowHistory(false)} />
+        <History
+          claims={useful}
+          place={place}
+          canCheck={fc.canCheck}
+          onCheck={fc.check}
+          canDeepen={fc.canDeepen}
+          onDeepen={fc.deepen}
+          onClose={() => setShowHistory(false)}
+        />
       ) : null}
 
       {compact ? null : <Checking count={fc.checking} />}

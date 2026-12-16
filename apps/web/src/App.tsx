@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Mode } from "@fcl/shared";
 import { callAudioSupported } from "./lib/call-audio";
 import { consumeInvite } from "./lib/server";
+import { BriefButton } from "./components/Brief";
 import { DebugPanel } from "./components/DebugPanel";
 import { Home } from "./components/Home";
 import { Invite } from "./components/Invite";
@@ -34,6 +35,7 @@ export function App() {
   const fc = useFactCheck(mode);
   const listening = useListening({
     languageCodes: LANGUAGES[language].codes,
+    vocabulary: fc.vocabulary,
     onText: fc.heard,
     onError: (message) => fc.notify("error", message),
     onAuthError: fc.rejectInvite,
@@ -117,6 +119,7 @@ export function App() {
             onCancel={end}
           >
             <Settings {...settings} />
+            <BriefButton brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />
           </Home>
           {debug}
         </>

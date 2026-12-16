@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Claim, ClientMsg, Mode, PublicConfig, ServerMsg, Speaker } from "@fcl/shared";
+import { briefVocabulary, type Claim, type ClientMsg, type Mode, type PublicConfig, type ServerMsg, type SessionBrief, type Speaker } from "@fcl/shared";
 import { ServerLink, storedCode } from "../lib/server";
 import type { Notice, ServerStatus, TranscriptLine } from "./model";
 
@@ -22,6 +22,8 @@ export function useFactCheck(mode: Mode) {
   const [detecting, setDetecting] = useState(false);
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<string>();
+  /** The brief the server is using, which may be shorter than the one written. */
+  const [brief, setBriefInUse] = useState<SessionBrief | null>(null);
 
   const link = useRef<ServerLink>(undefined);
   /** Shared by every speaker and never restarted, so a late message from an ended session is recognizable. */
@@ -30,6 +32,8 @@ export function useFactCheck(mode: Mode) {
   const sentAt = useRef(new Map<number, number>());
   const doneAt = useRef(new Map<string, number>());
   const voices = useRef(new Map<string, string[]>());
+  /** Cards whose second check has already been announced as not agreeing. */
+  const disagreed = useRef(new Set<string>());
   const askTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const answerTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const knownIds = useRef<string[]>([]);
@@ -64,6 +68,10 @@ export function useFactCheck(mode: Mode) {
           const now = voicesOf(c);
           voices.current.set(c.id, now);
           const onlyVoice = before?.length === now.length && before.join() !== now.join();
+          if (c.surface && c.second && !disagreed.current.has(c.id)) {
+            disagreed.current.add(c.id);
+            navigator.vibrate?.(60);
+          }
           setClaims((prev) => ({ ...prev, [c.id]: c }));
           if (c.surface && !onlyVoice) setDismissed((d) => (d.has(c.id) ? new Set([...d].filter((x) => x !== c.id)) : d));
           return;
@@ -81,6 +89,9 @@ export function useFactCheck(mode: Mode) {
         case "detector_state":
           setDetecting(msg.busy);
           return;
+        case "brief":
+          setBriefInUse(msg.brief);
+          return;
       }
     };
     const onStatus = (connected: boolean) => {
@@ -95,7 +106,11 @@ export function useFactCheck(mode: Mode) {
             id,
             c.status === "checking" || c.status === "candidate"
               ? { ...c, status: "error", note: "Se cortó la conexión antes de comprobarlo." }
-              : c,
+              : c.completing
+                ? { ...c, completing: undefined, note: "Se cortó la conexión antes de la segunda comprobación." }
+                : c.deep?.status === "running"
+                  ? { ...c, deep: { status: "error", note: "Se cortó la conexión. Se mantiene el veredicto." } }
+                  : c,
           ]),
         ),
       );
@@ -126,9 +141,10 @@ export function useFactCheck(mode: Mode) {
   }, []);
 
   const heard = useCallback(
-    (kind: "final" | "interim", text: string, speaker?: Speaker) => {
+    (kind: "final" | "interim", text: string, speaker?: Speaker, speechEnd?: number) => {
       const s = ++seq.current;
-      sendText({ type: "transcript", kind, text, seq: s, ...(speaker && { speaker }) });
+      const speechAgoMs = speechEnd === undefined ? undefined : Math.max(0, Math.round(Date.now() - speechEnd));
+      sendText({ type: "transcript", kind, text, seq: s, ...(speaker && { speaker }), ...(speechAgoMs !== undefined && { speechAgoMs }) });
       if (kind === "final") setLines((f) => [...f, { seq: s, text, speaker }].slice(-80));
     },
     [sendText],
@@ -152,7 +168,13 @@ export function useFactCheck(mode: Mode) {
   }, []);
 
   const check = useCallback((claimId: string) => link.current?.send({ type: "check_claim", claimId }), []);
-  const dismiss = useCallback((id: string) => setDismissed((d) => new Set(d).add(id)), []);
+  const deepen = useCallback((claimId: string) => link.current?.send({ type: "check_deep", claimId }), []);
+  const setBrief = useCallback((next: SessionBrief | null) => link.current?.send({ type: "set_brief", brief: next }), []);
+  /** Off the screen, and the server stops whatever it was still checking for it. */
+  const dismiss = useCallback((id: string) => {
+    setDismissed((d) => new Set(d).add(id));
+    link.current?.send({ type: "dismiss_claim", claimId: id });
+  }, []);
   const enter = useCallback((code: string) => {
     setInvite("checking");
     link.current?.enter(code);
@@ -165,6 +187,8 @@ export function useFactCheck(mode: Mode) {
     sentAt.current.clear();
     doneAt.current.clear();
     voices.current.clear();
+    disagreed.current.clear();
+    setBriefInUse(null);
     setClaims({});
     setLost(new Set());
     setDismissed(new Set());
@@ -172,6 +196,7 @@ export function useFactCheck(mode: Mode) {
     setAnswer(undefined);
   }, []);
 
+  const vocabulary = useMemo(() => briefVocabulary(brief), [brief]);
   const all = useMemo(() => Object.values(claims).sort((a, b) => b.createdAt - a.createdAt), [claims]);
   /** Most recent verdict first. */
   const verdicts = useMemo(
@@ -195,7 +220,11 @@ export function useFactCheck(mode: Mode) {
     checking: all.filter((c) => c.status === "checking").length,
     canCheck: (c: Claim) =>
       server === "open" && !lost.has(c.id) && (c.status === "candidate" || c.status === "error" || c.status === "skipped"),
-    latencyOf, notify, heard, typed, ask, check, dismiss, enter, reset,
+    canDeepen: (c: Claim) =>
+      !!config?.deep && server === "open" && !lost.has(c.id) && c.status === "done" && !c.completing
+      && c.deep?.status !== "running" && c.deep?.status !== "done",
+    brief, vocabulary, setBrief,
+    latencyOf, notify, heard, typed, ask, check, deepen, dismiss, enter, reset,
     rejectInvite: useCallback(() => rejectInvite.current(), []),
   };
 }

@@ -29,10 +29,10 @@ export function SpectrumBar({ sources }: { sources: Source[] }) {
   );
 }
 
-export function SourcesList({ sources }: { sources: Source[] }) {
+export function SourcesList({ sources, name = "Fuentes" }: { sources: Source[]; name?: string }) {
   if (!sources.length) return null;
   return (
-    <ul className="source-chips" aria-label="Fuentes">
+    <ul className="source-chips" aria-label={name}>
       {sources.map((s, i) => {
         const lean = s.lean ?? "otro";
         return (

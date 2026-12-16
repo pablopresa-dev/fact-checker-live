@@ -3,7 +3,7 @@ import type { Claim } from "@fcl/shared";
 import { factOf, plural, type Place } from "./model";
 import { SourcesList } from "./Sources";
 import { COUNT_WORDS, countsOf, summaryOrder, summaryText } from "./summary-text";
-import { VerdictWord, Who } from "./Verdict";
+import { Disagreement, VerdictWord, Who } from "./Verdict";
 
 interface Props {
   claims: Claim[];
@@ -86,6 +86,13 @@ export function Summary({ claims, place, onBack, onNew }: Props) {
             <p className="claim-quote">«{c.claim}»</p>
             <p className="verdict-summary">{factOf(c)}</p>
             <SourcesList sources={c.sources} />
+            {c.second ? (
+              <section className="second" aria-label="Segunda comprobación">
+                <Disagreement claim={c} />
+                <p>{c.second.summary}</p>
+                <SourcesList sources={c.second.sources} name="Fuentes de la segunda comprobación" />
+              </section>
+            ) : null}
           </li>
         ))}
       </ul>

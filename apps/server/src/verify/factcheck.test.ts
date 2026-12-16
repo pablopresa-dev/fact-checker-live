@@ -75,7 +75,7 @@ test("verify: a direct verdict wins over a slower engine, which is stopped", asy
       throw e;
     }),
   });
-  withConfig(t, { factCheckApiKey: "fc-key" });
+  withConfig(t, { factCheck: true, factCheckApiKey: "fc-key" });
   const t0 = Date.now();
   const r = await verify(input);
   assert.ok(Date.now() - t0 < 2000);
@@ -92,7 +92,7 @@ test("verify: a slow or failing fact-check changes neither the verdict nor the w
   const run = async (factcheck: Reply) => {
     t.mock.restoreAll();
     fakeNetwork(t, { factcheck, gemini: engineSays("verdadero", "cierto") });
-    withConfig(t, { factCheckApiKey: "fc-key" });
+    withConfig(t, { factCheck: true, factCheckApiKey: "fc-key" });
     const t0 = Date.now();
     const r = await verify(input);
     assert.equal(r.label, "respaldado");
@@ -114,7 +114,7 @@ test("verify: an ambiguous review stays apart from the engine's sources", async 
     factcheck: () => json(found(claim, review({ textualRating: "Engañoso" }))),
     gemini: () => later(50, engineSays("verdadero", "cierto")),
   });
-  withConfig(t, { factCheckApiKey: "fc-key" });
+  withConfig(t, { factCheck: true, factCheckApiKey: "fc-key" });
   const r = await verify(input);
   assert.equal(r.label, "respaldado");
   assert.deepEqual(r.sources.map((s) => s.title), ["ine.es"]);
@@ -126,7 +126,7 @@ test("verify: a fact-check past its limit is dropped; when the engine fails, its
     factcheck: (_, init) => later(5000, () => json(found()), init?.signal),
     gemini: () => json({ error: { code: 500, message: "boom" } }, 500),
   });
-  withConfig(t, { factCheckApiKey: "fc-key", factCheckTimeoutMs: 40 });
+  withConfig(t, { factCheck: true, factCheckApiKey: "fc-key", factCheckTimeoutMs: 40 });
   await assert.rejects(verify(input), /boom/);
 });
 
@@ -137,7 +137,7 @@ test("verify: once a headline is out, a fact-check that arrives later cannot con
     factcheck: (_, init) => later(150, () => json(found()), init?.signal),
     gemini: () => sse([{ text: lines.slice(0, 5).join(""), cites: ["ine.es"] }, {}, {}, {}, {}, {}, {}, { text: lines.slice(5).join(""), finish: "STOP" }], { gapMs: 40 }),
   });
-  withConfig(t, { factCheckApiKey: "fc-key", verifyStream: true });
+  withConfig(t, { factCheck: true, factCheckApiKey: "fc-key", verifyStream: true });
   const r = await verify(input, undefined, { onPartial: (p) => seen.push(p) });
   assert.equal(seen.at(-1)?.kind, "headline");
   assert.equal(r.label, "respaldado");
@@ -146,7 +146,7 @@ test("verify: once a headline is out, a fact-check that arrives later cannot con
 
 test("verify: no key, the switch off or a claim about the speaker means no request", async (t) => {
   const calls = fakeNetwork(t, { gemini: engineSays("verdadero", "cierto") });
-  withConfig(t, { factCheckApiKey: "" });
+  withConfig(t, { factCheck: true, factCheckApiKey: "" });
   await verify(input);
   withConfig(t, { factCheckApiKey: "fc-key", factCheck: false });
   await verify(input);

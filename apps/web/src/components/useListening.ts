@@ -21,7 +21,9 @@ export class Levels {
 
 interface Options {
   languageCodes: readonly string[];
-  onText(kind: "final" | "interim", text: string, speaker?: Speaker): void;
+  /** Names the transcription should get right. */
+  vocabulary: readonly string[];
+  onText(kind: "final" | "interim", text: string, speaker?: Speaker, speechEnd?: number): void;
   onError(message: string): void;
   onAuthError(): void;
 }
@@ -76,12 +78,16 @@ export function useListening(options: Options) {
   const attempt = useRef(0);
   /** Changes when a session is forgotten: its last sentences must not reach the next one. */
   const session = useRef(0);
-  const { languageCodes } = options;
+  const { languageCodes, vocabulary } = options;
 
   useEffect(() => {
     for (const t of transcribers.current.values()) t.setLanguageCodes(languageCodes);
     setHeardLanguage(undefined);
   }, [languageCodes]);
+
+  useEffect(() => {
+    for (const t of transcribers.current.values()) t.setVocabulary(vocabulary);
+  }, [vocabulary]);
 
   const closeChannel = useCallback(
     (channel: Channel) => {
@@ -103,15 +109,15 @@ export function useListening(options: Options) {
     const t: Transcriber = new Transcriber(
       {
         onAuthError: () => current() && opt.current.onAuthError(),
-        onInterim: (text) => {
+        onInterim: (text, speechEnd) => {
           if (!current()) return;
           setInterim((i) => ({ ...i, [channel]: text }));
-          opt.current.onText("interim", text, speaker);
+          opt.current.onText("interim", text, speaker, speechEnd);
         },
         // A transcriber still delivers its last sentence after being stopped.
-        onFinal: (text, languageCode) => {
+        onFinal: (text, languageCode, speechEnd) => {
           if (from !== session.current) return;
-          opt.current.onText("final", text, speaker);
+          opt.current.onText("final", text, speaker, speechEnd);
           if (!current()) return;
           setInterim((i) => ({ ...i, [channel]: "" }));
           if (languageCode) setHeardLanguage(languageCode);
@@ -122,6 +128,7 @@ export function useListening(options: Options) {
         onError: (m) => from === session.current && opt.current.onError(prefix + m),
       },
       opt.current.languageCodes,
+      opt.current.vocabulary,
     );
     transcribers.current.set(channel, t);
     try {

@@ -69,7 +69,12 @@ export function createAppServer(opts: AppServerOptions = {}) {
     const send = (msg: ServerMsg) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
     };
-    const session = new Session(send, undefined, { today: process.env.SESSION_TODAY });
+    const session = new Session(send, undefined, {
+      today: process.env.SESSION_TODAY,
+      onTimes: (times) => {
+        if (config.verifyTimings) console.log(`[claim] ${JSON.stringify(times)}`);
+      },
+    });
     const heartbeat = setInterval(() => {
       if (ws.readyState === ws.OPEN) ws.ping();
     }, 30_000);
@@ -98,7 +103,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   createAppServer().listen(config.port, config.host, () => {
     console.log(`[server] http://${config.host}:${config.port}  (key: ${config.apiKey ? "sí" : "NO — falta GEMINI_API_KEY"})`);
     console.log(
-      `[server] transcribe=${config.transcribeModel} detector=${config.detectorModel} verifier=${config.verifier}/${verifierModelFor(config.verifier)}`,
+      `[server] transcribe=${config.transcribeModel} detector=${config.detectorModel} verifier=${config.verifier}/${verifierModelFor(config.verifier)}`
+        + ` rápido=${publicConfig().fastModel ?? "no"} profundizar=${publicConfig().deep ? "sí" : "no"}`,
     );
   });
 }

@@ -2,7 +2,7 @@ import { factOf, type Place } from "./model";
 import { Checking, Status } from "./Status";
 import type { FactCheck } from "./useFactCheck";
 import type { Listening } from "./useListening";
-import { VerdictWord, Who } from "./Verdict";
+import { Disagreement, VerdictWord, Who } from "./Verdict";
 
 interface Props {
   fc: FactCheck;
@@ -16,7 +16,7 @@ interface Props {
 /** A glance while looking at something else. The same view lives in the floating window and in the page. */
 export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
   // "Sin datos" only deserves the glance when somebody asked for it.
-  const [latest, ...older] = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos");
+  const [latest, ...older] = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos" || c.second);
   const paused = listening.status === "paused";
   return (
     <div className="compact">
@@ -40,6 +40,7 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
               </div>
               <p className="claim-quote">«{latest.claim}»</p>
               <p className="verdict-summary">{factOf(latest)}</p>
+              <Disagreement claim={latest} />
             </div>
           ) : (
             <p className="hint">{paused ? "Nada se envía mientras está en pausa." : "Aquí saldrá el último dato comprobado."}</p>
@@ -54,6 +55,7 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
                   <Who claim={c} />
                 </div>
                 <p>{c.claim}</p>
+                <Disagreement claim={c} />
               </li>
             ))}
           </ul>

@@ -55,15 +55,54 @@ cp apps/server/.env.example apps/server/.env   # pon tu GEMINI_API_KEY
 npm run dev                                     # servidor :8787 + web :5173
 ```
 
-Abre <http://localhost:5173>. Sin micro, abre **Historial** y escribe frases en «Escribe una frase para probar».
+Abre <http://localhost:5173>. Para probar sin micro, abre <http://localhost:5173/?debug=1> y escribe frases en
+«Escribe una frase para probar sin micro…».
 
 **En el móvil** (misma wifi): `LAN=1 npm run dev`. Abre `https://<ip-del-portátil>:5173` y acepta el certificado
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red
 local, y cualquiera en ella podría gastar tu cuota.
 
+## Carril rápido, Profundizar y otros interruptores
+
+Van en `apps/server/.env` y todos estos vienen apagados:
+
+- `VERIFY_FAST=on`: un modelo ligero (`VERIFY_FAST_MODEL`, `VERIFY_FAST_THINKING`, hasta `VERIFY_FAST_TIMEOUT_MS`)
+  comprueba en paralelo al de siempre y la tarjeta sale con el primero que tenga veredicto y fuentes.
+- `VERIFY_DEEP=on`: añade a las tarjetas el botón **Profundizar**, que lee páginas completas y puede tardar 40 segundos.
+- `VERIFY_CACHE=on`: reutiliza veredictos del mismo día; los de Google necesitan además `VERIFY_CACHE_GOOGLE=on`, y sus
+  condiciones no permiten guardarlos.
+- `FACTCHECK=on`: consulta a la vez los artículos de verificadores humanos; necesita `FACTCHECK_API_KEY`.
+- `VERIFY_STREAM=on`: pide el titular antes que la explicación; la sesión todavía no lo muestra.
+
+`VERIFY_TIMINGS` viene encendido: escribe en el registro del servidor cuánto tarda cada tramo, sin nada de lo que se dijo.
+
+Cuando gana el carril rápido, el de siempre sigue. Si coincide, añade la explicación y sus fuentes. Si no coincide, o no
+encuentra datos, el veredicto no cambia, pero la tarjeta avisa: «Una segunda comprobación no coincide». Quitar la tarjeta
+o empezar otra sesión corta los dos. Cada comprobación hace así dos búsquedas de Google, aunque cuenta como una en los
+límites de la sesión.
+
+Profundizar nunca se lanza solo. Si falla o no puede leer ninguna página, se mantiene el veredicto anterior. Lo que pide
+una persona (Profundizar, Comprobar o «¿Es verdad?») no gasta el presupuesto de comprobaciones automáticas.
+
+### Adónde va el tiempo
+
+Cada tarjeta comprobada deja una línea `[claim]` en el registro, en milisegundos:
+
+| Campo | Tramo |
+| --- | --- |
+| `transcribeMs` | Del fin de la frase en el audio a su texto. Solo si el navegador sabe cuándo acabó: es una estimación por el silencio. |
+| `settleMs` | Del texto completo de la frase al inicio de la detección. Incluye `queueMs`, la espera a que el detector quede libre. |
+| `detectMs` | Detección. |
+| `waitMs` | De la detección al inicio de la comprobación. |
+| `verifyMs` | Del inicio de la comprobación al primer veredicto. `lane` dice qué carril ganó. |
+| `completeMs` | Del inicio de la comprobación al final de los dos carriles. `agreed` dice si coinciden. |
+| `totalMs` | Del texto de la frase al primer veredicto. |
+
+Con `?debug=1`, la web enseña las medias.
+
 ## Ficha de la conversación (opcional)
 
-Tema, participantes (nombre, quién es y, en una llamada, en qué lado está) y vocabulario. Sin ficha, los nombres
+Se rellena con **Añadir ficha** antes de empezar y se cambia con **Ficha** durante la sesión. Tema, participantes (nombre, quién es y, en una llamada, en qué lado está) y vocabulario. Sin ficha, los nombres
 funcionan como siempre. Con ella:
 
 - El detector corrige nombres mal oídos y atribuye frases, pero solo si lo que se ha oído lo confirma. Si pone un
@@ -78,9 +117,8 @@ funcionan como siempre. Con ella:
 El servidor la recorta: tema de 200 caracteres, 12 participantes (nombre de 60, descripción de 100) y 40 términos de 60.
 El modelo la recibe como datos, nunca como instrucciones. Vive en la memoria de la sesión y se borra al reiniciarla.
 
-Para la interfaz: se envía con `set_brief` (la ficha entera, o `null` para quitarla) y el servidor responde con `brief`,
-la versión que ha guardado. `ServerLink` la reenvía si se corta la conexión. A cada `Transcriber` hay que pasarle
-`setVocabulary(briefVocabulary(ficha))`.
+La web la envía con `set_brief` (la ficha entera, o `null` para quitarla) y usa la versión que devuelve el servidor en
+`brief`. `ServerLink` la reenvía si se corta la conexión. Cada `Transcriber` recibe `setVocabulary(briefVocabulary(ficha))`.
 
 ## Modo llamada
 
@@ -143,6 +181,7 @@ npm test                         # tests unitarios (normalizar, duplicados, cita
 npm run eval:detector            # precisión/recall y latencia del detector con eval/detector.es.jsonl (gasta cuota)
 npm run eval:detector -- 10      # solo las 10 primeras
 npm run eval:replay -- <captura> <salida> --stub-verify   # repite una pasada grabada por la sesión, sin audio (gasta detector)
+npm run eval:replay -- <captura> <salida> --fast on       # con el carril rápido; imprime los tiempos por tramo (gasta detector y búsquedas)
 npm run eval:reverify -- <captura> <salida>               # vuelve a verificar las afirmaciones de una pasada (gasta búsquedas)
 ```
 

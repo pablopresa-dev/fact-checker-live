@@ -48,6 +48,12 @@ export const config = {
   verifierModel: str("VERIFIER_MODEL", "gemini-3.8-flash"),
   /** Thinking level of the Gemini verifier. gemini-3.8-flash and Gemini 4 reject "minimal" with an error. */
   verifierThinking: thinking("VERIFIER_THINKING", "low"),
+  /** Fast lane next to the Google verifier (verify/fast.ts). Each check then makes two searches. */
+  verifyFast: flag("VERIFY_FAST", false),
+  fastModel: str("VERIFY_FAST_MODEL", "gemini-3.6-flash"),
+  fastThinking: thinking("VERIFY_FAST_THINKING", "low"),
+  /** After this long the fast lane is given up and only the usual check counts. */
+  fastTimeoutMs: num("VERIFY_FAST_TIMEOUT_MS", 12_000),
   /** Streams the Gemini verifier, so `onPartial` can deliver the headline first. Only used when a caller passes it. */
   verifyStream: flag("VERIFY_STREAM", false),
   /** In-memory cache of verdicts shared by every session (verify/cache.ts). */
@@ -59,8 +65,8 @@ export const config = {
   verifyCacheGoogle: flag("VERIFY_CACHE_GOOGLE", false),
   verifyCacheMax: num("VERIFY_CACHE_MAX", 500),
   verifyCacheTtlMs: num("VERIFY_CACHE_TTL_MS", 6 * 60 * 60_000),
-  /** Google Fact Check Tools API, asked in parallel with the verifier. Without a key it is off. */
-  factCheck: flag("FACTCHECK", true),
+  /** Google Fact Check Tools API, asked in parallel with the verifier. It also needs a key. */
+  factCheck: flag("FACTCHECK", false),
   factCheckApiKey: str("FACTCHECK_API_KEY", "").trim(),
   factCheckTimeoutMs: num("FACTCHECK_TIMEOUT_MS", 1500),
   /** Second level: reads whole pages instead of search snippets (verify/deep.ts). */
@@ -68,9 +74,9 @@ export const config = {
   deepThinking: thinking("DEEP_THINKING", "medium"),
   /** Keep it under the session's own limit for a check (45 s). */
   deepTimeoutMs: num("DEEP_TIMEOUT_MS", 40_000),
-  /** Automatic deep checks per session. Those a person asks for do not count. */
+  /** For AutoDeepBudget, which the session does not use: deep checks only run when a person asks. */
   deepAutoPerSession: num("DEEP_AUTO_PER_SESSION", 5),
-  /** One log line per check with the time of each lane, never the claim. */
+  /** Log lines with the time of each lane and of each stage of a card, never the claim. */
   verifyTimings: flag("VERIFY_TIMINGS", true),
   /** Model that reads Wikipedia extracts in the free fallback. */
   readerModel: str("READER_MODEL", "gemini-3.5-flash-lite"),
@@ -131,6 +137,11 @@ export function verifierModelFor(engine: VerifierEngine | "auto"): string {
   return config.verifierModel;
 }
 
+/** The fast lane and the deep check only exist for the Gemini verifier. */
+function usesGoogle(): boolean {
+  return config.verifier === "auto" || config.verifier === "google";
+}
+
 export function publicConfig(): PublicConfig {
   return {
     transcribeModel: config.transcribeModel,
@@ -139,5 +150,7 @@ export function publicConfig(): PublicConfig {
     verifier: config.verifier,
     languageCodes: config.languageCodes,
     maxVerifyPerMin: config.maxVerifyPerMin,
+    deep: config.verifyDeep && usesGoogle(),
+    ...(config.verifyFast && usesGoogle() && { fastModel: config.fastModel }),
   };
 }

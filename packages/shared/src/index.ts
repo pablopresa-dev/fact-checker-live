@@ -38,12 +38,51 @@ export interface Source {
   tag?: string;
 }
 
-/** Durations in ms, measured on the server. */
+/** The lane of a check that gave the verdict on the card. */
+export type VerdictLane = "usual" | "fast" | "cache" | "factcheck";
+
+/**
+ * Durations in ms, measured on the server, in the order they happen. They never hold what was said. A stage that
+ * could not be measured is missing.
+ */
 export interface StageTimings {
-  /** Waiting for the detector to be free (coalescing, rate limits). */
+  /** End of the sentence in the audio (the browser's estimate) until its text arrived. Only when that end is known. */
+  transcribeMs?: number;
+  /** The first text with the whole sentence arrived, until the detector call that found the claim started. */
+  settleMs?: number;
+  /** Waiting for the detector to be free (coalescing, rate limits). Part of settleMs. */
   queueMs?: number;
   detectMs?: number;
+  /** The claim was ready to be checked (or somebody asked for it) until its check started. */
+  waitMs?: number;
+  /** Start of the check until the first verdict. */
   verifyMs?: number;
+  /** Start of the check until the slower lane ended too. Only when the fast lane gave the verdict. */
+  completeMs?: number;
+  /** The sentence's text arrived until the first verdict. Missing when a person asked for the check later. */
+  totalMs?: number;
+  /** Who gave the first verdict. */
+  lane?: VerdictLane;
+}
+
+/** Who gave a verdict when it was not the usual check of the engine in `verifier`. */
+export type VerdictFrom = "cache" | "factcheck" | "fast" | "deep";
+
+/** The usual check, when it ended behind a fast verdict and does not agree with it. */
+export interface SecondCheck {
+  label: Label;
+  summary: string;
+  explanation?: string;
+  sources: Source[];
+}
+
+/** «Profundizar»: a check that reads whole pages, only when a person asks for it. */
+export interface DeepCheck {
+  /** kept: it ended without a better answer, so the previous verdict stays. error: it failed, and the verdict stays too. */
+  status: "running" | "done" | "kept" | "error";
+  note?: string;
+  /** done: what the card said before, the second check's verdict included when it disagreed. */
+  before?: Label[];
 }
 
 export interface Claim {
@@ -72,6 +111,17 @@ export interface Claim {
   sources: Source[];
   /** Which verifier produced the result. */
   verifier?: VerifierEngine;
+  /** Who gave the verdict, when it was not the usual check. */
+  from?: VerdictFrom;
+  /** Reviews by human fact-checkers about the same matter. Never mixed with `sources`: they are shown as their own block. */
+  related?: Source[];
+  /** The sources do not settle it: reading whole pages could. */
+  doubtful?: boolean;
+  /** The verdict is the fast lane's and the usual check has not ended yet. */
+  completing?: boolean;
+  /** The usual check disagrees with the verdict shown. The card must say so. */
+  second?: SecondCheck;
+  deep?: DeepCheck;
   trigger: "auto" | "button";
   /** True when the UI should interrupt (big card + vibration). */
   surface: boolean;
@@ -96,6 +146,10 @@ export interface PublicConfig {
   verifier: VerifierEngine | "auto";
   languageCodes: string[];
   maxVerifyPerMin: number;
+  /** The model of the fast lane, when it is on. */
+  fastModel?: string;
+  /** Whether «Profundizar» can be offered. */
+  deep: boolean;
 }
 
 /** Somebody in the conversation, as written by the person using the app. */
@@ -138,12 +192,17 @@ export type ClientMsg =
   | { type: "set_mode"; mode: Mode }
   /** kind=final: append a finalized segment. kind=interim: current partial hypothesis (replaces the previous one). */
   /** Each speaker has their own partial hypothesis. `seq` is unique and increasing across the whole session, shared by both. */
-  | { type: "transcript"; kind: "final" | "interim"; text: string; seq: number; speaker?: Speaker }
+  /** `speechAgoMs`: how long ago the speech of this text ended, when the browser knows it. Only for measuring. */
+  | { type: "transcript"; kind: "final" | "interim"; text: string; seq: number; speaker?: Speaker; speechAgoMs?: number }
   /** Typed text, handled exactly like a final transcript segment (for testing without a mic). */
   | { type: "text_input"; text: string; seq: number }
   /** The "¿Es verdad?" button: check what was said in the last windowMs. */
   | { type: "check_recent"; windowMs: number }
   | { type: "check_claim"; claimId: string }
+  /** «Profundizar»: read whole pages about a claim that already has a verdict. */
+  | { type: "check_deep"; claimId: string }
+  /** The card was taken off the screen: whatever is still being checked for it stops. */
+  | { type: "dismiss_claim"; claimId: string }
   /** Sets or replaces the whole brief; null removes it. Answered with "brief". */
   | { type: "set_brief"; brief: SessionBrief | null }
   /** Forgets the transcript, the claims and the brief. */

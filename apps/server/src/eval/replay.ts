@@ -3,7 +3,14 @@
  * audio or transcription, and records what the session sends in the same format as the audio harness
  * (eval/careo-replays/herramientas/replay-audio.mts). It reuses the configured detector and verifier.
  *
- *   npm run eval:replay -- <captura.jsonl> <salida.jsonl> [--mode auto|manual] [--stub-verify] [--tail 16] [--date YYYY-MM-DD]
+ *   npm run eval:replay -- <captura.jsonl> <salida.jsonl> [--mode auto|manual] [--stub-verify] [--fast on|off] [--tail 16]
+ *     [--date YYYY-MM-DD]
+ *
+ * --fast turns the fast lane on or off for this pass, whatever VERIFY_FAST says. Each check then makes two searches.
+ *
+ * The output has one "times" row per check and a summary in the "finished" row, which is also printed: milliseconds
+ * for each stage and the lane that gave the first verdict. A capture has no audio clock, so the time from the end of
+ * the sentence to its text is only known in a live session.
  *
  * --date is the day the recording was broadcast: the detector and the verifier then read «hoy» or «este año» as on
  * that day, not as on the day of the replay. Without it they use the current date, as a live session does.
@@ -15,8 +22,10 @@ import { createWriteStream, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Mode, ServerMsg } from "@fcl/shared";
 import { detectClaims } from "../detector.ts";
-import { Session } from "../session.ts";
+import { config } from "../config.ts";
+import { Session, type ClaimTimes } from "../session.ts";
 import { parseDateOption } from "./options.ts";
+import { summarizeTimes, timesReport } from "./timings.ts";
 import { verify, type VerifyOutcome } from "../verify/index.ts";
 
 interface Row {
@@ -33,16 +42,23 @@ const option = (name: string): string | undefined => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
 };
-const positional = argv.filter((a, i) => !a.startsWith("--") && !["--mode", "--tail", "--date"].includes(argv[i - 1] ?? ""));
+const positional = argv.filter((a, i) => !a.startsWith("--") && !["--mode", "--tail", "--date", "--fast"].includes(argv[i - 1] ?? ""));
 const [input, output] = positional;
 if (!input || !output) {
-  console.error("uso: replay.ts <captura.jsonl> <salida.jsonl> [--mode auto|manual] [--stub-verify] [--tail 16] [--date YYYY-MM-DD]");
+  console.error("uso: replay.ts <captura.jsonl> <salida.jsonl> [--mode auto|manual] [--stub-verify] [--fast on|off] [--tail 16] [--date YYYY-MM-DD]");
   process.exit(2);
 }
 const mode = (option("--mode") ?? "auto") as Mode;
 const tailMs = Number(option("--tail") ?? 16) * 1000;
 const stub = argv.includes("--stub-verify");
 const today = parseDateOption(argv);
+const fast = option("--fast");
+if (argv.includes("--fast") && fast !== "on" && fast !== "off") {
+  console.error("--fast necesita on u off");
+  process.exit(2);
+}
+if (fast) config.verifyFast = fast === "on";
+const times: ClaimTimes[] = [];
 
 const rows = readFileSync(input, "utf8")
   .split("\n")
@@ -83,7 +99,13 @@ const session = new Session(
       return { label: "sin_datos", summary: "(replay sin verificador)", sources: [], verifier: "google" };
     },
   },
-  { today },
+  {
+    today,
+    onTimes: (t) => {
+      times.push(t);
+      write({ type: "times", ...t });
+    },
+  },
 );
 
 session.handle({ type: "hello", mode });
@@ -95,6 +117,11 @@ for (const row of rows) {
   session.handle(msg);
 }
 await sleep(tailMs);
-write({ type: "finished", audioSeconds: rows.at(-1)!.elapsed, detectorCalls, detectorMs, verifierCalls, stubVerify: stub, today });
+const summary = summarizeTimes(times);
+write({
+  type: "finished", audioSeconds: rows.at(-1)!.elapsed, detectorCalls, detectorMs, verifierCalls, stubVerify: stub,
+  fast: config.verifyFast && !stub, today, times: summary,
+});
+console.log(timesReport(summary));
 session.close();
 await new Promise<void>((ok) => out.end(ok));

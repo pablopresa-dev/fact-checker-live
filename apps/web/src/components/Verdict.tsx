@@ -1,4 +1,4 @@
-import { LABEL_TEXT, type Claim } from "@fcl/shared";
+import { LABEL_TEXT, type Claim, type VerdictFrom } from "@fcl/shared";
 import { LABEL_ICON, SPEAKER_NAME, factOf, labelOf, pendingText } from "./model";
 import { SourcesList, SpectrumBar } from "./Sources";
 
@@ -26,6 +26,74 @@ export function Who({ claim: c, withTime = false }: { claim: Claim; withTime?: b
   );
 }
 
+const FROM_TEXT: Record<VerdictFrom, string> = {
+  fast: "Veredicto de la comprobación rápida.",
+  deep: "Veredicto tras leer páginas completas.",
+  factcheck: "Veredicto de un verificador humano.",
+  cache: "Veredicto de una comprobación anterior de hoy.",
+};
+
+/** The short form of a disagreement, for the views that have no room for its reasons. It is never left out. */
+export function Disagreement({ claim: c }: { claim: Claim }) {
+  if (!c.second) return null;
+  return (
+    <p className="disagrees">
+      <span aria-hidden="true">⚠</span> Una segunda comprobación no coincide: {LABEL_TEXT[c.second.label]}
+    </p>
+  );
+}
+
+/** What is known besides the verdict: whether the second check agrees, human reviews and the deep check. */
+function MoreChecks({ claim: c, canDeepen, onDeepen }: Pick<Props, "claim" | "canDeepen" | "onDeepen">) {
+  const before = c.deep?.before ?? [];
+  return (
+    <>
+      {c.completing ? (
+        <p className="working" role="status">
+          <span className="spinner sm" aria-hidden="true" /> Segunda comprobación en marcha…
+        </p>
+      ) : null}
+      {c.second ? (
+        <section className="second" aria-label="Segunda comprobación">
+          <Disagreement claim={c} />
+          <p>{c.second.summary}</p>
+          <SourcesList sources={c.second.sources} name="Fuentes de la segunda comprobación" />
+        </section>
+      ) : null}
+      {c.related?.length ? (
+        <section className="related" aria-label="Verificadores que han tratado el tema">
+          <span className="field-label">Verificadores que han tratado el tema</span>
+          <SourcesList sources={c.related} name="Artículos de verificadores" />
+        </section>
+      ) : null}
+      {c.deep?.status === "running" ? (
+        <p className="working" role="status">
+          <span className="spinner sm" aria-hidden="true" /> Leyendo páginas completas… Puede tardar hasta 40 segundos.
+        </p>
+      ) : null}
+      {c.deep?.note ? (
+        <p className="small" role="status">
+          {c.deep.note}
+        </p>
+      ) : null}
+      {before.length ? (
+        <p className="small">
+          Comprobado a fondo. Antes: {LABEL_TEXT[before[0]!]}
+          {before[1] ? `; la segunda comprobación decía: ${LABEL_TEXT[before[1]]}` : ""}.
+        </p>
+      ) : null}
+      {canDeepen ? (
+        <div className="deepen">
+          <button type="button" className="check-btn" onClick={onDeepen} title="Lee páginas completas. Puede tardar hasta 40 segundos.">
+            {c.deep?.status === "error" || c.deep?.status === "kept" ? "Profundizar otra vez" : "Profundizar"}
+          </button>
+          {c.doubtful && !c.second && !c.deep ? <span className="small">Las fuentes no lo dejan del todo claro.</span> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** Why, for whoever wants to know more: it must not compete with the verdict. */
 function Details({ claim: c }: { claim: Claim }) {
   const repeats = c.repeats ?? [];
@@ -35,7 +103,9 @@ function Details({ claim: c }: { claim: Claim }) {
       <summary>Más detalles</summary>
       {c.explanation ? <p>{c.explanation}</p> : null}
       {c.consensus ? <p>{c.consensus}</p> : null}
+      {c.second?.explanation ? <p>Segunda comprobación: {c.second.explanation}</p> : null}
       <SpectrumBar sources={c.sources} />
+      {c.from ? <p className="small">{FROM_TEXT[c.from]}</p> : null}
       {c.note ? <p className="small">{c.note}</p> : null}
       <p className="small">Se ha oído: «{c.quote}»</p>
       {last ? (
@@ -52,10 +122,12 @@ interface Props {
   claim: Claim;
   canCheck: boolean;
   onCheck: () => void;
+  canDeepen: boolean;
+  onDeepen: () => void;
 }
 
 /** Sentence, correct fact, sources: the same order everywhere. */
-export function VerdictBody({ claim: c, canCheck, onCheck }: Props) {
+export function VerdictBody({ claim: c, canCheck, onCheck, canDeepen, onDeepen }: Props) {
   const fact = factOf(c);
   return (
     <>
@@ -63,6 +135,7 @@ export function VerdictBody({ claim: c, canCheck, onCheck }: Props) {
       {fact ? <p className="verdict-summary">{fact}</p> : null}
       {c.status === "candidate" && c.note ? <p className="small">{c.note}</p> : null}
       <SourcesList sources={c.sources} />
+      {c.status === "done" ? <MoreChecks claim={c} canDeepen={canDeepen} onDeepen={onDeepen} /> : null}
       {canCheck ? (
         <button type="button" className="check-btn" onClick={onCheck}>
           {c.status === "error" ? "Reintentar" : "Comprobar"}
