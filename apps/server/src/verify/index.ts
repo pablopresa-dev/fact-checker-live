@@ -1,13 +1,18 @@
 import { config } from "../config.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
-import type { VerifierEngine } from "@fcl/shared";
-import { verifyWithGoogle } from "./google.ts";
+import type { Source, VerifierEngine } from "@fcl/shared";
+import { cacheable, verdictCache } from "./cache.ts";
+import { factCheckEnabled, searchFactChecks, worthLookingUp, type FactCheckMatch } from "./factcheck.ts";
+import { verifyWithGoogle, type GoogleOptions } from "./google.ts";
+import { logLanes, type LaneTiming, type StreamMarks } from "./lanes.ts";
 import { verifyWithOpenRouter } from "./openrouter.ts";
 import { verifyWithResponses } from "./responses.ts";
 import { verifyWithWikipedia } from "./wikipedia.ts";
-import { outOfScope, type VerifyInput, type VerifyResult } from "./types.ts";
+import { outOfScope, type VerifyInput, type VerifyPartial, type VerifyResult } from "./types.ts";
 
-export type { VerifyInput, VerifyResult } from "./types.ts";
+export type { VerifyInput, VerifyPartial, VerifyResult } from "./types.ts";
+export type { LaneTiming } from "./lanes.ts";
+export { AutoDeepBudget, preferDeep, verifyDeep, type DeepResult } from "./deep.ts";
 
 /** Set once Google grounding turns out to be unavailable for this key (e.g. free tier). */
 let googleUnavailable: string | undefined;
@@ -22,27 +27,163 @@ function isCapabilityError(msg: string): boolean {
 export interface VerifyOutcome extends VerifyResult {
   /** Set when the verifier switched to the fallback for good, so the UI can say why. */
   switchedReason?: string;
+  /** Who gave the verdict, when it was not the engine in `verifier`. */
+  from?: "cache" | "factcheck";
+  /**
+   * Reviews by human fact-checkers about the same matter. Apart from `sources` because Google's terms do not allow
+   * mixing other content into a grounded result: show them as their own block.
+   */
+  related?: Source[];
+  lanes?: LaneTiming[];
 }
 
-export async function verify(input: VerifyInput, signal?: AbortSignal): Promise<VerifyOutcome> {
+export interface VerifyOptions {
+  /** Early news of this check. Needs VERIFY_STREAM and the Google engine; otherwise it is never called. */
+  onPartial?: (partial: VerifyPartial) => void;
+}
+
+export async function verify(input: VerifyInput, signal?: AbortSignal, options: VerifyOptions = {}): Promise<VerifyOutcome> {
   // A made-up example or a remark about this conversation is no fact: no search, no label, no quota spent.
   const notAFact = outOfScope(input);
   if (notAFact) return { label: "sin_datos", summary: notAFact, sources: [], verifier: activeVerifier() };
+  signal?.throwIfAborted();
+
+  const lanes: LaneTiming[] = [];
+  const t0 = performance.now();
+  try {
+    if (cacheable(activeVerifier())) {
+      const known = verdictCache.get(input, activeVerifier());
+      lanes.push({ lane: "cache", ms: Math.round(performance.now() - t0), outcome: known ? "hit" : "miss", label: known?.label });
+      if (known) return { ...known, from: "cache", lanes };
+    }
+    const result = await checkInParallel(input, signal, options.onPartial, lanes);
+    if (!result.from && cacheable(result.verifier)) verdictCache.set(input, result);
+    return { ...result, lanes };
+  } finally {
+    logLanes(lanes, performance.now() - t0);
+  }
+}
+
+/**
+ * Runs the engine and, next to it, the published fact-checks. The first verdict wins and stops the other lane, with
+ * one exception: after a headline has been shown, only the engine that wrote it can finish the check. The fact-check
+ * lane adds no wait: whatever it has when the engine ends is what is used. Only if the engine fails is it waited for,
+ * up to its short timeout.
+ */
+async function checkInParallel(
+  input: VerifyInput,
+  signal: AbortSignal | undefined,
+  onPartial: VerifyOptions["onPartial"],
+  lanes: LaneTiming[],
+): Promise<VerifyOutcome> {
+  const done = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, done.signal]) : done.signal;
+  let headlineShown = false;
+  let decided = false;
+  const emit = (partial: VerifyPartial) => {
+    if (decided || stop.aborted) return;
+    if (partial.kind === "headline") headlineShown = true;
+    try {
+      onPartial?.(partial);
+    } catch {
+      // A listener's mistake must not cost the verdict.
+    }
+  };
+
+  const marks: StreamMarks = {};
+  const engine = timed(lanes, { lane: "engine", engine: activeVerifier() }, signal, done.signal, async (lane) => {
+    try {
+      const r = await checkWithEngine(input, stop, { onPartial: config.verifyStream && onPartial ? emit : undefined, marks });
+      lane.engine = r.verifier;
+      lane.label = r.label;
+      return r;
+    } finally {
+      Object.assign(lane, marks);
+    }
+  });
+  if (!factCheckEnabled() || !worthLookingUp(input)) return engine;
+
+  let reviews: FactCheckMatch | undefined;
+  const direct = timed(lanes, { lane: "factcheck" }, signal, done.signal, async (lane): Promise<VerifyOutcome> => {
+    reviews = await searchFactChecks(input, stop);
+    lane.outcome = reviews.related.length ? "related" : "miss";
+    if (!reviews.direct || headlineShown) throw new NoVerdict();
+    decided = true;
+    lane.outcome = "direct";
+    lane.label = reviews.direct.label;
+    return { ...reviews.direct, verifier: activeVerifier(), from: "factcheck" };
+  });
+  try {
+    const result = await Promise.any([engine, direct]);
+    return result.from || !reviews?.related.length ? result : { ...result, related: reviews.related };
+  } catch (err) {
+    // Both failed: the engine's error is the one that explains the check.
+    throw err instanceof AggregateError ? err.errors[0] : err;
+  } finally {
+    decided = true;
+    done.abort();
+  }
+}
+
+/** The fact-check lane ended without a verdict. Not a failure. */
+class NoVerdict extends Error {}
+
+/** Runs one lane and records how long it took and how it ended. */
+async function timed<T>(
+  lanes: LaneTiming[],
+  about: Pick<LaneTiming, "lane" | "engine">,
+  outer: AbortSignal | undefined,
+  beaten: AbortSignal,
+  run: (lane: LaneTiming) => Promise<T>,
+): Promise<T> {
+  const t0 = performance.now();
+  const lane: LaneTiming = { ...about, ms: 0, outcome: "ok" };
+  const close = () => {
+    lane.ms = Math.round(performance.now() - t0);
+    lanes.push(lane);
+  };
+  // A lane still running when the check ends is recorded then, with the time it had used.
+  const onBeaten = () => {
+    lane.outcome = "cancelled";
+    close();
+  };
+  beaten.addEventListener("abort", onBeaten, { once: true });
+  try {
+    const result = await run(lane);
+    if (!beaten.aborted) close();
+    return result;
+  } catch (err) {
+    if (!beaten.aborted) {
+      if (outer?.aborted) lane.outcome = "cancelled";
+      else if (err instanceof Error && err.name === "TimeoutError") lane.outcome = "timeout";
+      else if (!(err instanceof NoVerdict)) lane.outcome = "error";
+      close();
+    }
+    throw err;
+  } finally {
+    beaten.removeEventListener("abort", onBeaten);
+  }
+}
+
+async function checkWithEngine(input: VerifyInput, signal: AbortSignal, opts: GoogleOptions): Promise<VerifyOutcome> {
   if (config.verifier === "wikipedia") return verifyWithWikipedia(input, signal);
   // A chosen web-search model is used as is: no silent fallback that would mix engines in one comparison.
   if (config.verifier === "openai" || config.verifier === "meta" || config.verifier === "bedrock") {
     return verifyWithResponses(config.verifier, input, signal);
   }
   if (config.verifier === "openrouter") return verifyWithOpenRouter(input, signal);
-  if (config.verifier === "google") return verifyWithGoogle(input, signal);
+  if (config.verifier === "google") return verifyWithGoogle(input, signal, opts);
 
   // auto
   if (googleUnavailable) return verifyWithWikipedia(input, signal);
   try {
-    return await verifyWithGoogle(input, signal);
+    return await verifyWithGoogle(input, signal, opts);
   } catch (err) {
-    if (signal?.aborted) throw err;
+    if (signal.aborted) throw err;
     const msg = errorMessage(err);
+    // A level this model does not have is a setting to fix, not a key without search: falling back for good would
+    // quietly turn a measurement of Google into one of Wikipedia.
+    if (/thinking/i.test(msg)) throw new Error(`${config.verifierModel} no admite VERIFIER_THINKING=${config.verifierThinking} (${msg.slice(0, 120)}).`);
     // Wikipedia's reader is a Gemini model too: without balance it fails the same way.
     if (isOutOfCredit(msg)) throw new Error(OUT_OF_CREDIT_TEXT);
     const fallback = await verifyWithWikipedia(input, signal);

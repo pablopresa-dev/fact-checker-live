@@ -13,12 +13,22 @@ function str(name: string, fallback: string): string {
   return v === undefined || v === "" ? fallback : v;
 }
 
+/** A switch: on/true/1 or off/false/0. */
 function flag(name: string, fallback: boolean): boolean {
   const v = str(name, "").trim().toLowerCase();
-  if (!v) return fallback;
-  if (["1", "true", "on", "yes", "si"].includes(v)) return true;
-  if (["0", "false", "off", "no"].includes(v)) return false;
+  if (v === "") return fallback;
+  if (["on", "true", "1", "yes", "si"].includes(v)) return true;
+  if (["off", "false", "0", "no"].includes(v)) return false;
   throw new Error(`${name} must be on or off, got "${v}"`);
+}
+
+const THINKING = ["minimal", "low", "medium", "high", "xhigh"] as const;
+export type Thinking = (typeof THINKING)[number];
+
+function thinking(name: string, fallback: Thinking): Thinking {
+  const v = str(name, fallback).trim().toLowerCase() as Thinking;
+  if (!THINKING.includes(v)) throw new Error(`${name} must be one of ${THINKING.join(", ")}, got "${v}"`);
+  return v;
 }
 
 export const config = {
@@ -36,6 +46,32 @@ export const config = {
   /** A claim waiting for a free verification slot is dropped after this long: late cards stop being useful. */
   verifyBacklogMs: num("VERIFY_BACKLOG_MS", 90_000),
   verifierModel: str("VERIFIER_MODEL", "gemini-3.8-flash"),
+  /** Thinking level of the Gemini verifier. gemini-3.8-flash and Gemini 4 reject "minimal" with an error. */
+  verifierThinking: thinking("VERIFIER_THINKING", "low"),
+  /** Streams the Gemini verifier, so `onPartial` can deliver the headline first. Only used when a caller passes it. */
+  verifyStream: flag("VERIFY_STREAM", false),
+  /** In-memory cache of verdicts shared by every session (verify/cache.ts). */
+  verifyCache: flag("VERIFY_CACHE", false),
+  /**
+   * Also caches verdicts grounded with Google Search. Off on its own: the Gemini API terms forbid caching grounded
+   * results, so turning it on is a decision for whoever answers for the deployment.
+   */
+  verifyCacheGoogle: flag("VERIFY_CACHE_GOOGLE", false),
+  verifyCacheMax: num("VERIFY_CACHE_MAX", 500),
+  verifyCacheTtlMs: num("VERIFY_CACHE_TTL_MS", 6 * 60 * 60_000),
+  /** Google Fact Check Tools API, asked in parallel with the verifier. Without a key it is off. */
+  factCheck: flag("FACTCHECK", true),
+  factCheckApiKey: str("FACTCHECK_API_KEY", "").trim(),
+  factCheckTimeoutMs: num("FACTCHECK_TIMEOUT_MS", 1500),
+  /** Second level: reads whole pages instead of search snippets (verify/deep.ts). */
+  verifyDeep: flag("VERIFY_DEEP", false),
+  deepThinking: thinking("DEEP_THINKING", "medium"),
+  /** Keep it under the session's own limit for a check (45 s). */
+  deepTimeoutMs: num("DEEP_TIMEOUT_MS", 40_000),
+  /** Automatic deep checks per session. Those a person asks for do not count. */
+  deepAutoPerSession: num("DEEP_AUTO_PER_SESSION", 5),
+  /** One log line per check with the time of each lane, never the claim. */
+  verifyTimings: flag("VERIFY_TIMINGS", true),
   /** Model that reads Wikipedia extracts in the free fallback. */
   readerModel: str("READER_MODEL", "gemini-3.5-flash-lite"),
   /**
