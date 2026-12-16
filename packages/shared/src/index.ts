@@ -12,10 +12,10 @@ export type Label = "respaldado" | "en_parte" | "contradicho" | "sin_datos";
 
 export type ClaimStatus = "candidate" | "checking" | "done" | "skipped" | "error";
 
-export type ClaimKind = "cifra" | "hecho" | "cita" | "ley" | "ciencia" | "otro";
-
-/** Who is talking in call mode. Without a speaker, the session is in person. */
+/** Who is heard in call mode: the microphone ("yo") or the shared audio of the call ("llamada"). */
 export type Speaker = "yo" | "llamada";
+
+export type ClaimKind = "cifra" | "hecho" | "cita" | "ley" | "ciencia" | "otro";
 
 export type SourceLean = "oficial" | "izquierda" | "centro" | "derecha" | "local" | "especializado" | "otro";
 
@@ -47,6 +47,8 @@ export interface Claim {
   /** Detector's 0–1 score that this is a concrete, checkable factual claim. */
   score: number;
   kind: ClaimKind;
+  /** Who said it, in call mode. Missing in in-person mode. */
+  speaker?: Speaker;
   status: ClaimStatus;
   label?: Label;
   /** One short sentence for the table, ≤ 25 words. */
@@ -70,7 +72,6 @@ export interface Claim {
   note?: string;
   /** Later times the same claim was said in other words. They share this card and are not checked again. */
   repeats?: { quote: string; segSeq: number; at: number; speaker?: Speaker }[];
-  speaker?: Speaker;
 }
 
 /** The search behind a verdict: Gemini with Google Search, Wikipedia, or a Responses-API model with web search. */
@@ -90,6 +91,7 @@ export type ClientMsg =
   | { type: "hello"; mode: Mode }
   | { type: "set_mode"; mode: Mode }
   /** kind=final: append a finalized segment. kind=interim: current partial hypothesis (replaces the previous one). */
+  /** Each speaker has their own partial hypothesis. `seq` is unique and increasing across the whole session, shared by both. */
   | { type: "transcript"; kind: "final" | "interim"; text: string; seq: number; speaker?: Speaker }
   /** Typed text, handled exactly like a final transcript segment (for testing without a mic). */
   | { type: "text_input"; text: string; seq: number }

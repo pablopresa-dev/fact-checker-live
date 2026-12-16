@@ -33,9 +33,8 @@ const speakerOf = (channel: Channel): Speaker | undefined => (channel === "mesa"
 /** What went wrong and what to do about it, in the person's words. */
 function explain(err: unknown, step: "call" | "mic" | Channel): string {
   if (err instanceof CallAudioError) {
-    if (err.code === "cancelled") return `${err.message} Vuelve a intentarlo y elige la pestaña o la pantalla de la llamada.`;
-    if (err.code === "no_audio") return `${err.message} Vuelve a intentarlo y activa el audio en la ventana de compartir.`;
-    return `${err.message} Usa Chrome o Edge en un ordenador, o escucha «En persona».`;
+    // These messages already say what to do.
+    return err.code === "unsupported" ? `${err.message} También puedes usar «En persona».` : err.message;
   }
   const detail = err instanceof Error ? err.message : String(err);
   if (step === "mic") {

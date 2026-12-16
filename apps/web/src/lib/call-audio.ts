@@ -1,81 +1,125 @@
+import { streamPcm } from "./pcm";
+
 /**
- * Audio of the call → 16 kHz PCM16 chunks of 100 ms, base64-encoded for the Live API.
- * Provisional version with the agreed contract: the call engine branch owns the final one.
+ * Audio of a video call, taken from what the person shares (a tab, a window or the whole screen). Nothing joins the
+ * call. The browser asks every time and only after a click: call startCallAudio straight from the click handler,
+ * before any other await (the microphone prompt, for example), or the browser refuses.
  */
 export type CallAudioErrorCode = "cancelled" | "no_audio" | "unsupported";
 
 export class CallAudioError extends Error {
-  readonly code: CallAudioErrorCode;
-
-  constructor(code: CallAudioErrorCode, message: string) {
-    super(message);
-    this.name = "CallAudioError";
-    this.code = code;
+  override name = "CallAudioError";
+  constructor(readonly code: CallAudioErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
   }
 }
 
-/**
- * Only desktop Chromium shares audio. Firefox and Safari do have getDisplayMedia, but never return an audio track;
- * CaptureController tells them apart (https://developer.mozilla.org/docs/Web/API/CaptureController).
- */
-export function callAudioSupported(): boolean {
-  return typeof navigator.mediaDevices?.getDisplayMedia === "function" && "CaptureController" in window;
+/** Options of the Screen Capture spec that TypeScript's DOM types do not all include. Browsers ignore unknown ones. */
+interface DisplayOptions extends DisplayMediaStreamOptions {
+  systemAudio: "include";
+  windowAudio: "system";
+  selfBrowserSurface: "exclude";
+  surfaceSwitching: "include";
+  monitorTypeSurfaces: "include";
 }
 
-/** Must be called straight from a click: the browser asks what to share. */
+const OPTIONS: DisplayOptions = {
+  // The spec rejects audio-only requests. The video is never read, so ask for as little as possible.
+  video: { frameRate: 1 },
+  audio: {
+    // The person must keep hearing the call.
+    suppressLocalAudioPlayback: false,
+    // This is already clean, digital audio: voice processing can only damage it.
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  } as MediaTrackConstraints,
+  systemAudio: "include",
+  windowAudio: "system",
+  selfBrowserSurface: "exclude",
+  surfaceSwitching: "include",
+  monitorTypeSurfaces: "include",
+};
+
+/**
+ * Firefox and Safari have getDisplayMedia but never return audio. CaptureController exists only in the browsers that
+ * do (desktop Chromium 109 and later), which tells them apart without reading the browser's name.
+ */
+export function callAudioSupported(): boolean {
+  return typeof navigator !== "undefined"
+    && typeof navigator.mediaDevices?.getDisplayMedia === "function"
+    && "CaptureController" in globalThis
+    && "AudioWorkletNode" in globalThis;
+}
+
+async function askToShare(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getDisplayMedia(OPTIONS);
+  } catch (cause) {
+    const name = cause instanceof Error || cause instanceof DOMException ? cause.name : "";
+    if (name === "NotAllowedError") {
+      throw new CallAudioError("cancelled", "No se ha compartido la llamada. Pulsa otra vez y elige dónde la tienes abierta.", { cause });
+    }
+    if (name === "InvalidStateError") {
+      throw new CallAudioError("cancelled", "El navegador necesita un clic para compartir la llamada. Pulsa otra vez.", { cause });
+    }
+    throw new CallAudioError("unsupported", "El navegador o el sistema no ha podido capturar la llamada.", { cause });
+  }
+}
+
 export async function startCallAudio(
   onChunk: (base64: string, rms: number) => void,
   onEnded: () => void,
 ): Promise<{ stop(): void }> {
   if (!callAudioSupported()) {
-    throw new CallAudioError("unsupported", "Este navegador no puede escuchar una llamada.");
+    throw new CallAudioError("unsupported", "Este navegador no puede escuchar la llamada. Usa Chrome o Edge en un ordenador.");
   }
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      // Chromium hints that TypeScript does not know yet.
-      ...{ systemAudio: "include", selfBrowserSurface: "exclude", surfaceSwitching: "include" },
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "NotAllowedError") {
-      throw new CallAudioError("cancelled", "No has compartido nada.");
-    }
-    throw err;
-  }
-  const stopTracks = () => stream.getTracks().forEach((t) => t.stop());
-  const [track] = stream.getAudioTracks();
-  if (!track) {
-    stopTracks();
-    throw new CallAudioError("no_audio", "Has compartido sin audio.");
+  const shared = await askToShare();
+  const release = () => shared.getTracks().forEach((t) => t.stop());
+  const [audio] = shared.getAudioTracks();
+  if (!audio) {
+    release();
+    throw new CallAudioError("no_audio", "Has compartido sin sonido. Pulsa otra vez y activa la opción de compartir también el audio.");
   }
 
-  const ctx = new AudioContext();
-  let stopped = false;
-  const stop = () => {
-    stopped = true;
-    stopTracks();
-    if (ctx.state !== "closed") void ctx.close();
+  let pcm: { stop(): void } | undefined;
+  let over = false;
+  const finish = () => {
+    if (over) return false;
+    over = true;
+    pcm?.stop();
+    release();
+    return true;
   };
-  track.addEventListener("ended", () => {
-    if (stopped) return;
-    stop();
-    onEnded();
-  });
-  try {
-    await ctx.audioWorklet.addModule("/pcm-worklet.js");
-    const node = new AudioWorkletNode(ctx, "pcm-worklet");
-    node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
-      if (!stopped) onChunk(btoa(String.fromCharCode(...new Uint8Array(e.data.pcm))), e.data.rms);
-    };
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    ctx.createMediaStreamSource(new MediaStream([track])).connect(node).connect(mute).connect(ctx.destination);
-    if (ctx.state === "suspended") await ctx.resume();
-  } catch (err) {
-    stop();
-    throw err;
+  // Tracks fire "ended" when the person stops sharing or closes the source, not when we call stop().
+  const ended = () => {
+    const running = !!pcm;
+    if (finish() && running) onEnded();
+  };
+  audio.addEventListener("ended", ended);
+  for (const video of shared.getVideoTracks()) {
+    // Stopping the video of a shared tab leaves its audio running (measured in Chrome 159). That is not confirmed for
+    // a window or the whole screen, so there the video stays alive, blanked and unread, until the capture ends.
+    if (video.getSettings().displaySurface === "browser") video.stop();
+    else {
+      video.enabled = false;
+      video.addEventListener("ended", ended);
+    }
   }
-  return { stop };
+
+  try {
+    const started = await streamPcm(new MediaStream([audio]), onChunk, {
+      // Calls can be stereo and the worklet reads one channel: mix both instead of dropping the right one.
+      channelCount: 1,
+      channelCountMode: "explicit",
+      channelInterpretation: "speakers",
+    });
+    if (over) started.stop();
+    else pcm = started;
+  } catch (cause) {
+    finish();
+    throw new CallAudioError("unsupported", "No se ha podido leer el audio de la llamada.", { cause });
+  }
+  if (!pcm) throw new CallAudioError("cancelled", "Se ha dejado de compartir la llamada antes de empezar. Pulsa otra vez.");
+  return { stop: () => void finish() };
 }

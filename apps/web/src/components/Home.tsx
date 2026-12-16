@@ -87,7 +87,7 @@ function CallSteps() {
         </li>
       </ol>
       <p className="remind">
-        <strong>Avisa a los participantes</strong> de que vas a transcribir y comprobar lo que se diga.
+        <strong>Avisa a los participantes</strong> de que vas a transcribir la conversación y de que el audio se envía a Google.
       </p>
     </section>
   );

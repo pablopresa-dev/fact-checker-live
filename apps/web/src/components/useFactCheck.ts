@@ -5,6 +5,9 @@ import type { Notice, ServerStatus, TranscriptLine } from "./model";
 
 const BUTTON_WINDOW_MS = 60_000;
 
+/** Who said a claim and each of its repeats. */
+const voicesOf = (c: Claim) => [c, ...(c.repeats ?? [])].map((x) => x.speaker ?? "");
+
 /** Everything that arrives from our server, kept in memory only. */
 export function useFactCheck(mode: Mode) {
   const [server, setServer] = useState<ServerStatus>("opening");
@@ -26,6 +29,7 @@ export function useFactCheck(mode: Mode) {
   const sessionFrom = useRef(0);
   const sentAt = useRef(new Map<number, number>());
   const doneAt = useRef(new Map<string, number>());
+  const voices = useRef(new Map<string, string[]>());
   const askTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const answerTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const knownIds = useRef<string[]>([]);
@@ -54,8 +58,14 @@ export function useFactCheck(mode: Mode) {
             doneAt.current.set(c.id, Date.now());
             if (c.surface && c.label !== "respaldado") navigator.vibrate?.(c.label === "contradicho" ? [80, 60, 80] : 60);
           }
+          // The server may find out later that the microphone had only echoed the call, and send the claim again with
+          // the right voice. That corrects the card in place: it is no reason to bring back one already dismissed.
+          const before = voices.current.get(c.id);
+          const now = voicesOf(c);
+          voices.current.set(c.id, now);
+          const onlyVoice = before?.length === now.length && before.join() !== now.join();
           setClaims((prev) => ({ ...prev, [c.id]: c }));
-          if (c.surface) setDismissed((d) => (d.has(c.id) ? new Set([...d].filter((x) => x !== c.id)) : d));
+          if (c.surface && !onlyVoice) setDismissed((d) => (d.has(c.id) ? new Set([...d].filter((x) => x !== c.id)) : d));
           return;
         }
         case "focus":
@@ -154,6 +164,7 @@ export function useFactCheck(mode: Mode) {
     link.current?.send({ type: "reset" });
     sentAt.current.clear();
     doneAt.current.clear();
+    voices.current.clear();
     setClaims({});
     setLost(new Set());
     setDismissed(new Set());
