@@ -1,9 +1,11 @@
-import { ThinkingLevel, type GenerateContentResponse } from "@google/genai";
+import { ThinkingLevel, type GenerateContentParameters, type GenerateContentResponse, type GroundingMetadata } from "@google/genai";
 import type { Label, Source } from "@fcl/shared";
-import { config } from "../config.ts";
+import { config, type Thinking } from "../config.ts";
 import { gemini, parseJsonObject } from "../gemini.ts";
 import { classifySource, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
-import { asLabel, type VerifyInput, type VerifyResult } from "./types.ts";
+import type { StreamMarks } from "./lanes.ts";
+import { HeadlineWatcher } from "./stream.ts";
+import { asLabel, type VerifyInput, type VerifyPartial, type VerifyResult } from "./types.ts";
 
 const SYSTEM = `Eres un verificador de datos en directo para conversaciones en España con enfoque estilo Ground News.
 Lee la cita literal y el contexto para saber si hay una afirmación factual. Si lo que se oye es una promesa, propuesta, hipótesis o pregunta y la afirmación la reformula como ley o hecho vigente, indica ALCANCE: no_coincide y VEREDICTO: sin_datos. No busques una refutación de una promesa. Para un hecho usa siempre la búsqueda de {BUSCADOR} antes de emitir un veredicto.
@@ -65,7 +67,7 @@ export const MALFORMED_SUMMARY = "No se pudo interpretar la respuesta del verifi
 /** Tool calls, code or JSON leaking into a field that the card shows as prose. */
 const TECHNICAL_TEXT = /\bcall\s*:|[{}]|```|\btool_code\b|\bprint\s*\(|\bgoogle_search\b|\bgoogle:search\b/i;
 
-function looksTechnical(text: string | undefined): boolean {
+export function looksTechnical(text: string | undefined): boolean {
   return !!text && TECHNICAL_TEXT.test(text);
 }
 
@@ -87,6 +89,8 @@ export interface ParsedVerdict {
   scopeMatches: boolean;
   core?: Core;
   details?: Details;
+  /** The code changed the model's own verdict to fit its reading of the core and the details. */
+  adjusted?: boolean;
   /** The answer follows neither the seven lines nor JSON, or carries code or a tool call where prose belongs. */
   malformed?: boolean;
 }
@@ -115,6 +119,7 @@ export function parseGoogleVerdict(text: string): ParsedVerdict {
       scopeMatches,
       core,
       details,
+      adjusted: reconcileVerdict(mapped, core, details) !== mapped,
     };
   }
   const parsed = parseJsonObject<{ scope?: unknown; label?: unknown; summary?: unknown; explanation?: unknown; contrast?: unknown }>(text);
@@ -164,9 +169,9 @@ function mapVerdictWord(raw: string): Label {
 }
 
 /** Verify with Gemini + Grounding with Google Search. Sources come from groundingMetadata, never from model text. */
-export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal): Promise<VerifyResult> {
+export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal, opts: GoogleOptions = {}): Promise<VerifyResult> {
   return verifyWithRetry(async (retry) => {
-    const res = await gemini().models.generateContent({
+    const request: GenerateContentParameters = {
       model: config.verifierModel,
       contents: retry ? verifierRetryRequest(input) : verifierRequest(input),
       config: {
@@ -174,17 +179,86 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal)
         tools: [{ googleSearch: {} }],
         temperature: 0.2,
         maxOutputTokens: 1000,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        thinkingConfig: { thinkingLevel: thinkingLevel(config.verifierThinking) },
         abortSignal: signal,
       },
-    });
+    };
+    if (retry && opts.marks) opts.marks.retried = true;
+    // The retry is not streamed: it only runs when the stream was cut or its answer was unusable.
+    if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal);
+    const res = await gemini().models.generateContent(request);
     return { text: res.text ?? "", sources: groundingSources(res) };
   }, "google", signal);
+}
+
+export interface GoogleOptions {
+  /** Streams the call and reports the headline as soon as its label is settled. */
+  onPartial?: (partial: VerifyPartial) => void;
+  marks?: StreamMarks;
+}
+
+export function thinkingLevel(level: Thinking): ThinkingLevel {
+  return ThinkingLevel[level.toUpperCase() as Uppercase<Thinking>];
+}
+
+/**
+ * One streamed call. A stream that breaks after the headline was shown still ends with that headline: the complete
+ * lines and the sources received are enough for it. One that breaks earlier counts as an unusable answer, which
+ * verifyWithRetry asks again.
+ */
+async function streamAttempt(
+  request: GenerateContentParameters,
+  onPartial: (partial: VerifyPartial) => void,
+  marks: StreamMarks | undefined,
+  signal?: AbortSignal,
+): Promise<VerifierAttempt> {
+  const t0 = performance.now();
+  const elapsed = () => Math.round(performance.now() - t0);
+  const stream = await gemini().models.generateContentStream(request);
+  const watcher = new HeadlineWatcher(onPartial);
+  const candidates: SourceCandidate[] = [];
+  let text = "";
+  let sources: Source[] = [];
+  let finished = false;
+  // Supports point into the list of links that came with them. If the API sends the two halves apart, they are paired.
+  let links: GroundingMetadata["groundingChunks"];
+  let early: GroundingMetadata["groundingSupports"];
+  try {
+    for await (const res of stream) {
+      text += res.text ?? "";
+      if (text && marks) marks.firstTextMs ??= elapsed();
+      const meta = res.candidates?.[0]?.groundingMetadata;
+      const own = meta?.groundingChunks?.length ? meta.groundingChunks : undefined;
+      const supports = meta?.groundingSupports?.length ? meta.groundingSupports : own && !links ? early : undefined;
+      links = own ?? links;
+      if (supports && !links) early = supports;
+      const cited = citedLinks({ groundingChunks: links, groundingSupports: supports });
+      if (cited.length) {
+        candidates.push(...cited);
+        sources = selectSources(candidates);
+        if (sources.length && marks) marks.sourcesMs ??= elapsed();
+      }
+      finished ||= !!res.candidates?.[0]?.finishReason;
+      watcher.update(text, sources);
+      if (watcher.written && marks) marks.headlineTextMs ??= elapsed();
+      if (watcher.sent && marks) marks.headlineMs ??= elapsed();
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    finished = false;
+  }
+  signal?.throwIfAborted();
+  if (finished) return { text, sources };
+  if (marks) marks.cut = true;
+  // Only whole lines: a sentence cut in half must not reach the card.
+  return watcher.sent ? { text: text.slice(0, text.lastIndexOf("\n") + 1), sources } : { text: "", sources: [], broken: true };
 }
 
 export interface VerifierAttempt {
   text: string;
   sources: Source[];
+  /** The connection broke before there was an answer, so there is nothing to keep if the retry fails too. */
+  broken?: boolean;
 }
 
 /**
@@ -214,7 +288,7 @@ export async function verifyWithRetry(
   try {
     second = await attempt(true);
   } catch (err) {
-    if (signal?.aborted) throw err;
+    if (signal?.aborted || first.broken) throw err;
     return finishVerdict(first.text, first.sources, verifier);
   }
   const keepFirst = parseGoogleVerdict(second.text).malformed && !parseGoogleVerdict(first.text).malformed;
@@ -227,13 +301,14 @@ export async function verifyWithRetry(
  * linked sources, or whose sources do not match the claim's scope, is no label: the model's own memory is not evidence.
  */
 export function finishVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"]): VerifyResult {
-  const { label, summary, explanation, contrast, scopeMatches } = parseGoogleVerdict(text);
+  const { label, summary, explanation, contrast, scopeMatches, core, adjusted, malformed } = parseGoogleVerdict(text);
   if (!scopeMatches && label !== "sin_datos") {
     return {
       label: "sin_datos",
       summary: "La búsqueda no confirmó que sus fuentes respondan a la afirmación exacta.",
       sources,
       verifier,
+      doubtful: true,
     };
   }
   const consensus = summarizeConsensus(sources, contrast);
@@ -243,8 +318,14 @@ export function finishVerdict(text: string, sources: Source[], verifier: VerifyR
       summary: "La búsqueda no devolvió fuentes enlazadas para comprobar esta afirmación.",
       sources,
       verifier,
+      doubtful: true,
     };
   }
+  // Out of scope (a promise, an example) is settled; missing data on a real claim is not. "En parte" is doubtful when
+  // the model contradicted itself or when neither an official record nor a human fact-checker backs it.
+  const primary = sources.some((s) => s.lean === "oficial" || s.tag === "Verificador");
+  const doubtful = label === "sin_datos" ? scopeMatches || !!malformed
+    : label === "en_parte" ? !!adjusted || core !== "cierto" || !primary : false;
   return {
     label,
     summary: summary || "No se encontraron fuentes claras.",
@@ -252,12 +333,21 @@ export function finishVerdict(text: string, sources: Source[], verifier: VerifyR
     consensus,
     sources,
     verifier,
+    ...(doubtful ? { doubtful } : {}),
   };
 }
 
 /** A search hit alone is not evidence. Only return web links cited by an answer segment, the best four of them. */
 export function groundingSources(res: GenerateContentResponse): Source[] {
-  const meta = res.candidates?.[0]?.groundingMetadata;
+  return selectSources(citedCandidates(res));
+}
+
+/** Every web link cited by an answer segment, before choosing the ones for the card. */
+export function citedCandidates(res: GenerateContentResponse): SourceCandidate[] {
+  return citedLinks(res.candidates?.[0]?.groundingMetadata);
+}
+
+function citedLinks(meta: GroundingMetadata | undefined): SourceCandidate[] {
   const chunks = meta?.groundingChunks ?? [];
   const cited = new Set<number>();
   for (const s of meta?.groundingSupports ?? []) for (const i of s.groundingChunkIndices ?? []) cited.add(i);
@@ -267,7 +357,7 @@ export function groundingSources(res: GenerateContentResponse): Source[] {
     if (!web?.uri || !/^https?:\/\//i.test(web.uri) || !URL.canParse(web.uri)) continue;
     candidates.push({ title: web.title ?? web.domain ?? "fuente", url: web.uri, domain: web.domain });
   }
-  return selectSources(candidates);
+  return candidates;
 }
 
 export interface SourceCandidate {
@@ -282,7 +372,7 @@ const HOST_LIKE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/;
 const REDIRECT_HOST = /(^|\.)vertexaisearch\.cloud\.google\.com$/;
 
 /** The source's site: the reported domain, else a title that is a site name (Gemini's usual), else the link's host. */
-function candidateHost(c: SourceCandidate): string {
+export function candidateHost(c: SourceCandidate): string {
   for (const raw of [c.domain, c.title, c.url]) {
     if (!raw) continue;
     const host = normalizeHost(raw);

@@ -7,6 +7,14 @@ export interface VerifyInput {
   today?: string;
 }
 
+/**
+ * What `verify` can say before it finishes. `progress` carries no label and no text: the model is writing, but nothing
+ * is certain yet. `headline` is sent at most once, and the final result always has that label and summary.
+ */
+export type VerifyPartial =
+  | { kind: "progress"; stage: "redactando" }
+  | { kind: "headline"; label: Label; summary: string };
+
 export interface VerifyResult {
   label: Label;
   summary: string;
@@ -15,6 +23,8 @@ export interface VerifyResult {
   sources: Source[];
   verifier: VerifierEngine;
   note?: string;
+  /** "sin_datos" or "en_parte" that reading whole pages could settle (see deep.ts). */
+  doubtful?: boolean;
   /** What the call spent, when the provider reports it (for evals). */
   usage?: { inputTokens?: number; outputTokens?: number; searches?: number; costUsd?: number; effort?: string };
 }
