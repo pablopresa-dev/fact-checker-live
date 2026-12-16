@@ -1,11 +1,12 @@
 import type { Source } from "@fcl/shared";
 import { parseGoogleVerdict } from "./google.ts";
-import { ONLY_SAID_SUMMARY, onlySaid } from "./only-said.ts";
-import type { VerifyInput, VerifyPartial } from "./types.ts";
+import { settleVerdict, type Checked } from "./summary-checks.ts";
+import type { VerifyPartial } from "./types.ts";
 
 /** The five lines the label and the headline depend on, each one complete (closed by a line break). */
 const HEADLINE_LINES = ["ALCANCE", "N[UÚ]CLEO", "DETALLES", "VEREDICTO", "RESUMEN"]
   .map((name) => new RegExp(String.raw`^\s*${name}\s*:[^\r\n]*\S[^\r\n]*$`, "im"));
+const EXPLANATION_LINE = /^\s*EXPLICACI[OÓ]N\s*:[^\r\n]*\S[^\r\n]*$/im;
 
 /**
  * Follows a streamed answer and sends its headline once the label cannot change any more. Writing the line is not
@@ -18,14 +19,17 @@ export class HeadlineWatcher {
   sent = false;
   /** The headline's text is complete, settled or not. */
   written = false;
+  /** The headline is written, but held until the explanation. */
+  waiting = false;
   private started = false;
 
   constructor(
     private readonly onPartial: (partial: VerifyPartial) => void,
-    private readonly input?: Pick<VerifyInput, "claim" | "about">,
+    private readonly input?: Checked,
   ) {}
 
-  update(text: string, sources: Source[]): void {
+  /** `cut`: the stream broke, so what is written is all there will be. */
+  update(text: string, sources: Source[], cut = false): void {
     if (this.sent) return;
     if (!this.started && text.trim()) {
       this.started = true;
@@ -38,11 +42,12 @@ export class HeadlineWatcher {
     // A core or a detail that could not be read might still be read from a later line, and change the label.
     if (parsed.malformed || !parsed.summary || !parsed.core || !parsed.details) return;
     if (parsed.label !== "sin_datos" && (!parsed.scopeMatches || sources.length === 0)) return;
+    // The same corrections that finishVerdict will make, so the headline never shows a verdict that is later taken back.
+    const { label, summary, needsExplanation } = settleVerdict(this.input, parsed);
+    // The next line may hold the date that the summary leaves out: no label goes out that it could change.
+    this.waiting = !!needsExplanation && !cut && !EXPLANATION_LINE.test(closed);
+    if (this.waiting) return;
     this.sent = true;
-    // The same correction that finishVerdict will make, so the headline never shows a verdict that is later taken back.
-    const said = !!this.input && onlySaid(this.input, parsed.label, parsed.summary);
-    this.onPartial(said
-      ? { kind: "headline", label: "sin_datos", summary: ONLY_SAID_SUMMARY }
-      : { kind: "headline", label: parsed.label, summary: parsed.summary });
+    this.onPartial({ kind: "headline", label, summary });
   }
 }

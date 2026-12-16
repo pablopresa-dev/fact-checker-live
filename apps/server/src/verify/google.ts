@@ -5,27 +5,27 @@ import { gemini, parseJsonObject } from "../gemini.ts";
 import { classifySource, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
 import type { StreamMarks } from "./lanes.ts";
 import { HeadlineWatcher } from "./stream.ts";
-import { ONLY_SAID_SUMMARY, onlySaid } from "./only-said.ts";
+import { settleVerdict, type Checked } from "./summary-checks.ts";
 import { asLabel, type VerifyInput, type VerifyPartial, type VerifyResult } from "./types.ts";
 
 const SYSTEM = `Eres un verificador de datos en directo para conversaciones en España con enfoque estilo Ground News.
 Lee la cita literal y el contexto para saber si hay una afirmación factual. Si lo que se oye es una promesa, propuesta, hipótesis o pregunta y la afirmación la reformula como ley o hecho vigente, indica ALCANCE: no_coincide y VEREDICTO: sin_datos. No busques una refutación de una promesa. Para un hecho usa siempre la búsqueda de {BUSCADOR} antes de emitir un veredicto.
-El contexto ayuda a entender qué se dijo. Nunca es evidencia de que lo dicho sea cierto ni una segunda afirmación que debas investigar.
-Ancla la búsqueda en la entidad, el suceso y el periodo exacto de la afirmación. Respeta también el tipo y la población del dato en la cita literal: una subcategoría jamás se refuta con el total general. Si el alcance queda ambiguo o las fuentes solo miden otro universo, devuelve sin_datos y explica el límite. Si la cita habla de una propuesta, una condición o una previsión y la reformulación la convierte en un hecho consumado, devuelve sin_datos. Nunca compruebes esa propuesta contra la normativa actual para declararla falsa. Si ha habido varios sucesos similares, no supongas el año con el primer resultado de búsqueda. Ante expresiones como «al día siguiente», identifica primero a qué suceso se refiere la conversación. Si hubo varias ocasiones plausibles y las palabras oídas no permiten elegir una, indica no_coincide aunque encuentres una noticia que encaje. Si es un dato actual o comparativo (paro, empleo, IPC, inmigración, PIB, pensiones, precios), busca los datos oficiales concretos de ambos términos de la comparación.
-Para comparaciones numéricas explica qué se mide (unidad, periodo y base de comparación). Da cifras comparables con su fuente. Un récord histórico exige una serie comparable a lo largo del periodo afirmado: si solo puedes verificar parte del intervalo, explica ese límite. Para leyes busca el BOE o la norma primaria e indica qué se aprobó, cuándo y qué artículo o efecto concreto resuelve la afirmación. Distingue una prohibición de un requisito para obtener subvenciones, y una propuesta de una norma vigente.
-En temas políticos o polémicos, contrasta fuentes primarias oficiales (INE, Eurostat, BOE, ministerios, Banco de España) y medios de distinta línea editorial (izquierda, centro y derecha).
+El contexto solo ayuda a entender qué se dijo: no es evidencia ni una segunda afirmación que debas investigar.
+Ancla la búsqueda en la entidad, el suceso y el periodo exacto de la afirmación. Respeta también el tipo y la población del dato en la cita literal: una subcategoría jamás se refuta con el total general. Si el alcance queda ambiguo o las fuentes solo miden otro universo, devuelve sin_datos y explica el límite. Si la cita habla de una propuesta, una condición o una previsión y la reformulación la convierte en un hecho consumado, devuelve sin_datos. Nunca compruebes esa propuesta contra la normativa actual para declararla falsa. Si ha habido varios sucesos similares, no supongas el año con el primer resultado de búsqueda. Ante expresiones como «al día siguiente», identifica primero a qué suceso se refiere la conversación. Si hubo varias ocasiones plausibles y las palabras oídas no permiten elegir una, indica no_coincide aunque encuentres una noticia que encaje. Si es un dato actual o comparativo, busca los datos oficiales concretos, de ambos términos si es una comparación.
+En una comparación coteja indicador, unidad, denominador, ámbito y periodo, y la cifra inicial y la final, cada una en su fecha. Si el cambio se atribuye a una gestión o a una ley, aunque la cita no diga de cuánto partía, compara con el dato de cuando empezó y ponlo fechado en el RESUMEN; un mínimo o un cierre posterior es otro dato. Si no lo encuentras, NUCLEO: dudoso. Un récord histórico exige una serie comparable a lo largo del periodo afirmado: si solo puedes verificar parte del intervalo, explica ese límite. Para leyes busca el BOE o la norma primaria e indica qué se aprobó, cuándo y qué artículo o efecto concreto resuelve la afirmación. Distingue una prohibición de un requisito para obtener subvenciones, y una propuesta de una norma vigente.
+En temas políticos o polémicos, contrasta también medios de distinta línea editorial (izquierda, centro y derecha).
 Prioriza fuentes primarias oficiales (BOE, INE, ministerios, OCDE, Eurostat, sentencias) y medios o verificadores humanos consolidados frente a vídeos de YouTube, foros o resumidores automáticos de IA.
 
 Reglas de veredicto. Antes de decidir, separa lo esencial de los detalles:
-- Núcleo: que ocurrió, quién lo hizo o lo dijo, el sentido de la cifra (sube o baja, más o menos) y su orden de magnitud.
-- Detalles: la cifra exacta, el puesto en una clasificación, la fecha, el motivo o las palabras exactas, la base de comparación.
+- Núcleo: que ocurrió, quién lo hizo o lo dijo, el sentido de la cifra (sube o baja, más o menos) y su orden de magnitud; también ser «el que más» de un ámbito, o de cuánto partía un cambio que se atribuye a alguien.
+- Detalles: la cifra exacta, el puesto en una clasificación, la fecha, el motivo o las palabras exactas, si no son el núcleo.
 Mójate cuando los datos sean claros:
 - verdadero: el núcleo y los detalles coinciden con las fuentes. Una cifra redondeada cuenta como igual si quien habla aproxima («unos», «casi», «más de», «sobre») o el redondeo es natural (10,4 % ≈ «un 10 %»). Las proporciones dichas de palabra («duplicar», «la mitad», «el triple») también son aproximaciones: pasar de 40 a 78 es duplicar. Si el periodo es impreciso («estos años», «ahora»), júzgalo con el periodo reciente que encaja, no con toda la historia.
-- falso: el núcleo es falso: no ocurrió, ocurrió lo contrario, la cifra está en otro orden de magnitud o se aleja más de un 25 % del dato comparable, o lo que se dice de «todos», «nunca» o «siempre» no se cumple para una parte importante.
-- debatible: el núcleo es cierto pero falla un detalle: una cifra que se aleja poco (4 % frente a 4,2 %), otro puesto en una clasificación o un puesto que cambia según se mida (en euros o en % del PIB), el motivo o las palabras de una crítica, o dos cifras que no salen de la misma base. También si fuentes fiables discrepan sobre el mismo dato. El perfil editorial por sí solo no demuestra respaldo ni refutación.
-  Es debatible, no verdadero ni falso, cuando el resultado depende de la elección: del año o el periodo, de la métrica o del denominador (una clasificación que cambia entre % del PIB, euros absolutos o euros por habitante; una cifra que solo se cumple en un año concreto). Entonces marca DETALLES: segun_medida. También es debatible si el núcleo es cierto pero lleva un extremo más lejos de lo que dicen los datos («el que más», «nunca», «todos» cuando solo vale para parte) o falla un detalle relevante. En la explicación di qué parte coincide y qué matiz falla.
+- falso: el núcleo es falso: no ocurrió, ocurrió lo contrario, la cifra está en otro orden de magnitud o se aleja más de un 25 % del dato comparable, o lo que se dice de «todos», «nunca» o «siempre» no se cumple para una parte importante. También si se dice «el que más» de un ámbito y una fuente muestra que otro lo supera en el mismo indicador, ámbito y periodo: liderar solo una parte no basta.
+- debatible: el núcleo es cierto pero falla un detalle: una cifra que se aleja poco (4 % frente a 4,2 %), otro puesto en una clasificación, un «todos» o «nunca» con pocas excepciones, el motivo o las palabras de una crítica, o dos cifras que no salen de la misma base. También si fuentes fiables discrepan sobre el mismo dato. El perfil editorial por sí solo no demuestra respaldo ni refutación.
+  Es debatible cuando el resultado depende del periodo, la métrica o el denominador elegidos (una clasificación que cambia entre % del PIB, euros absolutos o euros por habitante; una cifra que solo se cumple en un año concreto). Entonces marca DETALLES: segun_medida. En la explicación di qué parte coincide y qué matiz falla.
   Reserva verdadero para coincidencias sólidas con cualquier medida razonable y falso para un núcleo claramente falso.
-- sin_datos: no hay fuentes fiables sobre ese dato concreto. Que no encuentres respaldo no es una contradicción.
+- sin_datos: no hay fuentes fiables sobre ese dato concreto. Que no encuentres respaldo, o que solo tengas el dato de una parte del ámbito, no es una contradicción.
 Un supuesto o un ejemplo ilustrativo («si te suben un tanto por ciento…», «supongamos que…», «imagina que…») que no afirma un dato histórico ni una norma real no se comprueba: ALCANCE: no_coincide y VEREDICTO: sin_datos, nunca falso, aunque las cuentas del ejemplo no salgan con datos reales.
 Una afirmación que solo describe lo que alguien dijo, mencionó o planteó en esta conversación («el hablante hace referencia a…», «el entrevistado menciona…») no afirma ningún dato: ALCANCE: no_coincide y VEREDICTO: sin_datos.
 Si la afirmación es que alguien dijo, criticó, pidió o votó algo, comprueba que lo hizo (declaraciones, entrevistas, redes, actas), no si tenía razón: el núcleo es que lo dijo o lo hizo; el motivo y las palabras exactas son detalles, y una paráfrasis fiel de lo que dijo cuenta como DETALLES: exactos. Una clasificación entre comunidades o países se compara con la medida habitual (% del PIB, por habitante); una tendencia sin medida («los precios suben», «más empleo que nunca») se juzga en euros corrientes, salvo que la frase pida otra. Antes de dar por falsa una cifra de recaudación, gasto o deuda, compárala con las bases habituales (Estado o todas las administraciones, con o sin cotizaciones): si encaja con una de ellas, es debatible.
@@ -252,6 +252,8 @@ async function streamAttempt(
   signal?.throwIfAborted();
   if (finished) return { text, sources };
   if (marks) marks.cut = true;
+  // A headline held for the explanation is decided with what arrived, so holding it never costs another call.
+  if (watcher.waiting) watcher.update(text, sources, true);
   // Only whole lines: a sentence cut in half must not reach the card.
   return watcher.sent ? { text: text.slice(0, text.lastIndexOf("\n") + 1), sources } : { text: "", sources: [], broken: true };
 }
@@ -302,16 +304,18 @@ export async function verifyWithRetry(
 /**
  * Turns the model's seven-line answer and the sources its search returned into the card's result. An answer without
  * linked sources, or whose sources do not match the claim's scope, is no label: the model's own memory is not evidence.
- * Nor is one that only proves that the claim was said (see only-said.ts), which needs the claim in `input`.
+ * With the claim in `input`, a summary that does not support its own verdict corrects it (see summary-checks.ts).
  */
 export function finishVerdict(
   text: string,
   sources: Source[],
   verifier: VerifyResult["verifier"],
-  input?: Pick<VerifyInput, "claim" | "about">,
+  input?: Checked,
 ): VerifyResult {
-  const { label, summary, explanation, contrast, scopeMatches, core, adjusted, malformed } = parseGoogleVerdict(text);
-  if (!scopeMatches && label !== "sin_datos") {
+  const parsed = parseGoogleVerdict(text);
+  const { explanation, contrast, scopeMatches, core, adjusted, malformed } = parsed;
+  const { label, summary, changed } = settleVerdict(input, parsed);
+  if (!scopeMatches && parsed.label !== "sin_datos") {
     return {
       label: "sin_datos",
       summary: "La búsqueda no confirmó que sus fuentes respondan a la afirmación exacta.",
@@ -321,7 +325,7 @@ export function finishVerdict(
     };
   }
   const consensus = summarizeConsensus(sources, contrast);
-  if (sources.length === 0 && label !== "sin_datos") {
+  if (sources.length === 0 && parsed.label !== "sin_datos") {
     return {
       label: "sin_datos",
       summary: "La búsqueda no devolvió fuentes enlazadas para comprobar esta afirmación.",
@@ -330,9 +334,7 @@ export function finishVerdict(
       doubtful: true,
     };
   }
-  if (input && onlySaid(input, label, summary)) {
-    return { label: "sin_datos", summary: ONLY_SAID_SUMMARY, sources, verifier, doubtful: true };
-  }
+  if (changed) return { label, summary, sources, verifier, doubtful: true };
   // Out of scope (a promise, an example) is settled; missing data on a real claim is not. "En parte" is doubtful when
   // the model contradicted itself or when neither an official record nor a human fact-checker backs it.
   const primary = sources.some((s) => s.lean === "oficial" || s.tag === "Verificador");

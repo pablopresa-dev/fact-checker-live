@@ -69,11 +69,15 @@ function addsNothing(rest: string, claim = ""): boolean {
   return rest.split(/[,;:.](?!\d)/).slice(1).every((part) => !part.trim() || ABOUT_SAYING.test(part.trim()));
 }
 
+/** Whether the claim is that somebody said, asked, criticised or voted something, rather than a fact about the world. */
+export function aboutWords(input: Pick<VerifyInput, "claim" | "about">): boolean {
+  return input.about ? input.about === "dicho" : ABOUT_WORDS.test(plain(input.claim));
+}
+
 /** Whether the only thing a summary proves is that the claim was uttered, when the claim is not about that. */
 export function onlySaid(input: Pick<VerifyInput, "claim" | "about">, label: Label, summary: string): boolean {
-  if (label === "sin_datos" || input.about === "dicho") return false;
+  if (label === "sin_datos" || aboutWords(input)) return false;
   const claim = plain(input.claim);
-  if (input.about !== "hecho" && ABOUT_WORDS.test(claim)) return false;
   // What goes between quotation marks is the phrase itself.
   const text = plain(summary.replace(/«[^»]*»|“[^”]*”|"[^"]*"/g, (q) => (/[\p{L}\d]/u.test(q) ? "que eso" : "")));
   const who = (m: RegExpExecArray) => !/\b(?:no|nunca|jamas|tampoco|nadie|ni|que|cuando|porque|como|si|donde)\b/.test(m[1]!);
