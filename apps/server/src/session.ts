@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { Claim, ClientMsg, Mode, ServerMsg } from "@fcl/shared";
+import type { Claim, ClientMsg, Mode, ServerMsg, Speaker } from "@fcl/shared";
 import { config, publicConfig } from "./config.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
+import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
   completedInterimText,
@@ -21,18 +22,61 @@ import { verify } from "./verify/index.ts";
 interface Segment {
   seq: number;
   text: string;
+  /** Missing in in-person mode. */
+  speaker?: Speaker;
+  /** Sentences of "yo" that are the call heard by the microphone: nobody said them, so nothing reads them. */
+  echo: Range[];
   /** Server time the segment arrived. */
   at: number;
   /** Characters at the start of the text already scanned as interim text: context now, not new text. */
   scanned: number;
 }
 
+/**
+ * One transcription: the only one of in-person mode (no speaker), or one of the two of call mode. What is being said,
+ * and how far it has been read, belongs to each; claims, budgets and limits belong to the session.
+ */
+interface Track {
+  readonly speaker?: Speaker;
+  interim?: { text: string; seq: number; at: number };
+  interimTimer?: NodeJS.Timeout;
+  lastScannedSeq: number;
+  lastSpeculativeText: string;
+  lastSpeculativeAt: number;
+  /** Interim text being scanned right now, if any. */
+  speculativeInFlight: string;
+  /** Asked for the detector and not read yet. */
+  wanted: boolean;
+  /** Order of its last detector call, so that neither speaker keeps the detector from the other. */
+  lastTurn: number;
+  timeouts: number;
+}
+
+/** What a track has for the detector. */
+interface Work {
+  track: Track;
+  fresh: Segment[];
+  interim?: { text: string; seq: number; at: number };
+  scannedUpTo: number;
+  freshText: string;
+  alreadyScanned: string;
+  interimPrefix: string;
+}
+
 interface DetectMeta {
+  speaker?: Speaker;
   trigger: Claim["trigger"];
   segSeq: number;
   speculative: boolean;
   queueMs: number;
   detectMs: number;
+}
+
+const SPEAKER_NAME: Record<Speaker, string> = { yo: "YO", llamada: "LLAMADA" };
+
+/** A line of a call with who says it; the plain text in in-person mode. */
+function speakerLine(speaker: Speaker | undefined, text: string): string {
+  return speaker && text ? `${SPEAKER_NAME[speaker]}: ${text}` : text;
 }
 
 /** What the session calls out to. Replaced in tests and offline replays. */
@@ -93,17 +137,14 @@ async function withDeadline<T>(ms: number, outer: AbortSignal, call: (signal: Ab
 export class Session {
   private mode: Mode = "radar";
   private segments: Segment[] = [];
-  private interim: { text: string; seq: number; at: number } | undefined;
-  private interimTimer: NodeJS.Timeout | undefined;
-  private lastScannedSeq = -1;
-  private lastSpeculativeText = "";
-  /** Interim text being scanned right now, if any. */
-  private speculativeInFlight = "";
+  private tracks = new Map<Speaker | undefined, Track>();
+  private echo = new EchoFilter();
+  /** Claims first heard as an echo. Their words are the call's, whatever the microphone made of them. */
+  private readonly echoed = new WeakSet<Claim>();
   private detecting = false;
-  private detectAgain = false;
+  private detectTurn = 0;
   private detectorCooldownUntil = 0;
   private outOfCreditNoticed = false;
-  private detectTimeouts = 0;
   private claims = new Map<string, Claim>();
   private readonly verificationContext = new WeakMap<Claim, string>();
   private sessionCapNoticed = false;
@@ -150,11 +191,11 @@ export class Session {
         if (msg.type === "hello") this.send({ type: "ready", config: publicConfig(), mode: this.mode });
         return;
       case "transcript":
-        if (msg.kind === "final") this.onFinal(msg.seq, msg.text);
-        else this.onInterim(msg.seq, msg.text);
+        if (msg.kind === "final") this.onFinal(this.track(msg.speaker), msg.seq, msg.text);
+        else this.onInterim(this.track(msg.speaker), msg.seq, msg.text);
         return;
       case "text_input":
-        this.onFinal(msg.seq, msg.text);
+        this.onFinal(this.track(undefined), msg.seq, msg.text);
         return;
       case "check_recent":
         void this.checkRecent(msg.windowMs);
@@ -164,34 +205,53 @@ export class Session {
         return;
       case "reset":
         this.segments = [];
-        this.interim = undefined;
+        for (const t of this.tracks.values()) clearTimeout(t.interimTimer);
+        // A detector call still running belongs to a track that is no longer here: its answer is dropped.
+        this.tracks.clear();
+        this.echo = new EchoFilter();
         this.claims.clear();
         this.verifyBacklog = [];
-        this.lastScannedSeq = -1;
         return;
     }
   }
 
   close(): void {
     this.closed = true;
-    clearTimeout(this.interimTimer);
+    for (const t of this.tracks.values()) clearTimeout(t.interimTimer);
     clearTimeout(this.backlogTimer);
     this.abort.abort();
   }
 
   // ---------------------------------------------------------------- transcript
 
-  private onFinal(seq: number, text: string): void {
+  private track(from: Speaker | undefined): Track {
+    // The value comes from the network: anything else is the in-person mode.
+    const speaker = from === "yo" || from === "llamada" ? from : undefined;
+    let track = this.tracks.get(speaker);
+    if (!track) {
+      track = { speaker, lastScannedSeq: -1, lastSpeculativeText: "", lastSpeculativeAt: 0, speculativeInFlight: "",
+        wanted: false, lastTurn: 0, timeouts: 0 };
+      this.tracks.set(speaker, track);
+    }
+    return track;
+  }
+
+  private lastSegment(track: Track): Segment | undefined {
+    return this.segments.findLast((s) => s.speaker === track.speaker);
+  }
+
+  private onFinal(track: Track, seq: number, text: string): void {
     const clean = text.trim();
     if (!clean) return;
+    this.hear(track, "final", clean);
     // A long utterance was already scanned sentence by sentence as interim text: only the rest is new.
-    const scannedText = this.speculativeInFlight || this.lastSpeculativeText;
+    const scannedText = track.speculativeInFlight || track.lastSpeculativeText;
     const end = scannedText ? scannedPrefixEnd(clean, scannedText) : 0;
     // A matching tail does not mean earlier names, numbers or negations survived a revision.
     let scanned = end && !conflictingDetails(scannedText, clean.slice(0, end)) ? end : 0;
-    const previous = this.segments.at(-1)?.seq ?? -1;
+    const previous = this.lastSegment(track)?.seq ?? -1;
     for (const c of this.claims.values()) {
-      if (!c.speculative || c.segSeq <= previous || c.segSeq >= seq || !correctedQuote(c.quote, clean)) continue;
+      if (c.speaker !== track.speaker || !c.speculative || c.segSeq <= previous || c.segSeq >= seq || !correctedQuote(c.quote, clean)) continue;
       scanned = 0;
       // Keep the withdrawn row for an explicit check, but detach any in-flight verdict.
       this.verifyBacklog = this.verifyBacklog.filter((x) => x !== c);
@@ -203,65 +263,158 @@ export class Session {
       this.verificationContext.set(skipped, this.verificationContext.get(c) ?? c.quote);
       this.emit(skipped);
     }
-    this.segments.push({ seq, text: clean, at: Date.now(), scanned });
+    this.segments.push({ seq, text: clean, speaker: track.speaker, echo: [], at: Date.now(), scanned });
     if (this.segments.length > MAX_SEGMENTS) this.segments.splice(0, this.segments.length - MAX_SEGMENTS);
     // The final for this utterance replaces the interim hypothesis.
-    this.interim = undefined;
-    this.lastSpeculativeText = "";
-    clearTimeout(this.interimTimer);
-    this.requestDetect();
+    track.interim = undefined;
+    track.lastSpeculativeText = "";
+    clearTimeout(track.interimTimer);
+    this.requestDetect(track);
   }
-
-  private lastSpeculativeAt = 0;
 
   /**
    * Scans interim text in real time while the speaker is still talking:
    * - Immediately every 45 new chars, throttled to 900 ms so continuous speech never starves detection.
    * - Or after a short pause (350 ms) once at least 25 new chars arrived.
    */
-  private onInterim(seq: number, text: string): void {
+  private onInterim(track: Track, seq: number, text: string): void {
     const clean = text.trim();
-    this.interim = clean ? { text: clean, seq, at: Date.now() } : undefined;
-    clearTimeout(this.interimTimer);
+    track.interim = clean ? { text: clean, seq, at: Date.now() } : undefined;
+    clearTimeout(track.interimTimer);
     if (!clean) return;
+    this.hear(track, "interim", clean);
 
-    const delta = clean.startsWith(this.lastSpeculativeText)
-      ? clean.length - this.lastSpeculativeText.length
+    const delta = clean.startsWith(track.lastSpeculativeText)
+      ? clean.length - track.lastSpeculativeText.length
       : clean.length;
     const now = Date.now();
 
-    if (delta >= 45 && now - this.lastSpeculativeAt >= 900) {
-      this.lastSpeculativeAt = now;
-      this.requestDetect();
+    if (delta >= 45 && now - track.lastSpeculativeAt >= 900) {
+      track.lastSpeculativeAt = now;
+      this.requestDetect(track);
       return;
     }
 
     const pauseMs = Math.min(config.interimStableMs, 350);
-    this.interimTimer = setTimeout(() => {
-      if (!this.interim || this.interim.text !== clean) return;
+    track.interimTimer = setTimeout(() => {
+      if (!track.interim || track.interim.text !== clean) return;
       if (delta < 25) return;
-      this.lastSpeculativeAt = Date.now();
-      this.requestDetect();
+      track.lastSpeculativeAt = Date.now();
+      this.requestDetect(track);
     }, pauseMs);
   }
 
-  private recentText(windowMs: number, opts: { uptoSeq?: number; includeInterim?: boolean } = {}): string {
+  /** Keeps what each side of a call is saying, and gives back to the call what the microphone only echoed. */
+  private hear(track: Track, kind: "final" | "interim", text: string): void {
+    if (!track.speaker) return;
+    this.echo.hear(track.speaker, kind, text);
+    if (track.speaker !== "llamada") return;
+    const since = Date.now() - ECHO_WINDOW_MS;
+    const echoed = (x: { quote: string; speaker?: Speaker }, at: number) =>
+      x.speaker === "yo" && at >= since && this.echo.isEcho(x.quote, true);
+    for (const c of this.activeClaims()) {
+      const own = echoed(c, c.createdAt);
+      if (own) {
+        c.speaker = "llamada";
+        this.echoed.add(c);
+      }
+      const repeats = c.repeats?.map((r) => echoed(r, r.at) ? { ...r, speaker: "llamada" as const } : r);
+      const changed = repeats?.some((r, i) => r !== c.repeats![i]);
+      if (changed) c.repeats = repeats;
+      if (own || changed) this.emit(c);
+    }
+  }
+
+  private echoesIn(speaker: Speaker | undefined, text: string): Range[] {
+    return speaker === "yo" ? this.echo.echoes(text) : [];
+  }
+
+  /** The call's text can arrive after the microphone's, so recent segments are looked at again before they are read. */
+  private markEchoes(): void {
+    const now = Date.now();
+    for (const s of this.segments) {
+      if (s.speaker !== "yo" || now - s.at > config.contextMs) continue;
+      const found = this.echoesIn(s.speaker, s.text);
+      s.echo = [...found, ...s.echo.filter((old) => !found.some((r) => r.start === old.start))].sort((a, b) => a.start - b.start);
+    }
+  }
+
+  private recentText(track: Track, windowMs: number, opts: { uptoSeq?: number; includeInterim?: boolean } = {}): string {
     const since = Date.now() - windowMs;
     const parts = this.segments
-      .filter((s) => s.at >= since && (opts.uptoSeq === undefined || s.seq <= opts.uptoSeq))
-      .map((s) => s.text);
-    if (opts.includeInterim && this.interim) parts.push(this.interim.text);
-    return parts.join(" ");
+      .filter((s) => s.speaker === track.speaker && s.at >= since && (opts.uptoSeq === undefined || s.seq <= opts.uptoSeq))
+      .map((s) => without(s.text, s.echo));
+    const interim = opts.includeInterim ? track.interim?.text : undefined;
+    if (interim) parts.push(without(interim, this.echoesIn(track.speaker, interim)));
+    return parts.filter(Boolean).join(" ");
+  }
+
+  /**
+   * The call so far with who said what, for resolving references: everything before `uptoSeq` except the segments about
+   * to be read, plus what the other side is saying right now.
+   */
+  private conversation(windowMs: number, track: Track, uptoSeq = Infinity, reading: Segment[] = []): string {
+    const since = Date.now() - windowMs;
+    const lines = this.segments
+      .filter((s) => s.at >= since && s.seq < uptoSeq && !reading.includes(s))
+      .map((s) => speakerLine(s.speaker, without(s.text, s.echo)));
+    for (const other of this.tracks.values()) {
+      if (other === track || !other.interim) continue;
+      const { text } = other.interim;
+      lines.push(speakerLine(other.speaker, without(text, this.echoesIn(other.speaker, text)).slice(-1200)));
+    }
+    return lines.filter(Boolean).join("\n");
   }
 
   // ---------------------------------------------------------------- detection
 
-  private requestDetect(): void {
-    if (this.detecting) {
-      this.detectAgain = true;
-      return;
+  private requestDetect(track: Track): void {
+    track.wanted = true;
+    if (!this.detecting) void this.runDetect();
+  }
+
+  /** The text of a track the detector has not read, if any. */
+  private workOf(track: Track): Work | undefined {
+    const fresh = this.segments.filter((s) => s.speaker === track.speaker && s.seq > track.lastScannedSeq);
+    const completeText = track.interim ? completedInterimText(track.interim.text) : "";
+    const interim = track.interim && completeText && completeText !== track.lastSpeculativeText
+      ? { ...track.interim, text: completeText }
+      : undefined;
+    if (fresh.length === 0 && !interim) return undefined;
+
+    const scannedUpTo = fresh.at(-1)?.seq ?? track.lastScannedSeq;
+    // Live transcription can keep appending to one utterance for minutes.
+    // Scan its new sentences and retain the preceding ones for references.
+    const prefix = interim?.text.startsWith(track.lastSpeculativeText) ? track.lastSpeculativeText.length : 0;
+    const echo = interim ? this.echoesIn(track.speaker, interim.text) : [];
+    const freshText = [
+      ...fresh.map((s) => without(s.text, s.echo, s.scanned).trim()),
+      ...(interim ? [without(interim.text, echo, prefix)] : []),
+    ].filter(Boolean).join(" ");
+    if (!freshText.trim()) {
+      // Everything new had already been scanned as interim text, or was only an echo.
+      track.lastScannedSeq = scannedUpTo;
+      if (interim) track.lastSpeculativeText = interim.text;
+      return undefined;
     }
-    void this.runDetect();
+    return {
+      track, fresh, interim, scannedUpTo, freshText,
+      alreadyScanned: fresh.map((s) => without(s.text, s.echo, 0, s.scanned)).join(" ").trim(),
+      interimPrefix: interim ? without(interim.text, echo, 0, prefix) : "",
+    };
+  }
+
+  /** The next track to read: the one that has waited longest since its last turn. */
+  private nextWork(): Work | undefined {
+    this.markEchoes();
+    for (const track of [...this.tracks.values()].sort((a, b) => a.lastTurn - b.lastTurn)) {
+      // A final left unread by a failed call is read as soon as anybody speaks.
+      if (!track.wanted && (this.lastSegment(track)?.seq ?? -1) <= track.lastScannedSeq) continue;
+      track.wanted = false;
+      const work = this.workOf(track);
+      if (work) return work;
+    }
+    return undefined;
   }
 
   private async runDetect(): Promise<void> {
@@ -271,73 +424,62 @@ export class Session {
       this.detecting = true;
       setTimeout(() => {
         this.detecting = false;
-        this.requestDetect();
+        void this.runDetect();
       }, wait);
       return;
     }
 
-    const fresh = this.segments.filter((s) => s.seq > this.lastScannedSeq);
-    const completeText = this.interim ? completedInterimText(this.interim.text) : "";
-    const interim = this.interim && completeText && completeText !== this.lastSpeculativeText
-      ? { ...this.interim, text: completeText }
-      : undefined;
-    if (fresh.length === 0 && !interim) return;
-
-    const scannedUpTo = fresh.at(-1)?.seq ?? this.lastScannedSeq;
-    // Live transcription can keep appending to one utterance for minutes.
-    // Scan its new sentences and retain the preceding ones for references.
-    const interimPrefix = interim?.text.startsWith(this.lastSpeculativeText) ? this.lastSpeculativeText : "";
-    const freshText = [
-      ...fresh.map((s) => s.text.slice(s.scanned).trim()),
-      ...(interim ? [interim.text.slice(interimPrefix.length)] : []),
-    ].filter(Boolean).join(" ");
-    if (!freshText.trim()) {
-      // Everything new had already been scanned as interim text.
-      this.lastScannedSeq = scannedUpTo;
-      if (interim) this.lastSpeculativeText = interim.text;
-      return;
-    }
+    const work = this.nextWork();
+    if (!work) return;
+    const { track, fresh, interim, scannedUpTo, freshText, alreadyScanned, interimPrefix } = work;
     // Only mark the detector busy when a call will actually reach the finally block.
     this.detecting = true;
-    this.detectAgain = false;
+    track.lastTurn = ++this.detectTurn;
     this.send({ type: "detector_state", busy: true });
-    const alreadyScanned = fresh.map((s) => s.text.slice(0, s.scanned)).join(" ").trim();
-    const context = [
-      this.recentText(config.contextMs, { uptoSeq: this.lastScannedSeq }),
-      alreadyScanned.slice(-1200),
-      interimPrefix.slice(-1200),
-    ].filter(Boolean).join(" ");
+    const segSeq = interim?.seq ?? scannedUpTo;
+    const { speaker } = track;
+    const context = speaker
+      ? [
+          this.conversation(config.contextMs, track, segSeq, fresh),
+          speakerLine(speaker, [alreadyScanned.slice(-1200), interimPrefix.slice(-1200)].filter(Boolean).join(" ")),
+        ].filter(Boolean).join("\n")
+      : [
+          this.recentText(track, config.contextMs, { uptoSeq: track.lastScannedSeq }),
+          alreadyScanned.slice(-1200),
+          interimPrefix.slice(-1200),
+        ].filter(Boolean).join(" ");
     // Every claim kept so far, queued ones included, so a repetition is recognized instead of checked twice.
     const listed = this.activeClaims().slice(-LISTED_CLAIMS);
     const checkedClaims = listed.map((claim) => claim.claim);
-    const following = interim ? this.interim?.text.slice(interim.text.length, interim.text.length + 300) : undefined;
+    const following = interim ? track.interim?.text.slice(interim.text.length, interim.text.length + 300) : undefined;
     const triggerAt = Math.min(...fresh.map((s) => s.at), interim?.at ?? Infinity);
-    const segSeq = interim?.seq ?? scannedUpTo;
     const speculative = fresh.length === 0 && !!interim;
 
     const t0 = Date.now();
-    const finalsBefore = this.segments.at(-1)?.seq;
-    this.speculativeInFlight = interim?.text ?? "";
+    const finalsBefore = this.lastSegment(track)?.seq;
+    track.speculativeInFlight = interim?.text ?? "";
     try {
       const found = await withDeadline(DETECT_TIMEOUT_MS, this.abort.signal, (signal) =>
-        this.detect({ context, fresh: freshText, following, checkedClaims }, signal),
+        this.detect({ context, fresh: freshText, following, checkedClaims, ...(speaker && { speaker }) }, signal),
       );
       const detectMs = Date.now() - t0;
       this.outOfCreditNoticed = false;
-      this.detectTimeouts = 0;
-      this.lastScannedSeq = scannedUpTo;
+      track.timeouts = 0;
+      track.lastScannedSeq = scannedUpTo;
       // If the utterance ended meanwhile, its final already took this text as scanned.
-      if (interim && this.segments.at(-1)?.seq === finalsBefore) this.lastSpeculativeText = interim.text;
+      if (interim && this.lastSegment(track)?.seq === finalsBefore) track.lastSpeculativeText = interim.text;
+      // The session was reset while the detector was reading.
+      if (this.tracks.get(speaker) !== track) found.length = 0;
       // Comparisons get the first free slots and any remaining automatic quota.
       found.sort((a, b) => Number(b.kind === "cifra") - Number(a.kind === "cifra") || b.score - a.score);
-      const transcript = [context.slice(-300), freshText, following].filter(Boolean).join(" ");
-      const arrived = interim ? this.segments.find((s) => s.seq > interim.seq) : undefined;
+      const transcript = [context.slice(-300), speakerLine(speaker, freshText), following].filter(Boolean).join(" ");
+      const arrived = interim ? this.segments.find((s) => s.speaker === speaker && s.seq > interim.seq) : undefined;
       for (const d of found) {
         if (arrived && interim && normalize(interim.text).includes(normalize(d.quote)) && correctedQuote(d.quote, arrived.text)) {
           arrived.scanned = 0;
           continue;
         }
-        const meta: DetectMeta = { trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
+        const meta: DetectMeta = { speaker, trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
         const evidenceContext = textAroundQuote(transcript, d.quote, context.slice(-300).length);
         this.addClaim(d, meta, evidenceContext, repeated);
@@ -345,14 +487,14 @@ export class Session {
     } catch (err) {
       if (this.closed) return;
       // A final that arrived meanwhile took this interim text as scanned; it was not, so read the final whole.
-      for (const s of this.segments) if (finalsBefore === undefined || s.seq > finalsBefore) s.scanned = 0;
+      for (const s of this.segments) if (s.speaker === speaker && (finalsBefore === undefined || s.seq > finalsBefore)) s.scanned = 0;
       const msg = errorMessage(err);
       if (err instanceof Timeout) {
         // The call never answered. Try the same text once more, then move on so the session keeps listening.
-        if (++this.detectTimeouts === 1) this.detectAgain = true;
+        if (++track.timeouts === 1) track.wanted = true;
         else {
-          this.detectTimeouts = 0;
-          this.lastScannedSeq = scannedUpTo;
+          track.timeouts = 0;
+          track.lastScannedSeq = scannedUpTo;
           this.send({ type: "notice", level: "warn", text: "El detector no respondió a tiempo; sigo con lo siguiente." });
         }
       } else if (isOutOfCredit(msg)) {
@@ -364,15 +506,15 @@ export class Session {
         this.detectorCooldownUntil = Date.now() + 15_000;
         this.send({ type: "notice", level: "warn", text: "Límite de peticiones del detector alcanzado; pauso 15 s." });
       } else {
-        this.lastScannedSeq = scannedUpTo; // don't retry the same text forever
+        track.lastScannedSeq = scannedUpTo; // don't retry the same text forever
         this.send({ type: "notice", level: "error", text: `Detector: ${msg.slice(0, 200)}` });
       }
     } finally {
       this.detecting = false;
-      this.speculativeInFlight = "";
+      track.speculativeInFlight = "";
       this.send({ type: "detector_state", busy: false });
     }
-    if (this.detectAgain) this.requestDetect();
+    if ([...this.tracks.values()].some((t) => t.wanted)) void this.runDetect();
   }
 
   private activeClaims(): Claim[] {
@@ -384,21 +526,26 @@ export class Session {
     if (d.score < config.buttonThreshold) return undefined;
 
     const now = Date.now();
+    const echoed = meta.speaker === "yo" && this.echo.isEcho(d.quote, true);
+    const speaker = echoed ? "llamada" : meta.speaker;
     const quote = normalize(d.quote);
     const claimText = normalize(d.claim);
     const recent = this.activeClaims().filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS);
     const matches = (c: Claim) => {
       if (normalize(c.claim) === claimText) return !oppositeQuotes(c.quote, d.quote);
+      if (conflictingDetails(c.quote, d.quote)) return false;
+      // Both transcriptions of one sound must not make two claims.
+      if (c.speaker === speaker && (echoed || this.echoed.has(c)) && sameEchoedClaim(c, d)) return true;
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
       const compare = c === hint ? couldBeSameClaim : isSameClaim;
-      return compare(c.claim, d.claim, sameQuote) && !conflictingDetails(c.quote, d.quote);
+      return compare(c.claim, d.claim, sameQuote);
     };
     const dup = hint && recent.includes(hint) && matches(hint) ? hint : recent.find(matches);
     // An identical rewrite rejected for an opposite quote cannot qualify as a partial match.
     const covering = dup ?? (meta.trigger === "button" ? undefined :
       coveringClaim(d.claim, d.quote, recent.filter((c) => normalize(c.claim) !== claimText)));
     if (covering) {
-      this.noteRepeat(covering, d, meta);
+      this.noteRepeat(covering, d, { ...meta, speaker });
       return covering;
     }
 
@@ -408,6 +555,7 @@ export class Session {
       quote: d.quote,
       score: d.score,
       kind: d.kind,
+      ...(speaker && { speaker }),
       status: "candidate",
       sources: [],
       trigger: meta.trigger,
@@ -418,6 +566,7 @@ export class Session {
       createdAt: now,
     };
     this.claims.set(claim.id, claim);
+    if (echoed) this.echoed.add(claim);
     this.verificationContext.set(claim, evidenceContext);
 
     if (this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
@@ -440,13 +589,15 @@ export class Session {
 
   /**
    * The same claim was said again. A re-scan of the same words changes nothing; a later repetition in other words is
-   * noted on the card, which keeps its verdict and is not checked again. A candidate that now passes is checked.
+   * noted on the card, which keeps its verdict and is not checked again. In a call, the other side saying it is a
+   * repetition even in the same words (an echo arrives here as the call's, so it is a re-scan). A candidate that now passes is checked.
    */
   private noteRepeat(claim: Claim, d: DetectedClaim, meta: DetectMeta): void {
-    const heard = [claim.quote, ...(claim.repeats ?? []).map((r) => r.quote)];
-    const isNew = !heard.some((q) => sameUtterance(q, d.quote));
+    const { speaker } = meta;
+    const heard = [claim, ...(claim.repeats ?? [])].filter((h) => h.speaker === speaker);
+    const isNew = !heard.some((h) => sameUtterance(h.quote, d.quote));
     if (isNew && (claim.repeats?.length ?? 0) < MAX_REPEATS) {
-      claim.repeats = [...(claim.repeats ?? []), { quote: d.quote, segSeq: meta.segSeq, at: Date.now() }];
+      claim.repeats = [...(claim.repeats ?? []), { quote: d.quote, segSeq: meta.segSeq, at: Date.now(), ...(speaker && { speaker }) }];
     }
     const waiting = this.verifyBacklog.includes(claim);
     if (claim.status === "candidate" && (!waiting || meta.trigger === "button") && this.shouldVerify(d, meta.trigger)) {
@@ -623,24 +774,35 @@ export class Session {
     }
 
     // Nothing detected in the window: ask the detector again, more permissively.
-    const text = this.recentText(windowMs, { includeInterim: true });
-    if (!text.trim()) {
+    // In a call each side is read on its own, so every claim comes out with who said it.
+    this.markEchoes();
+    const said = [...this.tracks.values()]
+      .map((track) => ({ track, text: this.recentText(track, windowMs, { includeInterim: true }) }))
+      .filter(({ text }) => text.trim());
+    if (!said.length) {
       this.send({ type: "focus", claimIds: [], message: "No he oído nada en el último minuto." });
       return;
     }
     const t0 = Date.now();
     try {
       const found = await withDeadline(DETECT_TIMEOUT_MS, this.abort.signal, (signal) =>
-        this.detect({ context: "", fresh: text, forced: true }, signal),
+        Promise.all(said.map(async ({ track, text }) => {
+          const { speaker } = track;
+          const input = speaker ? { context: this.conversation(windowMs, track), speaker } : { context: "" };
+          const claims = await this.detect({ ...input, fresh: text, forced: true }, signal);
+          return claims.map((d) => ({ d, track, text }));
+        })),
       );
       const detectMs = Date.now() - t0;
       const made = found
-        .sort((a, b) => b.score - a.score)
+        .flat()
+        .sort((a, b) => b.d.score - a.d.score)
         .slice(0, 2)
-        .map((d) =>
+        .map(({ d, track, text }) =>
           this.addClaim(d, {
+            speaker: track.speaker,
             trigger: "button",
-            segSeq: this.segments.at(-1)?.seq ?? 0,
+            segSeq: this.lastSegment(track)?.seq ?? 0,
             speculative: false,
             queueMs: 0,
             detectMs,

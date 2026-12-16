@@ -47,6 +47,41 @@ Abre <http://localhost:5173>. Sin micro, abre **Historial** y escribe frases en 
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red
 local, y cualquiera en ella podría gastar tu cuota.
 
+## Modo llamada
+
+Escucha una videollamada sin meter ningún bot en ella. El navegador captura dos sonidos a la vez y cada uno tiene su
+propia transcripción:
+
+- **yo**: tu micrófono.
+- **llamada**: el sonido de lo que compartes (la pestaña, la ventana o la pantalla de la llamada). Si al otro lado hay
+  varias personas, todas cuentan como «llamada».
+
+Así cada afirmación sale con quién la dijo, y el detector lee la conversación por turnos. Los duplicados, el
+presupuesto de comprobaciones y los límites son comunes a los dos. Sin modo llamada, todo funciona como antes.
+
+Al empezar, el navegador pregunta qué quieres compartir. Lo pregunta **cada vez** y solo tras un clic: no se puede
+recordar el permiso. Elige dónde tienes la llamada y **activa la opción de compartir el audio**; sin ella no se oye
+nada. Sigues oyendo la llamada con normalidad.
+
+| Navegador | Qué puede escuchar |
+| --- | --- |
+| Chrome o Edge (109 o posterior) en Windows | Una pestaña, o el sonido de todo el sistema al compartir la pantalla. Sirve para llamadas en la web y en aplicaciones de escritorio. |
+| Chrome o Edge en macOS y Linux | Con seguridad, solo una pestaña: abre la llamada en el navegador. |
+| Firefox, Safari y móviles | No disponible: no dan el audio de lo que se comparte. |
+
+Si compartes todo el sistema, también se transcribe cualquier otro sonido del ordenador (música, vídeos, avisos).
+Compartir solo la pestaña de la llamada es más limpio y más privado.
+
+**Mejor con auriculares.** Sin ellos, el micrófono recoge la voz de la llamada y la misma frase llega dos veces. Si
+casi el mismo texto llega por los dos lados con menos de 8 segundos de diferencia, se atribuye a «llamada» y no cuenta
+como otra afirmación ni como repetición. Ante la duda (frase corta, otra cifra, una negación, una palabra distinta) se
+conserva lo que dijiste. Si repites palabra por palabra una frase de la llamada en esos segundos, se toma por eco.
+
+**Avisa a los participantes.** Antes de empezar, di a todas las personas de la llamada que la estás transcribiendo con
+una herramienta que envía el audio a Google, y para si alguien no está de acuerdo. La aplicación no las avisa y el
+resto no ve ningún bot. Según el país y el contexto puede hacer falta su consentimiento; en el trabajo, consulta
+también las normas de tu empresa.
+
 ## Beta con invitación en Docker y Cloud Run
 
 Con `ACCESS_CODE` vacío, el servidor queda abierto para uso local. Para la beta, define un código largo y aleatorio
@@ -82,6 +117,8 @@ Las pasadas con audio real y su puntuación con Careo están en [eval/careo-repl
 
 - **Transcripción (`gemini-transcribe-live-1`)**: gratis en el nivel gratuito (50.000 tokens/min; 25 tokens/s de
   audio caben de sobra). De pago: unos 0,38 $/hora.
+  El **modo llamada** hace dos transcripciones a la vez, así que cuesta el doble: unos 0,76 $/hora. También gasta el
+  doble de tokens por minuto (unos 3.000) y algo más de detector, que lee a cada hablante por separado.
 - **Detector (Flash-Lite)**: gratis en el nivel gratuito, con límites por minuto. De pago cuesta céntimos por comida.
 - **Google Search grounding**: **no está en el nivel gratuito** para Gemini 3.x. Con facturación activada incluye
   5.000 búsquedas al mes gratis (compartidas entre los modelos Gemini 3+). Después, 14 $ por 1.000 búsquedas, con un
@@ -100,8 +137,8 @@ gratis y la cita se comprueba en la página, pero cubre poco: dirá «sin datos�
 
 - `packages/shared`: tipos y mensajes del WebSocket.
 - `apps/server`: token temporal (`token.ts`), detector (`detector.ts`), verificadores (`verify/`) y sesión
-  (`session.ts`: planificación, duplicados, límites, qué interrumpe).
-- `apps/web`: micro (`public/pcm-worklet.js`, `lib/mic.ts`), transcripción en el navegador con rotación de sesiones
+  (`session.ts`: planificación, duplicados, límites, qué interrumpe; `echo.ts`: eco de la llamada en el micro).
+- `apps/web`: micro (`public/pcm-worklet.js`, `lib/mic.ts`), audio de la llamada (`lib/call-audio.ts`), transcripción en el navegador con rotación de sesiones
   de 10 min (`lib/transcriber.ts`) y UI (`App.tsx`).
 - `eval/`: frases de sobremesa etiquetadas (dato / opinión).
 
@@ -122,5 +159,10 @@ licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 El audio va directo del navegador a Google con un token de un solo uso. La API key se queda en el servidor. La
 transcripción vive en memoria y se pierde al cerrar. No se guarda nada en disco.
+
+En el modo llamada también va a Google el audio de las demás personas (y, si compartes todo el sistema, el de cualquier
+otra aplicación). El navegador obliga a pedir vídeo para dar el audio: la aplicación no lo lee, guarda ni envía. Al
+compartir una pestaña, el vídeo se para en cuanto empieza; con una ventana o una pantalla se deja activo pero en negro,
+porque no está comprobado que el audio siga al pararlo.
 
 La prueba con audio real y la línea base comparable con Careo están en [eval/CAREO.md](eval/CAREO.md).

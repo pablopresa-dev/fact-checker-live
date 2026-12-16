@@ -1,5 +1,5 @@
 import { ThinkingLevel, Type, type Schema } from "@google/genai";
-import type { ClaimKind } from "@fcl/shared";
+import type { ClaimKind, Speaker } from "@fcl/shared";
 import { config } from "./config.ts";
 import { gemini, parseJsonObject } from "./gemini.ts";
 import { demoteHousekeeping, type Housekeeping } from "./housekeeping.ts";
@@ -32,6 +32,8 @@ export interface DetectInput {
   /** Claims already detected, numbered from 1 in the prompt; the detector says which one a repetition repeats. */
   checkedClaims?: string[];
   today?: string;
+  /** Call mode: who says the new text. The context then has one line per turn, starting with "YO:" or "LLAMADA:". */
+  speaker?: Speaker;
 }
 
 const KINDS: ClaimKind[] = ["cifra", "hecho", "cita", "ley", "ciencia", "otro"];
@@ -91,6 +93,13 @@ Si el mismo dato se repite dentro del FRAGMENTO NUEVO, devuélvelo una vez.
 const FORCED_NOTE = `
 MODO BOTÓN: alguien en la mesa ha pulsado "¿Es verdad?" porque duda de algo dicho en el último minuto.
 Devuelve la afirmación falsable (o las dos) que más probablemente haya provocado la duda. Si de verdad solo hay opiniones o frases vagas, devuelve {"claims": []}.`;
+
+const callNote = (speaker: Speaker) => `
+
+MODO LLAMADA. Esto es una videollamada, no una sobremesa. El CONTEXTO lleva una línea por turno y empieza por quién habla: «YO» es la persona que usa la aplicación; «LLAMADA» es el otro lado, donde puede haber varias personas. Todo el FRAGMENTO NUEVO${speaker === "yo" ? " lo dice YO" : " se oye en LLAMADA"}.
+- Usa los turnos para resolver referencias: una respuesta corta («un 10 %») completa la pregunta del otro lado, y «tú» o «usted» suele ser alguien del otro lado.
+- No atribuyas a un lado lo que dijo el otro. Si un lado niega o corrige el dato del otro, es una afirmación nueva: repite = 0.
+- «YO» y «LLAMADA» no son nombres: no los escribas en claim ni en quote.`;
 
 function buildPrompt({ context, fresh, following, today, checkedClaims }: DetectInput): string {
   return `Fecha de hoy: ${today ?? new Date().toISOString().slice(0, 10)} (solo para entender «hoy», «este año» o «el mes pasado»; no la escribas en una afirmación si no se dijo)
@@ -207,7 +216,7 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
     model: config.detectorModel,
     contents: buildPrompt({ ...input, fresh: numbered }),
     config: {
-      systemInstruction: DETECTOR_SYSTEM + SENTENCE_NOTE,
+      systemInstruction: DETECTOR_SYSTEM + SENTENCE_NOTE + (input.speaker ? callNote(input.speaker) : ""),
       responseMimeType: "application/json",
       responseSchema: SENTENCE_SCHEMA,
       temperature: 0,
@@ -250,10 +259,10 @@ export async function detectClaims(input: DetectInput, signal?: AbortSignal): Pr
   // A long final transcript can contain several minutes of speech. Leave room for
   // more independent facts in that response without making another detector call.
   const maxClaims = input.forced ? 2 : Math.min(12, Math.max(6, Math.ceil(input.fresh.length / 330)));
-  const systemInstruction = input.forced
+  const systemInstruction = (input.forced
     ? DETECTOR_SYSTEM + FORCED_NOTE
     : DETECTOR_SYSTEM + `
-Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes si hay más.`;
+Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes si hay más.`) + (input.speaker ? callNote(input.speaker) : "");
   const res = await gemini().models.generateContent({
     model: config.detectorModel,
     contents: buildPrompt(input),
