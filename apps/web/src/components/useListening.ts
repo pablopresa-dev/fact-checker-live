@@ -1,0 +1,277 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Speaker } from "@fcl/shared";
+import { CallAudioError, startCallAudio } from "../lib/call-audio";
+import { startMic, type Mic } from "../lib/mic";
+import { Transcriber } from "../lib/transcriber";
+import { SPEAKER_NAME, type Channel, type ListenStatus, type Place } from "./model";
+
+/** Sound level per channel, outside React: ten updates a second must not redraw the page. */
+export class Levels {
+  private readonly subs = new Set<(channel: Channel, rms: number) => void>();
+
+  push(channel: Channel, rms: number) {
+    for (const fn of this.subs) fn(channel, rms);
+  }
+
+  subscribe(fn: (channel: Channel, rms: number) => void): () => void {
+    this.subs.add(fn);
+    return () => void this.subs.delete(fn);
+  }
+}
+
+interface Options {
+  languageCodes: readonly string[];
+  onText(kind: "final" | "interim", text: string, speaker?: Speaker): void;
+  onError(message: string): void;
+  onAuthError(): void;
+}
+
+type ChannelStatus = Exclude<ListenStatus, "paused">;
+
+const speakerOf = (channel: Channel): Speaker | undefined => (channel === "mesa" ? undefined : channel);
+
+/** What went wrong and what to do about it, in the person's words. */
+function explain(err: unknown, step: "call" | "mic" | Channel): string {
+  if (err instanceof CallAudioError) {
+    if (err.code === "cancelled") return `${err.message} Vuelve a intentarlo y elige la pestaña o la pantalla de la llamada.`;
+    if (err.code === "no_audio") return `${err.message} Vuelve a intentarlo y activa el audio en la ventana de compartir.`;
+    return `${err.message} Usa Chrome o Edge en un ordenador, o escucha «En persona».`;
+  }
+  const detail = err instanceof Error ? err.message : String(err);
+  if (step === "mic") {
+    const name = err instanceof DOMException ? err.name : "";
+    if (name === "NotAllowedError") return "El navegador no tiene permiso para usar el micrófono. Actívalo en el icono junto a la dirección y vuelve a intentarlo.";
+    if (name === "NotFoundError") return "No encuentro ningún micrófono. Conecta uno y vuelve a intentarlo.";
+    if (name === "NotReadableError") return "Otra aplicación está usando el micrófono. Ciérrala o elige otro micrófono y vuelve a intentarlo.";
+    return `No se pudo abrir el micrófono: ${detail}`;
+  }
+  if (step === "call") return `No se pudo escuchar la llamada: ${detail} Vuelve a compartirla.`;
+  const what = step === "mesa" ? "la transcripción" : step === "yo" ? "la transcripción de tu voz" : "la transcripción de la llamada";
+  return `No se pudo empezar ${what}: ${detail} Comprueba la conexión y vuelve a intentarlo.`;
+}
+
+class StepError extends Error {}
+
+/**
+ * The microphone and, in a call, the shared audio. Each voice has its own Transcriber.
+ * Pausing a call closes the microphone and both transcribers but keeps the share open, because
+ * the browser would ask again what to share. Nothing is sent anywhere while paused.
+ */
+export function useListening(options: Options) {
+  const [active, setActive] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [channels, setChannels] = useState<Partial<Record<Channel, ChannelStatus>>>({});
+  const [shareLost, setShareLost] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const [interim, setInterim] = useState<Partial<Record<Channel, string>>>({});
+  const [heardLanguage, setHeardLanguage] = useState<string>();
+  const [levels] = useState(() => new Levels());
+
+  const opt = useRef(options);
+  opt.current = options;
+  const transcribers = useRef(new Map<Channel, Transcriber>());
+  const mic = useRef<Mic>(undefined);
+  const share = useRef<{ stop(): void }>(undefined);
+  const wakeLock = useRef<WakeLockSentinel>(undefined);
+  /** Changes on every start, pause or end, so that whatever was still opening gives up. */
+  const attempt = useRef(0);
+  /** Changes when a session is forgotten: its last sentences must not reach the next one. */
+  const session = useRef(0);
+  const { languageCodes } = options;
+
+  useEffect(() => {
+    for (const t of transcribers.current.values()) t.setLanguageCodes(languageCodes);
+    setHeardLanguage(undefined);
+  }, [languageCodes]);
+
+  const closeChannel = useCallback(
+    (channel: Channel) => {
+      const t = transcribers.current.get(channel);
+      transcribers.current.delete(channel);
+      t?.stop();
+      levels.push(channel, 0);
+      setChannels(({ [channel]: _, ...rest }) => rest);
+      setInterim(({ [channel]: _, ...rest }) => rest);
+    },
+    [levels],
+  );
+
+  const openChannel = useCallback(async (channel: Channel) => {
+    const from = session.current;
+    const speaker = speakerOf(channel);
+    const current = () => transcribers.current.get(channel) === t;
+    const prefix = speaker ? `${SPEAKER_NAME[speaker]}: ` : "";
+    const t: Transcriber = new Transcriber(
+      {
+        onAuthError: () => current() && opt.current.onAuthError(),
+        onInterim: (text) => {
+          if (!current()) return;
+          setInterim((i) => ({ ...i, [channel]: text }));
+          opt.current.onText("interim", text, speaker);
+        },
+        // A transcriber still delivers its last sentence after being stopped.
+        onFinal: (text, languageCode) => {
+          if (from !== session.current) return;
+          opt.current.onText("final", text, speaker);
+          if (!current()) return;
+          setInterim((i) => ({ ...i, [channel]: "" }));
+          if (languageCode) setHeardLanguage(languageCode);
+        },
+        onStatus: (s) => {
+          if (current() && s !== "stopped") setChannels((c) => ({ ...c, [channel]: s }));
+        },
+        onError: (m) => from === session.current && opt.current.onError(prefix + m),
+      },
+      opt.current.languageCodes,
+    );
+    transcribers.current.set(channel, t);
+    try {
+      await t.start();
+    } catch (err) {
+      throw new StepError(explain(err, channel));
+    }
+  }, []);
+
+  const openShare = useCallback(async () => {
+    let ended = false;
+    let handle: { stop(): void } | undefined;
+    try {
+      handle = await startCallAudio(
+        (b64, rms) => {
+          const t = transcribers.current.get("llamada");
+          if (!t) return;
+          t.sendAudio(b64);
+          levels.push("llamada", rms);
+        },
+        () => {
+          ended = true;
+          if (!handle || share.current !== handle) return;
+          share.current = undefined;
+          closeChannel("llamada");
+          setShareLost(true);
+        },
+      );
+    } catch (err) {
+      throw new StepError(explain(err, "call"));
+    }
+    if (ended) throw new StepError("Se dejó de compartir la llamada antes de empezar. Vuelve a compartirla.");
+    return handle;
+  }, [closeChannel, levels]);
+
+  /** Close the microphone and every transcriber. The shared audio is left alone. */
+  const halt = useCallback(() => {
+    attempt.current++;
+    for (const channel of [...transcribers.current.keys()]) closeChannel(channel);
+    mic.current?.stop();
+    mic.current = undefined;
+    void wakeLock.current?.release();
+    wakeLock.current = undefined;
+    setActive(false);
+    setOpening(false);
+  }, [closeChannel]);
+
+  const unshare = useCallback(() => {
+    const s = share.current;
+    share.current = undefined;
+    s?.stop();
+    setShareLost(false);
+  }, []);
+
+  /**
+   * Start or resume. In a call it must run straight from a click in the page, before anything else
+   * is awaited: the browser only lets a page ask what to share right after one.
+   */
+  const listen = useCallback(
+    async (place: Place): Promise<boolean> => {
+      const mine = ++attempt.current;
+      const stale = () => attempt.current !== mine;
+      const hadShare = !!share.current;
+      setFailure(undefined);
+      setActive(true);
+      setOpening(true);
+      try {
+        if (place === "llamada" && !share.current) {
+          const handle = await openShare();
+          if (stale()) return handle.stop(), false;
+          share.current = handle;
+          setShareLost(false);
+        }
+        const micChannel: Channel = place === "llamada" ? "yo" : "mesa";
+        let input: Mic;
+        try {
+          input = await startMic((b64, rms) => {
+            const t = transcribers.current.get(micChannel);
+            if (!t) return;
+            t.sendAudio(b64);
+            levels.push(micChannel, rms);
+          });
+        } catch (err) {
+          throw new StepError(explain(err, "mic"));
+        }
+        if (stale()) return input.stop(), false;
+        mic.current = input;
+        await Promise.all([openChannel(micChannel), ...(share.current && place === "llamada" ? [openChannel("llamada")] : [])]);
+        if (stale()) return false;
+        setOpening(false);
+        const lock = await navigator.wakeLock?.request("screen").catch(() => undefined);
+        if (stale()) void lock?.release();
+        else wakeLock.current = lock;
+        return true;
+      } catch (err) {
+        if (stale()) return false;
+        halt();
+        if (!hadShare) unshare();
+        setFailure(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [halt, levels, openChannel, openShare, unshare],
+  );
+
+  /** The share ended halfway: ask again. The user's own voice is never interrupted. */
+  const reshare = useCallback(async () => {
+    setFailure(undefined);
+    const mine = attempt.current;
+    try {
+      const handle = await openShare();
+      if (attempt.current !== mine) return handle.stop();
+      share.current = handle;
+      setShareLost(false);
+      if (mic.current) await openChannel("llamada");
+    } catch (err) {
+      if (attempt.current !== mine) return;
+      closeChannel("llamada");
+      if (share.current) {
+        unshare();
+        setShareLost(true);
+      }
+      setFailure(err instanceof Error ? err.message : String(err));
+    }
+  }, [closeChannel, openChannel, openShare, unshare]);
+
+  const end = useCallback(() => {
+    halt();
+    unshare();
+    setFailure(undefined);
+  }, [halt, unshare]);
+
+  const forget = useCallback(() => {
+    session.current++;
+    setFailure(undefined);
+  }, []);
+
+  useEffect(() => end, [end]);
+
+  const statuses = Object.values(channels);
+  const status: ListenStatus = !active
+    ? "paused"
+    : opening || statuses.includes("connecting")
+      ? "connecting"
+      : statuses.includes("reconnecting")
+        ? "reconnecting"
+        : "live";
+
+  return { status, channels, shareLost, sharing: () => !!share.current, failure, interim, heardLanguage, levels, listen, pause: halt, reshare, end, forget };
+}
+
+export type Listening = ReturnType<typeof useListening>;
