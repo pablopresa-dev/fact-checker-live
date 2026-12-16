@@ -7,7 +7,8 @@
  * is never matched, so a fact said by the moderator, or mixed into the same intervention, is still checked.
  * Pure functions on the detector's own output: no names, channels or parties are listed here.
  */
-import { normalize, splitSentences, stripAccents } from "./text.ts";
+import type { ClaimKind } from "@fcl/shared";
+import { normalize, numbersIn, splitSentences, stripAccents } from "./text.ts";
 
 export type Housekeeping = "presentacion" | "emision" | "horario" | "tiempo";
 
@@ -85,6 +86,24 @@ export function housekeepingKind(claim: string, quote: string, sentence = ""): H
   if (STAGING.test(q) && EVENT_DEIXIS.test(q)) return "emision";
   if (PARTICIPANTS.test(both) && (NIGHT.test(both) || EVENT_DEIXIS.test(q))) return "emision";
   return undefined;
+}
+
+/** Accusations, misconduct and disputed credentials: whoever is named has something to lose. */
+const ACCUSATION = /\b(?:acus\w*|denunci\w*|corrup\w*|fraud\w*|defraud\w*|rob(?:o|a|an|ar|aron|ado|ando)|menti\w*|mient\w*|falsific\w*|fals[oa]s?|estaf\w*|sobor\w*|comision\w*|malvers\w*|prevaric\w*|delit\w*|delincuen\w*|crim\w*|abus\w*|agre(?:d|s)\w*|maltrat\w*|viola\w*|traicion\w*|plagi\w*|copi(?:o|ado|aron)|drog\w*|narco\w*|terroris\w*|amenaz\w*|insult\w*|espi(?:o|aron|aba|ado|onaje)|ilegal\w*|carcel|preso\w*|prision|expuls\w*|despid\w*|ocult\w*|enchuf\w*|titulo\w*|master|doctorad\w*|tesis|curriculum)\b/;
+/** Records, comparisons, absolutes and cause and effect: where the surprising facts are. */
+const STRIKING = /\b(?:mas|menos|mayor(?:es)?|menor(?:es)?|mejor(?:es)?|peor(?:es)?|primer\w*|ultim[oa]s?|unic[oa]s?|record|doble|triple|mitad|nunca|jamas|nadie|ningun\w*|siempre|tod[oa]s|prohib\w*|obligator\w*|caus(?:a|an|o|aron)|provoc\w*|cura|curan|previen\w*|vacun\w*|cancer)\b/;
+
+/**
+ * Whether a claim must be checked even if the detector finds it obvious or biographical filler: figures, laws, quotes,
+ * accusations and anything surprising. A wrong "nobody cares" hides a false fact, so the filter only acts when neither
+ * what was said nor its rewrite has any of these.
+ */
+export function alwaysWorthChecking(claim: string, quote: string, kind: ClaimKind): boolean {
+  if (kind === "cifra" || kind === "ley" || kind === "cita") return true;
+  return [claim, quote].some((s) => {
+    const text = normalize(s);
+    return numbersIn(s).length > 0 || MATERIAL.test(text) || ACCUSATION.test(text) || STRIKING.test(text);
+  });
 }
 
 interface Scored {

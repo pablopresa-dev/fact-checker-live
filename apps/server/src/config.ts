@@ -13,6 +13,14 @@ function str(name: string, fallback: string): string {
   return v === undefined || v === "" ? fallback : v;
 }
 
+function flag(name: string, fallback: boolean): boolean {
+  const v = str(name, "").trim().toLowerCase();
+  if (!v) return fallback;
+  if (["1", "true", "on", "yes", "si"].includes(v)) return true;
+  if (["0", "false", "off", "no"].includes(v)) return false;
+  throw new Error(`${name} must be on or off, got "${v}"`);
+}
+
 export const config = {
   apiKey: process.env.GEMINI_API_KEY ?? "",
   accessCode: str("ACCESS_CODE", "").trim(),
@@ -61,6 +69,8 @@ export const config = {
   detectThreshold: num("DETECT_THRESHOLD", 0.55),
   /** Detector score used when the button is pressed (more permissive). */
   buttonThreshold: num("BUTTON_THRESHOLD", 0.35),
+  /** Obvious facts and biographical filler wait as candidates instead of spending an automatic check. */
+  interestFilter: flag("INTEREST_FILTER", true),
   /** Long-run rate of automatic checks. Each one is a paid Google Search grounding call. */
   maxVerifyPerMin: num("MAX_VERIFY_PER_MIN", 6),
   /** Checks a quiet stretch can save up for a burst. The rate stays MAX_VERIFY_PER_MIN over any long stretch. */

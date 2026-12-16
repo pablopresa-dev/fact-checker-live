@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Claim, ClientMsg, Mode, ServerMsg, Speaker } from "@fcl/shared";
+import type { Claim, ClaimHold, ClientMsg, Mode, ServerMsg, SessionBrief, Speaker } from "@fcl/shared";
+import { cleanBrief, guessedParticipant } from "./brief.ts";
 import { config, publicConfig } from "./config.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
@@ -10,6 +11,7 @@ import {
   correctedQuote,
   couldBeSameClaim,
   coveringClaim,
+  isNearRepeat,
   isSameClaim,
   normalize,
   oppositeQuotes,
@@ -104,6 +106,14 @@ const MAX_SEGMENTS = 400;
 /** Claims listed to the detector so it can say which one a sentence repeats. */
 const LISTED_CLAIMS = 25;
 const MAX_REPEATS = 5;
+/** An idea in other words is the same card only this soon after it was last said. */
+const NEAR_REPEAT_MS = 30_000;
+
+const HOLD_NOTE: Record<ClaimHold, string> = {
+  obviedad: "Parece algo que nadie pone en duda: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
+  biografia: "Parece un dato biográfico de relleno: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
+  identidad: "No está claro de quién se habla, y sin eso no se puede comprobar bien. Pulsa Comprobar si quieres intentarlo.",
+};
 
 class Timeout extends Error {
   override name = "TimeoutError";
@@ -139,6 +149,8 @@ export class Session {
   private segments: Segment[] = [];
   private tracks = new Map<Speaker | undefined, Track>();
   private echo = new EchoFilter();
+  /** What the user wrote about this conversation. Only here, and gone with a reset. */
+  private brief?: SessionBrief;
   /** Claims first heard as an echo. Their words are the call's, whatever the microphone made of them. */
   private readonly echoed = new WeakSet<Claim>();
   private detecting = false;
@@ -175,11 +187,16 @@ export class Session {
   /** Calls the detector with the session's date and takes out a date the model wrote into a claim but nobody said. */
   private async detect(input: DetectInput, signal: AbortSignal): Promise<DetectedClaim[]> {
     const today = this.today();
-    const found = await this.deps.detect({ ...input, today }, signal);
+    const { brief } = this;
+    const found = await this.deps.detect({ ...input, today, ...(brief && { brief }) }, signal);
     const heard = [input.context, input.fresh, input.following].filter(Boolean).join(" ");
     return found.map((d) => {
       const claim = stripInjectedDate(d.claim, `${heard} ${d.quote}`, today);
-      return claim === d.claim ? d : { ...d, claim };
+      // Somebody introduced at the start can be named later, so the whole conversation counts as heard.
+      const everything = () => [heard, d.quote, ...this.segments.map((s) => s.text)].join(" ");
+      const guessed = brief && guessedParticipant(claim, everything(), brief, input.speaker);
+      if (claim === d.claim && !guessed) return d;
+      return { ...d, claim, ...(guessed && { hold: "identidad" as const }) };
     });
   }
 
@@ -203,8 +220,14 @@ export class Session {
       case "check_claim":
         this.checkClaim(msg.claimId);
         return;
+      case "set_brief":
+        this.brief = cleanBrief(msg.brief);
+        this.send({ type: "brief", brief: this.brief ?? null });
+        return;
       case "reset":
         this.segments = [];
+        if (this.brief) this.send({ type: "brief", brief: null });
+        this.brief = undefined;
         for (const t of this.tracks.values()) clearTimeout(t.interimTimer);
         // A detector call still running belongs to a track that is no longer here: its answer is dropped.
         this.tracks.clear();
@@ -538,13 +561,20 @@ export class Session {
       if (c.speaker === speaker && (echoed || this.echoed.has(c)) && sameEchoedClaim(c, d)) return true;
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
       const compare = c === hint ? couldBeSameClaim : isSameClaim;
-      return compare(c.claim, d.claim, sameQuote);
+      if (compare(c.claim, d.claim, sameQuote)) return true;
+      const lastSaid = c.repeats?.at(-1)?.at ?? c.createdAt;
+      return now - lastSaid <= NEAR_REPEAT_MS && isNearRepeat(c.claim, d.claim);
     };
     const dup = hint && recent.includes(hint) && matches(hint) ? hint : recent.find(matches);
     // An identical rewrite rejected for an opposite quote cannot qualify as a partial match.
     const covering = dup ?? (meta.trigger === "button" ? undefined :
       coveringClaim(d.claim, d.quote, recent.filter((c) => normalize(c.claim) !== claimText)));
     if (covering) {
+      // The card was waiting because of its wording ("votó en contra…", nobody knew who): check the one that can be checked.
+      if (covering === dup && covering.hold && this.shouldVerify(d, meta.trigger)) {
+        Object.assign(covering, { claim: d.claim, quote: d.quote, kind: d.kind, about: d.about });
+        this.verificationContext.set(covering, evidenceContext);
+      }
       this.noteRepeat(covering, d, { ...meta, speaker });
       return covering;
     }
@@ -556,6 +586,7 @@ export class Session {
       score: d.score,
       kind: d.kind,
       ...(speaker && { speaker }),
+      ...(d.about && { about: d.about }),
       status: "candidate",
       sources: [],
       trigger: meta.trigger,
@@ -571,8 +602,10 @@ export class Session {
 
     if (this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
     else {
+      if (d.hold) claim.hold = d.hold;
       claim.note ??= this.mode === "manual"
         ? "Modo manual: pulsa Comprobar para verificarla."
+        : d.hold ? HOLD_NOTE[d.hold]
         : d.housekeeping
           ? "Parece organización del programa; pulsa Comprobar si quieres verificarla."
           : "Confianza media: en reserva para ahorrar cuota. Pulsa Comprobar si quieres verificarla.";
@@ -583,6 +616,7 @@ export class Session {
 
   private shouldVerify(d: DetectedClaim, trigger: Claim["trigger"]): boolean {
     if (trigger === "button") return true;
+    if (d.hold) return false;
     const threshold = d.kind === "cifra" || d.kind === "ley" ? config.buttonThreshold : config.detectThreshold;
     return d.score >= threshold && this.mode !== "manual";
   }
@@ -610,6 +644,7 @@ export class Session {
   // ---------------------------------------------------------------- verification
 
   private enqueueVerify(claim: Claim): void {
+    claim.hold = undefined;
     if (claim.trigger === "button") {
       // Someone is waiting for it: no budget applies.
       this.verifyBacklog = this.verifyBacklog.filter((c) => c !== claim);
