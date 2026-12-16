@@ -14,6 +14,9 @@ export type ClaimStatus = "candidate" | "checking" | "done" | "skipped" | "error
 
 export type ClaimKind = "cifra" | "hecho" | "cita" | "ley" | "ciencia" | "otro";
 
+/** Who is talking in call mode. Without a speaker, the session is in person. */
+export type Speaker = "yo" | "llamada";
+
 export type SourceLean = "oficial" | "izquierda" | "centro" | "derecha" | "local" | "especializado" | "otro";
 
 export interface Source {
@@ -66,7 +69,8 @@ export interface Claim {
   createdAt: number;
   note?: string;
   /** Later times the same claim was said in other words. They share this card and are not checked again. */
-  repeats?: { quote: string; segSeq: number; at: number }[];
+  repeats?: { quote: string; segSeq: number; at: number; speaker?: Speaker }[];
+  speaker?: Speaker;
 }
 
 /** The search behind a verdict: Gemini with Google Search, Wikipedia, or a Responses-API model with web search. */
@@ -86,7 +90,7 @@ export type ClientMsg =
   | { type: "hello"; mode: Mode }
   | { type: "set_mode"; mode: Mode }
   /** kind=final: append a finalized segment. kind=interim: current partial hypothesis (replaces the previous one). */
-  | { type: "transcript"; kind: "final" | "interim"; text: string; seq: number }
+  | { type: "transcript"; kind: "final" | "interim"; text: string; seq: number; speaker?: Speaker }
   /** Typed text, handled exactly like a final transcript segment (for testing without a mic). */
   | { type: "text_input"; text: string; seq: number }
   /** The "¿Es verdad?" button: check what was said in the last windowMs. */
