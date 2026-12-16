@@ -76,8 +76,10 @@ Van en `apps/server/.env` y todos estos vienen apagados:
 
 `VERIFY_TIMINGS` viene encendido: escribe en el registro del servidor cuánto tarda cada tramo, sin nada de lo que se dijo.
 
-Cuando gana el carril rápido, el de siempre sigue. Si coincide, añade la explicación y sus fuentes. Si no coincide, o no
-encuentra datos, el veredicto no cambia, pero la tarjeta avisa: «Una segunda comprobación no coincide». Quitar la tarjeta
+Gane quien gane, el otro carril sigue hasta acabar (el rápido, como mucho hasta su límite) y el veredicto ya no cambia.
+Si llega a otro veredicto con fuentes, la tarjeta avisa: «Una segunda comprobación no coincide». Si coincide y había
+ganado el rápido, el de siempre añade la explicación y sus fuentes. No encontrar datos no cuenta como coincidir ni como
+discrepar: si el veredicto era del rápido, la tarjeta dice que el otro ni lo confirma ni lo desmiente. Quitar la tarjeta
 o empezar otra sesión corta los dos. Cada comprobación hace así dos búsquedas de Google, aunque cuenta como una en los
 límites de la sesión.
 
@@ -95,7 +97,7 @@ Cada tarjeta comprobada deja una línea `[claim]` en el registro, en milisegundo
 | `detectMs` | Detección. |
 | `waitMs` | De la detección al inicio de la comprobación. |
 | `verifyMs` | Del inicio de la comprobación al primer veredicto. `lane` dice qué carril ganó. |
-| `completeMs` | Del inicio de la comprobación al final de los dos carriles. `agreed` dice si coinciden. |
+| `completeMs` | Del inicio de la comprobación al final de los dos carriles. `agreed` dice si coinciden; falta si solo uno llegó a un veredicto. |
 | `totalMs` | Del texto de la frase al primer veredicto. |
 
 Con `?debug=1`, la web enseña las medias.

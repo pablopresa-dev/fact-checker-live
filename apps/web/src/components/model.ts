@@ -1,4 +1,4 @@
-import type { Claim, Label, Mode, Speaker } from "@fcl/shared";
+import type { Claim, Label, Mode, Speaker, Unconfirmed } from "@fcl/shared";
 
 /** Where the conversation happens. In a call there are two separate voices: the user and the rest. */
 export type Place = "persona" | "llamada";
@@ -46,6 +46,12 @@ export const LABEL_ICON: Record<Label, string> = {
 };
 
 export const SPEAKER_NAME: Record<Speaker, string> = { yo: "Tú", llamada: "La llamada" };
+
+/** A fast verdict that stands alone. Finding nothing is neither agreeing nor disagreeing. */
+export const UNCONFIRMED_TEXT: Record<Unconfirmed, string> = {
+  no_data: "La segunda comprobación no encontró datos suficientes: ni lo confirma ni lo desmiente.",
+  failed: "La segunda comprobación no pudo terminar: este veredicto es solo de la rápida.",
+};
 
 /** Claims the final transcript corrected were never really said: they are noise for the person. */
 export const isUseful = (c: Claim) => c.status !== "skipped";

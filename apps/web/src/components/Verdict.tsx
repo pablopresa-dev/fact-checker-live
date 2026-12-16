@@ -1,5 +1,5 @@
 import { LABEL_TEXT, type Claim, type VerdictFrom } from "@fcl/shared";
-import { LABEL_ICON, SPEAKER_NAME, factOf, labelOf, pendingText } from "./model";
+import { LABEL_ICON, SPEAKER_NAME, UNCONFIRMED_TEXT, factOf, labelOf, pendingText } from "./model";
 import { SourcesList, SpectrumBar } from "./Sources";
 
 const time = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
@@ -53,6 +53,7 @@ function MoreChecks({ claim: c, canDeepen, onDeepen }: Pick<Props, "claim" | "ca
           <span className="spinner sm" aria-hidden="true" /> Segunda comprobación en marcha…
         </p>
       ) : null}
+      {c.unconfirmed ? <p className="small">{UNCONFIRMED_TEXT[c.unconfirmed]}</p> : null}
       {c.second ? (
         <section className="second" aria-label="Segunda comprobación">
           <Disagreement claim={c} />

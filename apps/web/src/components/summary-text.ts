@@ -1,5 +1,5 @@
 import { LABEL_TEXT, type Claim } from "@fcl/shared";
-import { LABELS, SPEAKER_NAME, factOf, labelOf, plural, type Place } from "./model";
+import { LABELS, SPEAKER_NAME, UNCONFIRMED_TEXT, factOf, labelOf, plural, type Place } from "./model";
 
 export const COUNT_WORDS = {
   contradicho: ["falso", "falsos"],
@@ -36,6 +36,7 @@ export function summaryText(claims: Claim[], place: Place, now = new Date()): st
       `«${c.claim}»`,
       factOf(c),
       ...c.sources.map((s) => `- ${s.title}: ${s.url}`),
+      c.unconfirmed && UNCONFIRMED_TEXT[c.unconfirmed],
       ...(c.second
         ? [
             `Una segunda comprobación no coincide: ${LABEL_TEXT[c.second.label].toUpperCase()}. ${c.second.summary}`,

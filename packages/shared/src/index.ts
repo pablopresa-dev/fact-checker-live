@@ -68,13 +68,16 @@ export interface StageTimings {
 /** Who gave a verdict when it was not the usual check of the engine in `verifier`. */
 export type VerdictFrom = "cache" | "factcheck" | "fast" | "deep";
 
-/** The usual check, when it ended behind a fast verdict and does not agree with it. */
+/** The check that ended second, when it also reached a verdict with links and it is another one. Never "sin_datos". */
 export interface SecondCheck {
   label: Label;
   summary: string;
   explanation?: string;
   sources: Source[];
 }
+
+/** Why a fast verdict stands alone: the usual check failed, or found nothing, which neither confirms nor denies it. */
+export type Unconfirmed = "failed" | "no_data";
 
 /** «Profundizar»: a check that reads whole pages, only when a person asks for it. */
 export interface DeepCheck {
@@ -117,10 +120,11 @@ export interface Claim {
   related?: Source[];
   /** The sources do not settle it: reading whole pages could. */
   doubtful?: boolean;
-  /** The verdict is the fast lane's and the usual check has not ended yet. */
+  /** There is a verdict and the other lane, usual or fast, has not ended yet. */
   completing?: boolean;
-  /** The usual check disagrees with the verdict shown. The card must say so. */
+  /** The other lane disagrees with the verdict shown. The card must say so. */
   second?: SecondCheck;
+  unconfirmed?: Unconfirmed;
   deep?: DeepCheck;
   trigger: "auto" | "button";
   /** True when the UI should interrupt (big card + vibration). */

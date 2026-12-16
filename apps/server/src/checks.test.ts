@@ -16,7 +16,7 @@ const DEEP: DeepResult = { label: "contradicho", summary: "A fondo.", explanatio
 
 interface Check {
   signal: AbortSignal;
-  fast(r: VerifyOutcome): void;
+  first(r: VerifyOutcome): void;
   end(r: VerifyOutcome): void;
   fail(err: Error): void;
 }
@@ -35,7 +35,7 @@ function harness(t: TestContext, mode: Mode = "auto") {
     {
       detect: async ({ fresh }) => [{ quote: fresh, claim: fresh, kind: "cifra", score: 0.9 }],
       verify: (_, signal, options: VerifyOptions = {}) =>
-        new Promise((end, fail) => checks.push({ signal: signal!, fast: (r) => options.onFast!(r), end, fail })),
+        new Promise((end, fail) => checks.push({ signal: signal!, first: (r) => options.onFirst!(r), end, fail })),
       verifyDeep: (_, signal) => new Promise((end, fail) => deeps.push({ signal: signal!, end, fail })),
     },
     { onTimes: (x) => times.push(x) },
@@ -57,13 +57,13 @@ function harness(t: TestContext, mode: Mode = "auto") {
 test("the card shows the fast verdict at once and is completed later; it counts as one check", async (t) => {
   const h = harness(t);
   await h.say();
-  h.checks[0]!.fast(FAST);
+  h.checks[0]!.first(FAST);
   assert.equal(h.card().status, "done");
   assert.equal(h.card().from, "fast");
   assert.equal(h.card().completing, true);
   assert.equal(h.card().surface, true);
   const cards = h.sent.length;
-  h.checks[0]!.end({ ...FAST, explanation: "Coincide." });
+  h.checks[0]!.end({ ...FAST, explanation: "Coincide.", agreed: true });
   await tick();
   assert.equal(h.sent.length, cards + 1);
   assert.equal(h.card().completing, undefined);
@@ -80,7 +80,7 @@ test("with both lanes one automatic check spends one from the session's cap", as
   const h = harness(t);
   withConfig(t, { maxVerifyPerSession: 2, verifyDeep: true });
   await h.say();
-  h.checks[0]!.fast(FAST);
+  h.checks[0]!.first(FAST);
   h.checks[0]!.end(FAST);
   await h.say("La deuda pública bajó al 101 por ciento del PIB.", 2);
   assert.equal(h.checks.length, 2);
@@ -107,9 +107,9 @@ test("what a person asks for does not slow down the automatic checks", async (t)
 test("a second check that disagrees is always on the card, and in radar it interrupts", async (t) => {
   const h = harness(t, "radar");
   await h.say();
-  h.checks[0]!.fast(FAST);
+  h.checks[0]!.first(FAST);
   assert.equal(h.card().surface, false, "a confirmed fact does not interrupt");
-  h.checks[0]!.end({ ...FAST, doubtful: true, second: { label: "contradicho", summary: "Otro dato.", sources: src("ine.es") } });
+  h.checks[0]!.end({ ...FAST, doubtful: true, agreed: false, second: { label: "contradicho", summary: "Otro dato.", sources: src("ine.es") } });
   await tick();
   assert.equal(h.card().label, "respaldado");
   assert.equal(h.card().second?.label, "contradicho");
@@ -117,16 +117,68 @@ test("a second check that disagrees is always on the card, and in radar it inter
   assert.equal(h.times[0]!.agreed, false);
 });
 
+const USUAL: VerifyOutcome = { label: "respaldado", summary: "El de siempre.", explanation: "Por esto.", sources: src("ine.es"), verifier: "google" };
+
+test("a usual verdict is shown at once and the fast one that disagrees later is added to the same card", async (t) => {
+  const h = harness(t, "radar");
+  await h.say();
+  h.checks[0]!.first(USUAL);
+  const { id } = h.card();
+  assert.equal(h.card().status, "done");
+  assert.equal(h.card().explanation, "Por esto.");
+  assert.equal(h.card().completing, true);
+  assert.equal(h.card().surface, false);
+  h.checks[0]!.end({ ...USUAL, agreed: false, second: { label: "contradicho", summary: "Rápido.", sources: src("epdata.es") } });
+  await tick();
+  assert.equal(h.card().id, id);
+  assert.equal(h.card().label, "respaldado");
+  assert.equal(h.card().explanation, "Por esto.");
+  assert.deepEqual(h.card().sources.map((s) => s.title), ["ine.es"]);
+  assert.equal(h.card().second?.label, "contradicho");
+  assert.equal(h.card().completing, undefined);
+  assert.equal(h.card().surface, true);
+  assert.equal(h.times[0]!.lane, "usual");
+  assert.equal(h.times[0]!.agreed, false);
+});
+
+test("waiting for the fast lane behind the usual check does not delay the next claims", async (t) => {
+  const h = harness(t);
+  const topics = ["paro", "deuda", "inflación", "vivienda", "pensión", "turismo"];
+  for (const [i, x] of topics.entries()) await h.say(`El dato de ${x} fue de ${20 + i * 7} en 2023.`, i + 1);
+  assert.equal(h.checks.length, 5, "all the slots are taken");
+  h.checks[0]!.first(USUAL);
+  assert.equal(h.checks.length, 6);
+  h.checks[0]!.end(USUAL);
+  await h.say("El dato de empleo fue de 81 en 2023.", 7);
+  assert.equal(h.checks.length, 6, "the slot is given back only once");
+});
+
+test("behind the usual verdict too, taking the card away or a reset stops the fast lane", async (t) => {
+  for (const stop of ["dismiss", "reset"] as const) {
+    const h = harness(t);
+    await h.say();
+    h.checks[0]!.first(USUAL);
+    if (stop === "dismiss") h.dismiss();
+    else h.session.handle({ type: "reset" });
+    assert.equal(h.checks[0]!.signal.aborted, true);
+    const sent = h.sent.length;
+    h.checks[0]!.end({ ...USUAL, second: { label: "contradicho", summary: "Rápido.", sources: src("epdata.es") } });
+    await tick();
+    assert.equal(h.sent.length, sent);
+    if (stop === "dismiss") assert.equal(h.card().label, "respaldado");
+  }
+});
+
 test("if the second check fails the fast verdict stays and the card says it is alone", async (t) => {
   const h = harness(t);
   await h.say();
-  h.checks[0]!.fast(FAST);
+  h.checks[0]!.first(FAST);
   h.checks[0]!.fail(new Error("se cayó"));
   await tick();
   assert.equal(h.card().status, "done");
   assert.equal(h.card().label, "respaldado");
   assert.equal(h.card().completing, undefined);
-  assert.match(h.card().note!, /segunda comprobación no pudo terminar/);
+  assert.equal(h.card().unconfirmed, "failed");
   assert.equal(h.times[0]!.agreed, undefined);
 });
 
@@ -135,12 +187,12 @@ test("a reset or closing stops the check, and nothing of it arrives later", asyn
     for (const early of [false, true]) {
       const h = harness(t);
       await h.say();
-      if (early) h.checks[0]!.fast(FAST);
+      if (early) h.checks[0]!.first(FAST);
       const sent = h.sent.length;
       if (stop === "reset") h.session.handle({ type: "reset" });
       else h.session.close();
       assert.equal(h.checks[0]!.signal.aborted, true);
-      if (!early) h.checks[0]!.fast(FAST);
+      if (!early) h.checks[0]!.first(FAST);
       h.checks[0]!.end(FAST);
       await tick();
       assert.equal(h.sent.length, sent);
@@ -156,13 +208,13 @@ test("taking the card away stops both lanes; the same words do not bring it back
   assert.equal(h.card().status, "candidate");
   assert.equal(h.card().surface, false);
   assert.match(h.card().note!, /Pulsa Comprobar/);
-  h.checks[0]!.fast(FAST);
+  h.checks[0]!.first(FAST);
   assert.equal(h.card().status, "candidate");
   await h.say(SAID, 2);
   assert.equal(h.checks.length, 1);
   h.session.handle({ type: "check_claim", claimId: h.card().id });
   assert.equal(h.checks.length, 2);
-  h.checks[1]!.fast(FAST);
+  h.checks[1]!.first(FAST);
   h.dismiss();
   assert.equal(h.checks[1]!.signal.aborted, true);
   assert.equal(h.card().label, "respaldado", "a verdict already given stays in the history");
@@ -185,7 +237,7 @@ test("«Profundizar» replaces the verdict only when it reads something better, 
   await h.say();
   h.deepen();
   assert.equal(h.deeps.length, 0, "there is no verdict yet");
-  h.checks[0]!.fast(FAST);
+  h.checks[0]!.first(FAST);
   h.deepen();
   assert.equal(h.deeps.length, 0, "the second check is still running");
   h.checks[0]!.end({ ...FAST, second: { label: "en_parte", summary: "Casi.", sources: src("elpais.com") }, related: src("newtral.es") });
@@ -265,7 +317,7 @@ test("the times follow the sentence from the audio to the verdict and hold no te
     detect: ({ fresh }) => new Promise((ok) => {
       found = () => ok([{ quote: SAID, claim: fresh, kind: "cifra", score: 0.9 }]);
     }),
-    verify: (_, __, o) => new Promise((end) => (check = { fast: o!.onFast!, end })),
+    verify: (_, __, o) => new Promise((end) => (check = { fast: o!.onFirst!, end })),
   }, { onTimes: (x) => times.push(x) });
   t.after(() => session.close());
   session.handle({ type: "hello", mode: "auto" });
@@ -282,7 +334,7 @@ test("the times follow the sentence from the audio to the verdict and hold no te
   t.mock.timers.tick(2_500);
   check!.fast(FAST);
   t.mock.timers.tick(3_000);
-  check!.end(FAST);
+  check!.end({ ...FAST, agreed: true });
   await flush();
   const { id, ...rest } = times[0]!;
   assert.ok(id);

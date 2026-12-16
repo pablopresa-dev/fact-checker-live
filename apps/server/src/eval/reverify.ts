@@ -63,10 +63,10 @@ async function worker(): Promise<void> {
     const t0 = Date.now();
     let firstMs: number | undefined;
     try {
-      const r = await verify({ claim: c.claim, quote: c.quote, context, today }, undefined, { onFast: () => (firstMs = Date.now() - t0) });
+      const r = await verify({ claim: c.claim, quote: c.quote, context, today }, undefined, { onFirst: () => (firstMs = Date.now() - t0) });
       firstMs ??= Date.now() - t0;
       results.set(c.id, {
-        label: r.label, summary: r.summary, explanation: r.explanation, sources: r.sources, note: r.note, from: r.from, second: r.second,
+        label: r.label, summary: r.summary, explanation: r.explanation, sources: r.sources, note: r.note, from: r.from, second: r.second, unconfirmed: r.unconfirmed,
       });
       console.log(`${c.label} -> ${r.label}${r.second ? ` (la otra: ${r.second.label})` : ""}  ${(firstMs / 1000).toFixed(1)} s  ${c.claim.slice(0, 90)}`);
     } catch (err) {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings } from "@fcl/shared";
+import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, VerdictLane } from "@fcl/shared";
 import { cleanBrief, guessedParticipant } from "./brief.ts";
 import { config, publicConfig } from "./config.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
@@ -107,7 +107,7 @@ export interface ClaimTimes extends StageTimings {
   label?: Label;
   trigger: Claim["trigger"];
   speculative: boolean;
-  /** Both lanes ended and they agreed or not. Missing with a single verdict. */
+  /** Whether both lanes reached the same verdict. Missing when only one reached any. */
   agreed?: boolean;
 }
 
@@ -140,12 +140,11 @@ const MAX_REPEATS = 5;
 /** An idea in other words is the same card only this soon after it was last said. */
 const NEAR_REPEAT_MS = 30_000;
 
-const UNCONFIRMED_NOTE = "La segunda comprobación no pudo terminar: el veredicto es solo de la comprobación rápida.";
-
 /** Everything a verdict leaves on a claim. */
 const NO_VERDICT = {
   label: undefined, summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined, sources: [],
-  from: undefined, related: undefined, doubtful: undefined, completing: undefined, second: undefined, deep: undefined,
+  from: undefined, related: undefined, doubtful: undefined, completing: undefined, second: undefined,
+  unconfirmed: undefined, deep: undefined,
 } satisfies Partial<Claim>;
 
 const HOLD_NOTE: Record<ClaimHold, string> = {
@@ -153,6 +152,11 @@ const HOLD_NOTE: Record<ClaimHold, string> = {
   biografia: "Parece un dato biográfico de relleno: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
   identidad: "No está claro de quién se habla, y sin eso no se puede comprobar bien. Pulsa Comprobar si quieres intentarlo.",
 };
+
+/** The lane a first verdict came from. */
+function laneOf({ from }: VerifyOutcome): VerdictLane {
+  return from === "fast" || from === "cache" || from === "factcheck" ? from : "usual";
+}
 
 class Timeout extends Error {
   override name = "TimeoutError";
@@ -834,53 +838,60 @@ export class Session {
     while (!this.closed && this.verifying < MAX_PARALLEL_VERIFY && this.verifyQueue.length) {
       const claim = this.verifyQueue.shift()!;
       this.verifying++;
-      void this.runVerify(claim).finally(() => {
+      let held = true;
+      const release = () => {
+        if (!held) return;
+        held = false;
         this.verifying--;
         this.pumpVerify();
-      });
+      };
+      void this.runVerify(claim, release).finally(release);
     }
   }
 
-  private async runVerify(claim: Claim): Promise<void> {
+  /** `release` frees the slot. The fast lane ending behind the usual check must not keep other claims waiting. */
+  private async runVerify(claim: Claim, release: () => void): Promise<void> {
     const ctl = this.beginCheck(claim);
     const { timings } = claim;
     const t0 = Date.now();
     timings.waitMs = Math.max(0, t0 - (this.readyAt.get(claim) ?? t0));
     const stale = () => this.closed || ctl.signal.aborted || this.claims.get(claim.id) !== claim;
-    const firstVerdict = () => {
+    const firstVerdict = (lane?: VerdictLane) => {
       const now = Date.now();
+      if (lane) timings.lane = lane;
       timings.verifyMs = now - t0;
       const heard = this.heardAt.get(claim);
       if (heard !== undefined) timings.totalMs = now - heard;
     };
     const show = (r: VerifyOutcome) => {
-      const { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second } = r;
-      Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second });
+      const { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second, unconfirmed } = r;
+      Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second, unconfirmed });
       claim.status = "done";
+      if (r.switchedReason && !switched) this.send({ type: "notice", level: "warn", text: r.switchedReason });
+      switched ||= !!r.switchedReason;
     };
-    const onFast = (r: VerifyOutcome) => {
+    const onFirst = (r: VerifyOutcome) => {
       if (stale()) return;
       show(r);
       claim.completing = true;
-      firstVerdict();
-      timings.lane = "fast";
+      firstVerdict(laneOf(r));
       claim.surface = this.surfaceWhenDone(claim);
       this.emit(claim);
+      if (r.from !== "fast") release();
     };
+    let switched = false;
+    let agreed: boolean | undefined;
     try {
       const input = this.verifyInput(claim);
-      const r = await withDeadline(VERIFY_TIMEOUT_MS, ctl.signal, (signal) => this.deps.verify(input, signal, { onFast }));
+      const r = await withDeadline(VERIFY_TIMEOUT_MS, ctl.signal, (signal) => this.deps.verify(input, signal, { onFirst }));
       if (stale()) return;
-      if (!claim.completing) {
-        firstVerdict();
-        timings.lane = r.from === "cache" || r.from === "factcheck" || r.from === "fast" ? r.from : "usual";
-      }
+      if (!claim.completing) firstVerdict(laneOf(r));
       show(r);
-      if (r.unconfirmed) claim.note = UNCONFIRMED_NOTE;
-      if (r.switchedReason) this.send({ type: "notice", level: "warn", text: r.switchedReason });
+      agreed = r.agreed;
     } catch (err) {
       if (stale()) return;
-      if (claim.completing) claim.note = UNCONFIRMED_NOTE;
+      // With the usual check's verdict on the card, the fast lane failing changes nothing.
+      if (claim.completing) claim.unconfirmed = claim.from === "fast" ? "failed" : undefined;
       else {
         firstVerdict();
         claim.status = "error";
@@ -891,14 +902,13 @@ export class Session {
     } finally {
       if (this.checks.get(claim) === ctl) this.checks.delete(claim);
     }
-    const twoLanes = claim.completing && claim.note !== UNCONFIRMED_NOTE;
     if (claim.completing) timings.completeMs = Date.now() - t0;
     claim.completing = undefined;
     claim.surface = this.surfaceWhenDone(claim);
     this.emit(claim);
     this.options.onTimes?.({
       id: claim.id, status: claim.status === "error" ? "error" : "done", label: claim.label, trigger: claim.trigger,
-      speculative: claim.speculative, ...timings, ...(twoLanes && { agreed: !claim.second }),
+      speculative: claim.speculative, ...timings, ...(agreed !== undefined && { agreed }),
     });
   }
 
@@ -934,7 +944,7 @@ export class Session {
       if (preferDeep(first, deep) === deep) {
         const before = [first.label, ...(claim.second ? [claim.second.label] : [])];
         const { label, summary, explanation, consensus, sources, verifier, doubtful, note } = deep;
-        Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, doubtful, note, from: "deep", second: undefined });
+        Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, doubtful, note, from: "deep", second: undefined, unconfirmed: undefined });
         claim.deep = { status: "done", before };
       } else {
         claim.deep = {

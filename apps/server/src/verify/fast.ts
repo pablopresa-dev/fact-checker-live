@@ -1,4 +1,4 @@
-import type { SecondCheck, Source } from "@fcl/shared";
+import type { SecondCheck, Source, Unconfirmed, VerdictFrom } from "@fcl/shared";
 import { config } from "../config.ts";
 import { gemini } from "../gemini.ts";
 import { finishVerdict, groundingSources, thinkingLevel, verifierInstructions, verifierRequest } from "./google.ts";
@@ -6,7 +6,8 @@ import type { VerifyInput, VerifyResult } from "./types.ts";
 
 /**
  * The fast lane: a lighter model with the same rules and the same search, but only the five lines that the verdict
- * needs. It runs next to the usual check, which then completes the card or disagrees with it.
+ * needs. It runs next to the usual check: whichever ends first gives the verdict, and the other one
+ * completes the card or disagrees with it.
  */
 
 const FORCE_SEARCH = "\n\nOBLIGATORIO: haz siempre al menos una búsqueda antes de escribir nada. Una respuesta sin búsqueda no sirve, aunque creas saber el dato. El RESUMEN debe apoyarse en una fuente encontrada.";
@@ -45,27 +46,43 @@ export function isUseful(r: VerifyResult): boolean {
   return r.label !== "sin_datos" && r.sources.length > 0;
 }
 
+/** What the second lane to end adds to a verdict already on screen. */
+export interface Joined {
+  second?: SecondCheck;
+  unconfirmed?: Unconfirmed;
+  /** Whether both lanes reached the same verdict. Missing when only one reached any. */
+  agreed?: boolean;
+}
+
 /**
- * The card after the usual check ends behind a fast verdict. The verdict on screen never moves: the usual check
- * either explains it or is shown as a second opinion that disagrees, "sin datos" included.
+ * The card after both lanes end, in either order. The verdict on screen never moves. Another verdict with links is
+ * shown as a second check that disagrees. One without them is no evidence for or against: it only tells that a fast
+ * verdict stands alone.
  */
-export function joinChecks<T extends VerifyResult>(fast: T, usual: VerifyResult & { related?: Source[] }): T & { second?: SecondCheck } {
-  const related = usual.related?.length ? { related: usual.related } : {};
-  if (usual.label !== fast.label) {
-    const { label, summary, explanation, sources } = usual;
-    return { ...fast, ...related, doubtful: true, second: { label, summary, sources, ...(explanation && { explanation }) } };
+export function joinChecks<T extends VerifyResult & { from?: VerdictFrom }>(
+  first: T,
+  other: VerifyResult & { related?: Source[] },
+): T & Joined {
+  const shown = { ...first, ...(other.related?.length && { related: other.related }) };
+  const fastFirst = first.from === "fast";
+  if (!isUseful(other)) return fastFirst ? { ...shown, unconfirmed: "no_data" } : shown;
+  if (other.label !== first.label) {
+    const { label, summary, explanation, sources } = other;
+    return { ...shown, agreed: false, doubtful: true, second: { label, summary, sources, ...(explanation && { explanation }) } };
   }
+  // The usual check already came with its explanation and links.
+  if (!fastFirst) return { ...shown, agreed: true };
   // Wikipedia standing in for Google confirms the label, but its links are not mixed into a Google result.
-  if (usual.verifier !== fast.verifier) return { ...fast, ...related, note: usual.note };
-  const shown = new Set(fast.sources.flatMap((s) => [s.title, s.url]));
+  if (other.verifier !== first.verifier) return { ...shown, agreed: true, note: other.note };
+  const known = new Set(first.sources.flatMap((s) => [s.title, s.url]));
   return {
-    ...fast,
-    ...related,
-    explanation: usual.explanation,
-    consensus: usual.consensus ?? fast.consensus,
+    ...shown,
+    agreed: true,
+    explanation: other.explanation,
+    consensus: other.consensus ?? first.consensus,
     // The explanation rests on the usual check's links, so they join the ones already on the card.
-    sources: [...fast.sources, ...usual.sources.filter((s) => !shown.has(s.title) && !shown.has(s.url))],
-    doubtful: usual.doubtful,
-    note: usual.note,
+    sources: [...first.sources, ...other.sources.filter((s) => !known.has(s.title) && !known.has(s.url))],
+    doubtful: other.doubtful,
+    note: other.note,
   };
 }

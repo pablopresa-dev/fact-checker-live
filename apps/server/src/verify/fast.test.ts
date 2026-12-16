@@ -24,7 +24,7 @@ async function run(t: TestContext, lanes: { fast: Reply; usual: Reply }, opts: {
   const t0 = Date.now();
   let earlyMs = Infinity;
   const result = await verify(input, opts.signal, {
-    onFast: (r) => {
+    onFirst: (r) => {
       earlyMs = Date.now() - t0;
       early.push(r);
     },
@@ -74,23 +74,46 @@ test("the fast lane wins and the usual check does not agree: the verdict stays a
   assert.equal(disagree.result.doubtful, true);
   const noData = await run(t, { fast: short(FALSE), usual: after(40, says(NO_DATA)) });
   assert.equal(noData.result.label, "contradicho");
-  assert.equal(noData.result.second?.label, "sin_datos", "not finding anything is not agreeing");
+  assert.equal(disagree.result.agreed, false);
+  assert.equal(noData.result.second, undefined, "finding nothing is not another verdict");
+  assert.equal(noData.result.agreed, undefined, "nor a confirmation");
+  assert.equal(noData.result.unconfirmed, "no_data");
 });
 
-test("the usual check wins when it ends first, and stops the fast one", async (t) => {
-  let stopped = false;
-  const { early, result, ms, outcomes } = await run(t, {
-    fast: (_, init) => later(5000, short(FALSE), init?.signal).catch((e) => {
-      stopped = true;
-      throw e;
-    }),
-    usual: says(),
-  });
-  assert.equal(early.length, 0);
-  assert.equal(result.label, "respaldado");
-  assert.equal(result.from, undefined);
-  assert.ok(ms < 1000 && stopped);
-  assert.deepEqual(outcomes, { engine: "ok", fast: "cancelled" });
+test("the usual check wins when it ends first: shown at once, and a fast verdict that disagrees is still reported", async (t) => {
+  const { calls, early, earlyMs, result, ms, outcomes } = await run(t, { fast: after(250, short(FALSE)), usual: says() });
+  assert.equal(early.length, 1);
+  assert.ok(earlyMs < 200 && ms >= 240, `${earlyMs} / ${ms}`);
+  for (const r of [early[0]!, result]) {
+    assert.equal(r.label, "respaldado");
+    assert.equal(r.from, undefined);
+    assert.equal(r.explanation, "Coincide con la EPA.");
+    assert.deepEqual(r.sources.map((s) => s.title), ["ine.es"], "its own links and no others");
+  }
+  assert.equal(early[0]!.second, undefined);
+  assert.equal(result.second?.label, "contradicho");
+  assert.equal(result.second?.summary, "Rápido.");
+  assert.deepEqual(result.second?.sources.map((s) => s.title), ["epdata.es"]);
+  assert.equal(result.agreed, false);
+  assert.deepEqual(outcomes, { engine: "ok", fast: "ok" });
+  assert.equal(calls.length, 2, "no extra request");
+});
+
+test("behind the usual check, a fast answer that agrees, finds nothing, fails or runs out of time leaves the card as it was", async (t) => {
+  for (const [fast, agreed] of [
+    [short(), true], [short(NO_DATA), undefined], [short(FALSE, []), undefined], [fails, undefined], [() => later(5000, short(FALSE)), undefined],
+  ] as const) {
+    const { calls, early, result, ms } = await run(t, {
+      fast: (url, init) => later(40, () => null, init?.signal).then(() => Promise.race([fast(url, init), later(5000, short(), init?.signal)])),
+      usual: says(),
+    }, { values: { fastTimeoutMs: 120 } });
+    const { lanes, agreed: both, ...card } = result;
+    assert.ok(lanes);
+    assert.equal(both, agreed);
+    assert.deepEqual(card, early[0]);
+    assert.ok(ms < 1000);
+    assert.equal(calls.length, 2);
+  }
 });
 
 test("a fast answer without links, without data or that fails waits for the usual check", async (t) => {
@@ -107,7 +130,8 @@ test("a usual check with no data waits for the fast one, only up to its deadline
   const late = await run(t, { fast: after(80, short(FALSE)), usual: says(NO_DATA) });
   assert.equal(late.early.length, 1);
   assert.equal(late.result.label, "contradicho");
-  assert.equal(late.result.second?.label, "sin_datos");
+  assert.equal(late.result.second, undefined);
+  assert.equal(late.result.unconfirmed, "no_data");
   const never = await run(t, { fast: after(5000, short()), usual: says(NO_DATA) }, { values: { fastTimeoutMs: 60 } });
   assert.equal(never.result.label, "sin_datos");
   assert.ok(never.ms < 1000);
@@ -118,7 +142,7 @@ test("one lane failing does not bring down the other; both failing is the usual 
   const alone = await run(t, { fast: short(), usual: fails });
   assert.equal(alone.result.label, "respaldado");
   assert.equal(alone.result.from, "fast");
-  assert.equal(alone.result.unconfirmed, true);
+  assert.equal(alone.result.unconfirmed, "failed");
   assert.equal(alone.result.second, undefined);
   const other = await run(t, { fast: () => json({ error: { code: 500, message: "rápido roto" } }, 500), usual: says() });
   assert.equal(other.result.label, "respaldado");
@@ -127,15 +151,14 @@ test("one lane failing does not bring down the other; both failing is the usual 
   assert.equal(none.result.summary, "El de siempre.");
 });
 
-test("cancelling stops both lanes, before and after the fast verdict", async (t) => {
-  for (const fast of [after(5000, short()), short()]) {
+test("cancelling stops both lanes, before and after the first verdict of either", async (t) => {
+  for (const [fast, usual] of [[after(5000, short()), after(5000, says())], [short(), after(5000, says())], [after(5000, short()), says()]] as const) {
     t.mock.restoreAll();
     let stopped = 0;
     const watch = (reply: Reply): Reply => (url, init) => {
       init?.signal?.addEventListener("abort", () => stopped++);
       return reply(url, init);
     };
-    const usual = after(5000, says());
     fakeNetwork(t, { gemini: (url, init) => watch(url.includes(config.fastModel) ? fast : usual)(url, init) });
     withConfig(t, { verifyFast: true });
     const ctl = new AbortController();

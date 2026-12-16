@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Claim } from "@fcl/shared";
-import { factOf, plural, type Place } from "./model";
+import { UNCONFIRMED_TEXT, factOf, plural, type Place } from "./model";
 import { SourcesList } from "./Sources";
 import { COUNT_WORDS, countsOf, summaryOrder, summaryText } from "./summary-text";
 import { Disagreement, VerdictWord, Who } from "./Verdict";
@@ -86,6 +86,7 @@ export function Summary({ claims, place, onBack, onNew }: Props) {
             <p className="claim-quote">«{c.claim}»</p>
             <p className="verdict-summary">{factOf(c)}</p>
             <SourcesList sources={c.sources} />
+            {c.unconfirmed ? <p className="small">{UNCONFIRMED_TEXT[c.unconfirmed]}</p> : null}
             {c.second ? (
               <section className="second" aria-label="Segunda comprobación">
                 <Disagreement claim={c} />
