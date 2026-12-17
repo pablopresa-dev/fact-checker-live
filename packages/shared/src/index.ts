@@ -20,23 +20,35 @@ export type Speaker = "yo" | "llamada";
  * - obviedad: true or false, but nobody at the table would doubt it.
  * - biografia: filler about somebody's life that nobody is arguing about.
  * - identidad: it depends on who it is about, and that is not known.
+ * - ironia: it sounds like irony, a joke or an exaggeration nobody means literally.
+ * - referencia: it depends on something said before («eso», «esa ley», «el doble») that is not clear.
  */
-export type ClaimHold = "obviedad" | "biografia" | "identidad";
+export type ClaimHold = "obviedad" | "biografia" | "identidad" | "ironia" | "referencia";
 
 export type ClaimKind = "cifra" | "hecho" | "cita" | "ley" | "ciencia" | "otro";
 
 export type SourceLean = "oficial" | "izquierda" | "centro" | "derecha" | "local" | "especializado" | "otro";
+
+/** What the quoted passage does to the claim. */
+export type QuoteStance = "apoya" | "contradice" | "matiza";
 
 export interface Source {
   title: string;
   url: string;
   /** Literal quote from the page, when the verifier could check it in the page text. */
   quote?: string;
+  /** What `quote` does to the claim. Only with a quote that was checked in the page. */
+  stance?: QuoteStance;
   /** Editorial / institutional classification (Ground News style). */
   lean?: SourceLean;
   /** Short human-readable badge (e.g. 'Vocento · Der', 'Prensa local', 'Cine'). */
   tag?: string;
 }
+
+/** Why a verdict shows no literal passage. Never set together with a quoted source.
+ * - buscador: the search gives links, not the pages' text, and its terms do not allow fetching them to copy it.
+ * - no_encontrado: the page was read and no passage could be checked in it. */
+export type PassageGap = "buscador" | "no_encontrado";
 
 /** The lane of a check that gave the verdict on the card. */
 export type VerdictLane = "usual" | "fast" | "cache" | "factcheck";
@@ -61,6 +73,8 @@ export interface StageTimings {
   completeMs?: number;
   /** The sentence's text arrived until the first verdict. Missing when a person asked for the check later. */
   totalMs?: number;
+  /** End of the sentence in the audio until the card with sources was sent. Only when that end is known. */
+  speechToCardMs?: number;
   /** Who gave the first verdict. */
   lane?: VerdictLane;
 }
@@ -99,10 +113,18 @@ export interface Claim {
   kind: ClaimKind;
   /** Who said it, in call mode. Missing in in-person mode. */
   speaker?: Speaker;
+  /** How sure the attribution in `speaker` is. "dudosa": both channels may have heard the same voice. Missing: no doubt known. */
+  attribution?: "dudosa";
   /** For reported speech: whether the check is about somebody having said it ("dicho") or about it being true ("hecho"). */
   about?: "dicho" | "hecho";
   /** Set while the claim waits as a candidate for one of these reasons; `note` explains it. */
   hold?: ClaimHold;
+  /** A short neutral question that would clear up the doubt. Built without another model call. */
+  question?: string;
+  /** The id of the earlier claim that this one corrects («perdón, eran tres mil»). */
+  corrects?: string;
+  /** The id of the later claim that corrects this one. What was said is kept: it only says that it was rectified. */
+  correctedBy?: string;
   status: ClaimStatus;
   label?: Label;
   /** One short sentence for the table, ≤ 25 words. */
@@ -112,6 +134,9 @@ export interface Claim {
   /** Ground News style editorial contrast / consensus note. */
   consensus?: string;
   sources: Source[];
+  passageGap?: PassageGap;
+  /** Google's own search suggestions for this verdict (HTML, as received), which must be shown with the result. */
+  searchSuggestions?: string;
   /** Which verifier produced the result. */
   verifier?: VerifierEngine;
   /** Who gave the verdict, when it was not the usual check. */

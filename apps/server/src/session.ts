@@ -151,6 +151,8 @@ const HOLD_NOTE: Record<ClaimHold, string> = {
   obviedad: "Parece algo que nadie pone en duda: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
   biografia: "Parece un dato biográfico de relleno: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
   identidad: "No está claro de quién se habla, y sin eso no se puede comprobar bien. Pulsa Comprobar si quieres intentarlo.",
+  ironia: "Suena a ironía, broma o exageración: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
+  referencia: "No está claro a qué se refiere, y sin eso no se puede comprobar bien. Pulsa Comprobar si quieres intentarlo.",
 };
 
 /** The lane a first verdict came from. */
