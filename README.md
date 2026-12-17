@@ -157,6 +157,69 @@ una herramienta que envía el audio a Google, y para si alguien no está de acue
 resto no ve ningún bot. Según el país y el contexto puede hacer falta su consentimiento; en el trabajo, consulta
 también las normas de tu empresa.
 
+## Aviso de reunión (extensión opcional)
+
+Una web no puede ver otras pestañas ni aplicaciones. Por eso el aviso va en una extensión aparte para Chrome y Edge, en
+`apps/extension`. Sin ella todo funciona igual: se abre la web y se empieza a mano.
+
+Al entrar en una reunión de Meet, Zoom o Teams **en el navegador**, sale un aviso con «Abrir ¿Es verdad?», «Ahora no» y
+«No avisar en este sitio», una vez por reunión. Abrir la aplicación no empieza nada: llega con «En una llamada» elegido
+y el foco en el botón. Escuchar exige pulsar ahí y elegir qué compartir en la ventana del navegador.
+
+**Cuántos clics son.** Desde el aviso hasta estar escuchando, cuatro: «Abrir ¿Es verdad?», «Elegir qué compartir», la
+pestaña de la reunión y «Compartir». Uno más si el audio no viene activado en esa ventana, y otro la primera vez, para
+permitir el micrófono.
+
+### Cargarla sin publicar
+
+No está en ninguna tienda.
+
+1. Abre `chrome://extensions` (o `edge://extensions`) y activa el **Modo de desarrollador**.
+2. Pulsa **Cargar descomprimida** y elige la carpeta `apps/extension`.
+3. En la pantalla de opciones que se abre, marca los servicios y acepta el permiso. Empieza todo apagado.
+4. Si la aplicación no está en `http://127.0.0.1:8795`, cambia la dirección. Solo vale `https`, o `http` con `localhost`
+   o `127.0.0.1`. Se guarda sin lo que vaya detrás de `?`: el código de invitación se escribe en la web.
+
+Al cambiar el código de la extensión, pulsa el botón de recargar en esa misma página.
+
+### Qué detecta y qué no
+
+Solo compara la dirección de la página. No lee nombres, participantes, chat ni contenido, no oye, no graba y no envía
+nada fuera.
+
+- **Aplicaciones de escritorio de Zoom y Teams: no se pueden detectar** desde el navegador. Pulsa el icono de la
+  extensión, o Alt+Mayús+V, para abrir ¿Es verdad?. El atajo no pide permisos y se cambia en `chrome://extensions/shortcuts`.
+- No distingue la sala de espera, la reunión en curso y la pantalla de «has salido»: comparten dirección.
+- **Meet:** solo direcciones con código (`/abc-defg-hij`), no la portada.
+- **Zoom:** solo `/wc/…` con número de reunión en `app.zoom.us` y `zoom.us`. No avisa en la página del enlace (`/j/…`), que
+  suele abrir la aplicación, ni en subdominios de empresa.
+- **Teams:** enlaces de reunión, entrada como invitado y la web abierta desde un enlace. Si entras desde el calendario o el
+  chat, la dirección puede no cambiar y no hay aviso. En un enlace no se sabe si seguirás en la web o en la aplicación.
+  Una misma reunión puede avisar dos veces si cambia de dirección. Si la dirección no identifica la reunión, otra igual
+  tampoco avisa hasta pasadas 12 horas.
+
+Los formatos de dirección de Zoom y Teams no son un contrato público y pueden cambiar. No se han probado con reuniones reales.
+
+### Permisos
+
+Al instalarla no tiene acceso a ningún sitio.
+
+| Permiso | Para qué |
+| --- | --- |
+| `scripting` | Poner el aviso en la página de la reunión y decirle a la aplicación ya abierta que prepare la llamada. No hay ningún código puesto de antemano en las páginas. |
+| `storage` | Guardar la dirección de la aplicación. Las reuniones ya avisadas se recuerdan solo en memoria, hasta 12 horas o hasta cerrar el navegador. |
+| `https://meet.google.com` | Opcional, al marcar Meet. Ver la dirección de sus pestañas y mostrar el aviso. |
+| `https://app.zoom.us`, `https://zoom.us` | Opcional, al marcar Zoom. Lo mismo. |
+| `https://teams.microsoft.com`, `https://teams.live.com`, `https://teams.cloud.microsoft` | Opcional, al marcar Teams. Lo mismo. |
+| `http://127.0.0.1`, `http://localhost` | Opcional, solo el que use la aplicación. Encontrar su pestaña para volver a ella. El navegador no permite limitarlo a un puerto. |
+
+El navegador concede cada sitio entero, no solo sus páginas de reunión, y en su aviso dirá que la extensión puede leer y
+cambiar datos de ese sitio. Es lo que permite el permiso, no lo que hace el código. No usa `tabs`, `notifications` ni
+`<all_urls>`. «No avisar en este sitio» devuelve el permiso del servicio.
+
+Si la aplicación está en una dirección `https`, se abre siempre una pestaña nueva: buscar la que ya está abierta exigiría
+pedir acceso a cualquier web. Si ya hay una sesión en marcha, la extensión solo enseña su pestaña, sin tocarla.
+
 ## Beta con invitación en Docker y Cloud Run
 
 Con `ACCESS_CODE` vacío, el servidor queda abierto para uso local. Para la beta, define un código largo y aleatorio
@@ -217,6 +280,7 @@ gratis y la cita se comprueba en la página, pero cubre poco: dirá «sin datos�
   `brief.ts`: ficha de la conversación).
 - `apps/web`: micro (`public/pcm-worklet.js`, `lib/mic.ts`), audio de la llamada (`lib/call-audio.ts`), transcripción en el navegador con rotación de sesiones
   de 10 min (`lib/transcriber.ts`) y UI (`App.tsx`).
+- `apps/extension`: aviso de reunión para Chrome y Edge, sin compilar (`meetings.js`: reglas de direcciones).
 - `eval/`: frases de sobremesa etiquetadas (dato / opinión).
 
 ## Ideas tomadas de careo

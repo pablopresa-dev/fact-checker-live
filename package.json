@@ -7,7 +7,7 @@
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev -w apps/server\" \"npm:dev -w apps/web\"",
     "build": "npm run build -w apps/web",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/web",
-    "test": "npm test -w apps/server",
+    "test": "npm test -w apps/server && node --test apps/extension/test/*.test.js",
     "eval:detector": "npm run eval:detector -w apps/server",
     "eval:replay": "npm run eval:replay -w apps/server --",
     "eval:reverify": "npm run eval:reverify -w apps/server --",

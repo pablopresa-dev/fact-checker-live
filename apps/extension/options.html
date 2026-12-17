@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Opciones de ¿Es verdad?</title>
+    <link rel="stylesheet" href="options.css" />
+    <script type="module" src="options.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Aviso de reunión de ¿Es verdad?</h1>
+      <p>
+        Al entrar en una reunión en el navegador, te ofrece abrir ¿Es verdad? Solo mira la dirección de la página. No lee la reunión,
+        no escucha, no graba y no envía nada.
+      </p>
+
+      <fieldset>
+        <legend>¿Dónde quieres que te avise?</legend>
+        <p>Todo empieza apagado. Al marcar un servicio, el navegador te pedirá permiso para ese sitio.</p>
+        <div id="services"></div>
+        <p>Vale para las reuniones que abras a partir de ahora. Sale una vez por reunión.</p>
+      </fieldset>
+
+      <form id="address">
+        <label for="app">Dirección de ¿Es verdad?</label>
+        <p id="app-help">Tiene que empezar por https://, o por http:// si está en este ordenador (localhost o 127.0.0.1).</p>
+        <input id="app" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="app-help" />
+        <button type="submit">Guardar</button>
+        <p>
+          Si está en este ordenador, el navegador también te pedirá permiso para esa dirección: sirve para volver a la pestaña ya abierta
+          en lugar de abrir otra.
+        </p>
+      </form>
+      <p id="status" role="status"></p>
+
+      <h2>¿Usas la aplicación de Zoom o de Teams?</h2>
+      <p>
+        El navegador no puede ver las aplicaciones de escritorio, así que ahí no hay aviso. Pulsa el icono de ¿Es verdad? en la barra
+        del navegador para abrirla. También puedes usar el teclado: Alt+Mayús+V, si no lo usa otra extensión. Se cambia en
+        chrome://extensions/shortcuts o edge://extensions/shortcuts.
+      </p>
+    </main>
+  </body>
+</html>
