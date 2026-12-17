@@ -15,6 +15,16 @@ export function consumeInvite(): void {
   window.localStorage.setItem(ACCESS_KEY, code.trim());
 }
 
+/** True if the page was opened with ?inicio=llamada. Removes it, so that a reload does not repeat it. */
+export function consumeCallStart(): boolean {
+  const url = new URL(window.location.href);
+  const start = url.searchParams.get("inicio");
+  if (start === null) return false;
+  url.searchParams.delete("inicio");
+  window.history.replaceState(window.history.state, "", url);
+  return start === "llamada";
+}
+
 /** WebSocket to our server, with automatic reconnection. Messages sent while disconnected are dropped. */
 export class ServerLink {
   private ws: WebSocket | undefined;

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { Place } from "./model";
 
 const PLACES: Record<Place, { name: string; text: string }> = {
@@ -13,6 +13,9 @@ interface Props {
   disabled: boolean;
   starting: boolean;
   failure?: string;
+  /** Move the focus to the start button as soon as it can be pressed. */
+  focusStart: boolean;
+  onFocused: () => void;
   onStart: () => void;
   onCancel: () => void;
   /** Settings shared by both places. */
@@ -22,6 +25,13 @@ interface Props {
 export function Home(props: Props) {
   const { place, onPlace, callSupported, starting } = props;
   const call = place === "llamada";
+  const start = useRef<HTMLButtonElement>(null);
+  const { focusStart, onFocused, disabled } = props;
+  useEffect(() => {
+    if (!focusStart || disabled || !start.current) return;
+    start.current.focus();
+    onFocused();
+  }, [focusStart, onFocused, disabled, call]);
   return (
     <main className="home">
       <h1>¿Dónde es la conversación?</h1>
@@ -49,7 +59,15 @@ export function Home(props: Props) {
         </div>
       ) : (
         <>
-          {call ? <CallSteps /> : null}
+          {call ? (
+            <>
+              <CallSteps />
+              <p className="hint">
+                Hay un complemento opcional para Chrome y Edge que te avisa al entrar en una reunión. Sin él se empieza a mano, igual que
+                siempre.
+              </p>
+            </>
+          ) : null}
           {props.children}
           {props.failure ? (
             <p className="banner error" role="alert">
@@ -61,7 +79,14 @@ export function Home(props: Props) {
               Cancelar
             </button>
           ) : (
-            <button type="button" className="cta-start" onClick={props.onStart} disabled={props.disabled}>
+            <button
+              ref={start}
+              type="button"
+              className="cta-start"
+              onClick={props.onStart}
+              disabled={disabled}
+              aria-describedby={call ? "remind" : undefined}
+            >
               {call ? "Elegir qué compartir" : "Empezar a escuchar"}
             </button>
           )}
@@ -86,7 +111,7 @@ function CallSteps() {
           <strong>Activa el audio al compartir.</strong> Está en la misma ventana en la que eliges.
         </li>
       </ol>
-      <p className="remind">
+      <p className="remind" id="remind">
         <strong>Avisa a los participantes</strong> de que vas a transcribir la conversación y de que el audio se envía a Google.
       </p>
     </section>

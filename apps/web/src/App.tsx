@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Mode } from "@fcl/shared";
 import { callAudioSupported } from "./lib/call-audio";
-import { consumeInvite } from "./lib/server";
+import { consumeCallStart, consumeInvite } from "./lib/server";
 import { BriefButton } from "./components/Brief";
 import { DebugPanel } from "./components/DebugPanel";
 import { Home } from "./components/Home";
@@ -15,6 +15,8 @@ import { useFactCheck } from "./components/useFactCheck";
 import { useListening } from "./components/useListening";
 
 consumeInvite();
+const CALL_START = consumeCallStart();
+if (CALL_START) localStorage.setItem("place", "llamada");
 
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 const CALL_SUPPORTED = callAudioSupported();
@@ -31,6 +33,8 @@ export function App() {
   const [mode, setMode] = useChoice<Mode>("mode", ["radar", "auto", "manual"], "radar");
   const [language, setLanguage] = useChoice<Language>("transcriptionLanguage", ["ES", "EN", "Auto"], "ES");
   const [screen, setScreen] = useState<"home" | "session" | "summary">("home");
+  /** The meeting notice brought the person here: take them to the start button. Nothing starts by itself. */
+  const [focusStart, setFocusStart] = useState(CALL_START);
 
   const fc = useFactCheck(mode);
   const listening = useListening({
@@ -45,6 +49,19 @@ export function App() {
   useEffect(() => {
     if (fc.invite) end();
   }, [fc.invite, end]);
+
+  const canPrepare = screen === "home" && listening.status === "paused";
+  useEffect(() => {
+    // Sent by the extension when this tab was already open. A session or its summary is left alone.
+    const prepare = () => {
+      if (!canPrepare) return;
+      forget();
+      setPlace("llamada");
+      setFocusStart(true);
+    };
+    window.addEventListener("inicio-llamada", prepare);
+    return () => window.removeEventListener("inicio-llamada", prepare);
+  }, [canPrepare, forget, setPlace]);
 
   if (fc.invite) return <Invite state={fc.invite} onEnter={fc.enter} />;
 
@@ -115,6 +132,8 @@ export function App() {
             disabled={fc.server !== "open"}
             starting={!idle}
             failure={listening.failure}
+            focusStart={focusStart}
+            onFocused={() => setFocusStart(false)}
             onStart={() => void listening.listen(place).then((ok) => ok && setScreen("session"))}
             onCancel={end}
           >
