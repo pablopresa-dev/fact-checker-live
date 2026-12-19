@@ -1,7 +1,8 @@
 import { ThinkingLevel, Type, type Schema } from "@google/genai";
 import { config } from "../config.ts";
 import { gemini, parseJsonObject } from "../gemini.ts";
-import { contentTokens, quoteInPage } from "../text.ts";
+import { contentTokens } from "../text.ts";
+import { literalPassage, stanceOf } from "./passage.ts";
 import { asLabel, LABEL_RULES, LABELS, type VerifyInput, type VerifyResult } from "./types.ts";
 
 /**
@@ -98,19 +99,23 @@ quote: copia literalmente, sin cambiar nada, la frase de la página que lo demue
   });
   const parsed = parseJsonObject<{ label?: string; summary?: string; explanation?: string; source?: number; quote?: string }>(res.text ?? "");
   const page = pages[(parsed?.source ?? 0) - 1];
-  const quote = parsed?.quote ?? "";
+  const passage = page && literalPassage(parsed?.quote ?? "", page.text);
   let label = asLabel(parsed?.label);
   let note: string | undefined;
   // The code, not the model, decides whether the evidence exists.
-  if (label !== "sin_datos" && (!page || !quoteInPage(quote, page.text))) {
+  if (label !== "sin_datos" && !passage) {
     label = "sin_datos";
     note = "La cita del modelo no aparece en la página; se descarta la etiqueta.";
   }
+  const shown = page && passage && label !== "sin_datos";
+  const stance = shown ? stanceOf(label, input.claim, passage) : undefined;
   return {
     label,
     summary: (parsed?.summary ?? "").trim() || "No se encontraron datos claros.",
     explanation: label !== "sin_datos" ? parsed?.explanation?.trim() : undefined,
-    sources: page && label !== "sin_datos" ? [{ title: `Wikipedia: ${page.title}`, url: page.url, quote }] : [],
+    // The page's title and address go with its words: its licence (CC BY-SA) asks for the attribution.
+    sources: shown ? [{ title: `Wikipedia: ${page.title}`, url: page.url, quote: passage, ...(stance && { stance }) }] : [],
+    ...(!shown && { passageGap: "no_encontrado" as const }),
     verifier: "wikipedia",
     note,
   };

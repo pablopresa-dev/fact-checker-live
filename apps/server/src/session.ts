@@ -19,7 +19,7 @@ import {
   scannedPrefixEnd,
   textAroundQuote,
 } from "./text.ts";
-import { preferDeep, verify, verifyDeep, type VerifyOutcome } from "./verify/index.ts";
+import { preferDeep, suggestQuestion, verify, verifyDeep, type VerifyOutcome } from "./verify/index.ts";
 
 interface Segment {
   seq: number;
@@ -144,7 +144,7 @@ const NEAR_REPEAT_MS = 30_000;
 const NO_VERDICT = {
   label: undefined, summary: undefined, explanation: undefined, consensus: undefined, verifier: undefined, sources: [],
   from: undefined, related: undefined, doubtful: undefined, completing: undefined, second: undefined,
-  unconfirmed: undefined, deep: undefined,
+  unconfirmed: undefined, deep: undefined, passageGap: undefined, searchSuggestions: undefined, question: undefined,
 } satisfies Partial<Claim>;
 
 const HOLD_NOTE: Record<ClaimHold, string> = {
@@ -228,6 +228,10 @@ export class Session {
   private readonly readyAt = new WeakMap<Claim, number>();
   /** When the text of the claim's sentence arrived. Missing once a person asks for the check later. */
   private readonly heardAt = new WeakMap<Claim, number>();
+  /** When the sentence ended in the audio, by the browser's estimate. Missing like heardAt, or when it is not known. */
+  private readonly speechEndAt = new WeakMap<Claim, number>();
+  /** Held as irony or a joke and then checked because somebody asked: no question is suggested about them. */
+  private readonly jokes = new WeakSet<Claim>();
   private backlogTimer: NodeJS.Timeout | undefined;
   private closed = false;
   private readonly abort = new AbortController();
@@ -399,8 +403,11 @@ export class Session {
       ? clean.length - track.lastSpeculativeText.length
       : clean.length;
     const now = Date.now();
+    // Without a new whole sentence no call is made: that must not use up the 900 ms of the next one.
+    const readable = completedInterimText(clean);
+    const unread = !!readable && readable !== track.lastSpeculativeText;
 
-    if (delta >= 45 && now - track.lastSpeculativeAt >= 900) {
+    if (delta >= 45 && unread && now - track.lastSpeculativeAt >= 900) {
       track.lastSpeculativeAt = now;
       this.requestDetect(track);
       return;
@@ -410,7 +417,7 @@ export class Session {
     track.interimTimer = setTimeout(() => {
       if (!track.interim || track.interim.text !== clean) return;
       if (delta < 25) return;
-      track.lastSpeculativeAt = Date.now();
+      if (unread) track.lastSpeculativeAt = Date.now();
       this.requestDetect(track);
     }, pauseMs);
   }
@@ -688,7 +695,10 @@ export class Session {
     const arrival = meta.track && this.arrivalOf(meta.track, d.quote);
     if (arrival && meta.detectedFrom !== undefined) {
       claim.timings.settleMs = Math.max(0, meta.detectedFrom - arrival.at);
-      if (arrival.speechEnd !== undefined) claim.timings.transcribeMs = Math.round(arrival.at - arrival.speechEnd);
+      if (arrival.speechEnd !== undefined) {
+        claim.timings.transcribeMs = Math.round(arrival.at - arrival.speechEnd);
+        this.speechEndAt.set(claim, arrival.speechEnd);
+      }
       this.heardAt.set(claim, arrival.at);
     }
     this.readyAt.set(claim, now);
@@ -747,6 +757,7 @@ export class Session {
   // ---------------------------------------------------------------- verification
 
   private enqueueVerify(claim: Claim): void {
+    if (claim.hold === "ironia") this.jokes.add(claim);
     claim.hold = undefined;
     if (claim.trigger === "button") {
       // Someone is waiting for it: no budget applies.
@@ -866,9 +877,13 @@ export class Session {
       if (heard !== undefined) timings.totalMs = now - heard;
     };
     const show = (r: VerifyOutcome) => {
-      const { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second, unconfirmed } = r;
-      Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second, unconfirmed });
+      const { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second, unconfirmed, passageGap, searchSuggestions } = r;
+      Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, note, from, related, doubtful, second, unconfirmed, passageGap, searchSuggestions });
       claim.status = "done";
+      claim.question = this.questionFor(claim);
+      const spoken = this.speechEndAt.get(claim);
+      // Each caller sends the card right after this.
+      if (spoken !== undefined && sources.length) timings.speechToCardMs ??= Math.round(Date.now() - spoken);
       if (r.switchedReason && !switched) this.send({ type: "notice", level: "warn", text: r.switchedReason });
       switched ||= !!r.switchedReason;
     };
@@ -914,6 +929,10 @@ export class Session {
     });
   }
 
+  private questionFor(claim: Claim): string | undefined {
+    return this.jokes.has(claim) ? undefined : suggestQuestion(claim);
+  }
+
   private beginCheck(claim: Claim): AbortController {
     const ctl = new AbortController();
     this.checks.set(claim, ctl);
@@ -945,8 +964,9 @@ export class Session {
       const first = { label: claim.label ?? "sin_datos", summary: claim.summary ?? "", sources: claim.sources, verifier: claim.verifier ?? "google" };
       if (preferDeep(first, deep) === deep) {
         const before = [first.label, ...(claim.second ? [claim.second.label] : [])];
-        const { label, summary, explanation, consensus, sources, verifier, doubtful, note } = deep;
-        Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, doubtful, note, from: "deep", second: undefined, unconfirmed: undefined });
+        const { label, summary, explanation, consensus, sources, verifier, doubtful, note, passageGap, searchSuggestions } = deep;
+        Object.assign(claim, { label, summary, explanation, consensus, sources, verifier, doubtful, note, passageGap, searchSuggestions, from: "deep", second: undefined, unconfirmed: undefined });
+        claim.question = this.questionFor(claim);
         claim.deep = { status: "done", before };
       } else {
         claim.deep = {
@@ -1021,7 +1041,9 @@ export class Session {
     this.dismissed.delete(claim);
     this.readyAt.set(claim, Date.now());
     this.heardAt.delete(claim);
+    this.speechEndAt.delete(claim);
     delete claim.timings.totalMs;
+    delete claim.timings.speechToCardMs;
   }
 
   private async checkRecent(windowMs: number): Promise<void> {

@@ -46,6 +46,17 @@ export function verifierInstructions(searchEngine = "Google"): string {
   return SYSTEM.replaceAll("{BUSCADOR}", searchEngine);
 }
 
+/**
+ * The same rules and the same seven lines, with the two that come after the headline cut short: the links arrive with
+ * the last piece of the answer, so every word written there delays the card. The explanation still gives the date of
+ * a starting figure, which settleVerdict looks for. A test fails if the wording above changes and this stops cutting.
+ */
+export function briefInstructions(): string {
+  return verifierInstructions()
+    .replace(/(\nEXPLICACION: )<[^>]*>/, "$1<una sola frase de máximo 20 palabras con el dato que decide y su fecha; si hay una cifra de partida, también la suya; no repitas el RESUMEN>")
+    .replace(/(\nCONTRASTE: )<[^>]*>/, "$1<máximo 6 palabras: si hay consenso o discrepancia>");
+}
+
 /** The request text for one claim. */
 export function verifierRequest(input: VerifyInput, searchEngine = "Google"): string {
   const today = input.today ?? new Date().toISOString().slice(0, 10);
@@ -176,7 +187,7 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal,
       model: config.verifierModel,
       contents: retry ? verifierRetryRequest(input) : verifierRequest(input),
       config: {
-        systemInstruction: verifierInstructions(),
+        systemInstruction: config.verifyBrief ? briefInstructions() : verifierInstructions(),
         tools: [{ googleSearch: {} }],
         temperature: 0.2,
         maxOutputTokens: 1000,
@@ -188,7 +199,7 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal,
     // The retry is not streamed: it only runs when the stream was cut or its answer was unusable.
     if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal, input);
     const res = await gemini().models.generateContent(request);
-    return { text: res.text ?? "", sources: groundingSources(res) };
+    return { text: res.text ?? "", sources: groundingSources(res), suggestions: searchSuggestions(res) };
   }, "google", signal, input);
 }
 
@@ -222,6 +233,7 @@ async function streamAttempt(
   let text = "";
   let sources: Source[] = [];
   let finished = false;
+  let suggestions: string | undefined;
   // Supports point into the list of links that came with them. If the API sends the two halves apart, they are paired.
   let links: GroundingMetadata["groundingChunks"];
   let early: GroundingMetadata["groundingSupports"];
@@ -230,6 +242,7 @@ async function streamAttempt(
       text += res.text ?? "";
       if (text && marks) marks.firstTextMs ??= elapsed();
       const meta = res.candidates?.[0]?.groundingMetadata;
+      suggestions = searchSuggestions(res) ?? suggestions;
       const own = meta?.groundingChunks?.length ? meta.groundingChunks : undefined;
       const supports = meta?.groundingSupports?.length ? meta.groundingSupports : own && !links ? early : undefined;
       links = own ?? links;
@@ -250,17 +263,19 @@ async function streamAttempt(
     finished = false;
   }
   signal?.throwIfAborted();
-  if (finished) return { text, sources };
+  if (finished) return { text, sources, suggestions };
   if (marks) marks.cut = true;
   // A headline held for the explanation is decided with what arrived, so holding it never costs another call.
   if (watcher.waiting) watcher.update(text, sources, true);
   // Only whole lines: a sentence cut in half must not reach the card.
-  return watcher.sent ? { text: text.slice(0, text.lastIndexOf("\n") + 1), sources } : { text: "", sources: [], broken: true };
+  return watcher.sent ? { text: text.slice(0, text.lastIndexOf("\n") + 1), sources, suggestions } : { text: "", sources: [], broken: true };
 }
 
 export interface VerifierAttempt {
   text: string;
   sources: Source[];
+  /** See searchSuggestions. */
+  suggestions?: string;
   /** The connection broke before there was an answer, so there is nothing to keep if the retry fails too. */
   broken?: boolean;
 }
@@ -286,25 +301,28 @@ export async function verifyWithRetry(
   signal?: AbortSignal,
   input?: VerifyInput,
 ): Promise<VerifyResult> {
+  const finish = ({ text, sources, suggestions }: VerifierAttempt): VerifyResult =>
+    ({ ...finishVerdict(text, sources, verifier, input), ...(suggestions && { searchSuggestions: suggestions }) });
   const first = await attempt(false);
-  if (!shouldRetryVerdict(first.text, first.sources)) return finishVerdict(first.text, first.sources, verifier, input);
+  if (!shouldRetryVerdict(first.text, first.sources)) return finish(first);
   signal?.throwIfAborted();
   let second: VerifierAttempt;
   try {
     second = await attempt(true);
   } catch (err) {
     if (signal?.aborted || first.broken) throw err;
-    return finishVerdict(first.text, first.sources, verifier, input);
+    return finish(first);
   }
   const keepFirst = parseGoogleVerdict(second.text).malformed && !parseGoogleVerdict(first.text).malformed;
-  const chosen = keepFirst ? first : second;
-  return finishVerdict(chosen.text, chosen.sources, verifier, input);
+  return finish(keepFirst ? first : second);
 }
 
 /**
  * Turns the model's seven-line answer and the sources its search returned into the card's result. An answer without
  * linked sources, or whose sources do not match the claim's scope, is no label: the model's own memory is not evidence.
  * With the claim in `input`, a summary that does not support its own verdict corrects it (see summary-checks.ts).
+ *
+ * No source gets a quote here: these searches give links, and the text around them is the model's, not the page's.
  */
 export function finishVerdict(
   text: string,
@@ -312,6 +330,10 @@ export function finishVerdict(
   verifier: VerifyResult["verifier"],
   input?: Checked,
 ): VerifyResult {
+  return { ...readVerdict(text, sources, verifier, input), ...(sources.length && { passageGap: "buscador" as const }) };
+}
+
+function readVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"], input?: Checked): VerifyResult {
   const parsed = parseGoogleVerdict(text);
   const { explanation, contrast, scopeMatches, core, adjusted, malformed } = parsed;
   const { label, summary, changed } = settleVerdict(input, parsed);
@@ -349,6 +371,15 @@ export function finishVerdict(
     verifier,
     ...(doubtful ? { doubtful } : {}),
   };
+}
+
+/** Above this the suggestions are left out whole: cut HTML could show anything. Google's are a few KB. */
+const MAX_SUGGESTIONS = 30_000;
+
+/** Google's search suggestions of an answer, exactly as they came. */
+export function searchSuggestions(res: GenerateContentResponse): string | undefined {
+  const html = res.candidates?.[0]?.groundingMetadata?.searchEntryPoint?.renderedContent;
+  return html && html.length <= MAX_SUGGESTIONS ? html : undefined;
 }
 
 /** A search hit alone is not evidence. Only return web links cited by an answer segment, the best four of them. */

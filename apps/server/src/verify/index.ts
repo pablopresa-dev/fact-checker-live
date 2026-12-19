@@ -13,6 +13,7 @@ import { outOfScope, type VerifyInput, type VerifyPartial, type VerifyResult } f
 
 export type { VerifyInput, VerifyPartial, VerifyResult } from "./types.ts";
 export type { LaneTiming } from "./lanes.ts";
+export { suggestQuestion } from "./question.ts";
 export { AutoDeepBudget, preferDeep, verifyDeep, type DeepResult } from "./deep.ts";
 
 /** Set once Google grounding turns out to be unavailable for this key (e.g. free tier). */

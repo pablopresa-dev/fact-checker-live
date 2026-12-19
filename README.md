@@ -73,6 +73,9 @@ Van en `apps/server/.env` y todos estos vienen apagados:
   condiciones no permiten guardarlos.
 - `FACTCHECK=on`: consulta a la vez los artículos de verificadores humanos; necesita `FACTCHECK_API_KEY`.
 - `VERIFY_STREAM=on`: pide el titular antes que la explicación; la sesión todavía no lo muestra.
+- `VERIFY_BRIEF=on`: pide al verificador de Gemini una explicación de una sola frase y un contraste de pocas palabras.
+  Las fuentes de Google llegan al final de la respuesta, así que escribir menos adelanta la tarjeta. El veredicto, las
+  siete líneas y el reintento no cambian. El ahorro está sin medir con llamadas reales.
 
 `VERIFY_TIMINGS` viene encendido: escribe en el registro del servidor cuánto tarda cada tramo, sin nada de lo que se dijo.
 
@@ -99,6 +102,7 @@ Cada tarjeta comprobada deja una línea `[claim]` en el registro, en milisegundo
 | `verifyMs` | Del inicio de la comprobación al primer veredicto. `lane` dice qué carril ganó. |
 | `completeMs` | Del inicio de la comprobación al final de los dos carriles. `agreed` dice si coinciden; falta si solo uno llegó a un veredicto. |
 | `totalMs` | Del texto de la frase al primer veredicto. |
+| `speechToCardMs` | Del fin de la frase en el audio a la tarjeta con fuentes. Solo si el navegador sabe cuándo acabó la frase y si la tarjeta trae fuentes. |
 
 Con `?debug=1`, la web enseña las medias.
 

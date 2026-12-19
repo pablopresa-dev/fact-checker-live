@@ -80,7 +80,9 @@ let detectorMs = 0;
 let verifierCalls = 0;
 const session = new Session(
   (msg: ServerMsg) => {
-    if (msg.type === "claim" || msg.type === "notice") write(msg);
+    // Google's search suggestions are for showing next to the card, not for keeping in a file.
+    if (msg.type === "claim") write({ ...msg, claim: { ...msg.claim, searchSuggestions: undefined } });
+    else if (msg.type === "notice") write(msg);
   },
   {
     detect: async (...args) => {

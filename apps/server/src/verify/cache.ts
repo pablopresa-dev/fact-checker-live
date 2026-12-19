@@ -5,7 +5,7 @@ import { assertedAsFact, claimKey, isStableClaim } from "./same-claim.ts";
 import type { VerifyInput, VerifyResult } from "./types.ts";
 
 /** What is kept: the verdict. Not the quote, the context, the notes or what the call spent. */
-type Verdict = Pick<VerifyResult, "label" | "summary" | "explanation" | "consensus" | "sources" | "verifier">;
+type Verdict = Pick<VerifyResult, "label" | "summary" | "explanation" | "consensus" | "sources" | "verifier" | "passageGap" | "searchSuggestions">;
 
 /**
  * Verdicts of claims already checked, shared by every session and kept only in memory. A hit needs the same claim
@@ -43,12 +43,16 @@ export class VerdictCache {
     // A note means a degraded answer: a fallback engine or a discarded label.
     if (!key || max < 1 || result.label === "sin_datos" || result.doubtful || result.note || !result.sources.length) return;
     if (repeatsSpeech(input, result)) return;
-    const { label, summary, explanation, consensus, sources, verifier } = result;
+    const { label, summary, explanation, consensus, sources, verifier, passageGap } = result;
+    // Google's suggestions are part of its grounded result: kept only where somebody chose to keep those.
+    const searchSuggestions = config.verifyCacheGoogle ? result.searchSuggestions : undefined;
     const now = this.now();
     this.entries.delete(key);
     for (const [k, e] of this.entries) if (e.expires <= now) this.entries.delete(k);
     while (this.entries.size >= max) this.entries.delete(this.entries.keys().next().value!);
-    this.entries.set(key, { verdict: structuredClone({ label, summary, explanation, consensus, sources, verifier }), expires: now + ttlMs });
+    this.entries.set(key, { verdict: structuredClone({
+      label, summary, explanation, consensus, sources, verifier, ...(passageGap && { passageGap }), ...(searchSuggestions && { searchSuggestions }),
+    }), expires: now + ttlMs });
   }
 }
 

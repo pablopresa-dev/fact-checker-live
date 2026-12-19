@@ -1,7 +1,7 @@
 import type { SecondCheck, Source, Unconfirmed, VerdictFrom } from "@fcl/shared";
 import { config } from "../config.ts";
 import { gemini } from "../gemini.ts";
-import { finishVerdict, groundingSources, thinkingLevel, verifierInstructions, verifierRequest } from "./google.ts";
+import { finishVerdict, groundingSources, searchSuggestions, thinkingLevel, verifierInstructions, verifierRequest } from "./google.ts";
 import type { VerifyInput, VerifyResult } from "./types.ts";
 
 /**
@@ -38,7 +38,8 @@ export async function verifyFast(input: VerifyInput, signal: AbortSignal): Promi
     // The SDK reports both kinds of stop the same way.
     throw deadline.aborted && !signal.aborted ? deadline.reason : err;
   });
-  return finishVerdict(res.text ?? "", groundingSources(res), "google", input);
+  const suggestions = searchSuggestions(res);
+  return { ...finishVerdict(res.text ?? "", groundingSources(res), "google", input), ...(suggestions && { searchSuggestions: suggestions }) };
 }
 
 /** A verdict worth showing: it says something, and links say why. */
@@ -52,6 +53,12 @@ export interface Joined {
   unconfirmed?: Unconfirmed;
   /** Whether both lanes reached the same verdict. Missing when only one reached any. */
   agreed?: boolean;
+}
+
+/** Each lane searched on its own: a card with the links of both shows the suggestions of both, each as received. */
+function bothSuggestions(a: VerifyResult, b: VerifyResult): Pick<VerifyResult, "searchSuggestions"> {
+  const all = [...new Set([a.searchSuggestions, b.searchSuggestions])].filter(Boolean);
+  return all.length ? { searchSuggestions: all.join("\n") } : {};
 }
 
 /**
@@ -68,7 +75,7 @@ export function joinChecks<T extends VerifyResult & { from?: VerdictFrom }>(
   if (!isUseful(other)) return fastFirst ? { ...shown, unconfirmed: "no_data" } : shown;
   if (other.label !== first.label) {
     const { label, summary, explanation, sources } = other;
-    return { ...shown, agreed: false, doubtful: true, second: { label, summary, sources, ...(explanation && { explanation }) } };
+    return { ...shown, ...bothSuggestions(first, other), agreed: false, doubtful: true, second: { label, summary, sources, ...(explanation && { explanation }) } };
   }
   // The usual check already came with its explanation and links.
   if (!fastFirst) return { ...shown, agreed: true };
@@ -77,6 +84,7 @@ export function joinChecks<T extends VerifyResult & { from?: VerdictFrom }>(
   const known = new Set(first.sources.flatMap((s) => [s.title, s.url]));
   return {
     ...shown,
+    ...bothSuggestions(first, other),
     agreed: true,
     explanation: other.explanation,
     consensus: other.consensus ?? first.consensus,
