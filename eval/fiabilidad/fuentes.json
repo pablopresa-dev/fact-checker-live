@@ -1,0 +1,157 @@
+{
+ "generado": "2026-12-19",
+ "filas": 470,
+ "reserva": 149,
+ "porGrupo": {
+  "real": 370,
+  "oficial": 36,
+  "alterada": 64
+ },
+ "porRespuesta": {
+  "respaldado": 165,
+  "en_parte": 120,
+  "sin_datos": 22,
+  "contradicho": 163
+ },
+ "porTipo": {
+  "cifra": 126,
+  "hecho": 93,
+  "cita": 107,
+  "porcentaje": 66,
+  "clasificacion": 31,
+  "comparacion": 22,
+  "matiz": 12,
+  "desfasada": 8,
+  "sin_respuesta": 5
+ },
+ "porTema": {
+  "otros": 133,
+  "política": 48,
+  "empleo": 73,
+  "seguridad": 18,
+  "economía": 47,
+  "inmigración": 16,
+  "vivienda": 14,
+  "educación": 21,
+  "salud": 60,
+  "demografía": 15,
+  "energía": 10,
+  "medio ambiente": 8,
+  "sociedad": 7
+ },
+ "reales": {
+  "nota no reconocida": 3,
+  "seleccionadas a mano": 335,
+  "encontradas en el volcado": 335,
+  "misma afirmación repetida": 7,
+  "referencias en conflicto, descartadas": 12
+ },
+ "descartes": [
+  "Eurostat une_rt_a?age=Y_LT25&sex=T&unit=PC_ACT: la dimensión age tiene 0 valores",
+  "Eurostat prc_hicp_aind?coicop=CP00&unit=RCH_A: la dimensión unit tiene 0 valores",
+  "Eurostat ilc_li02?indic_il=LI_R_MD60&sex=T&age=TOTAL&unit=PC: 400 en ec.europa.eu",
+  "Wikidata elementos: 502 en query.wikidata.org",
+  "Wikidata capitales: 502 en query.wikidata.org",
+  "Wikidata montañas: 500 en query.wikidata.org",
+  "Wikidata obras: 504 en query.wikidata.org",
+  "Wikidata pinturas: 502 en query.wikidata.org"
+ ],
+ "descargas": [
+  {
+   "nombre": "claimreview-data.json",
+   "sha256": "a7b73d4be9d063006d21a93419f336e07f80b74d6da6d4284f9d9633179465b8",
+   "bytes": 209375811,
+   "url": "https://storage.googleapis.com/datacommons-feeds/factcheck/latest/data.json"
+  },
+  {
+   "nombre": "eurostat-348d35b23a.json",
+   "sha256": "02cb61cbf1ccffb5afa7d239ccbaf732fc928a87eacd183363bb02538686306a",
+   "bytes": 10813,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_a?format=JSON&lang=EN&sinceTimePeriod=2010&age=Y15-74&sex=T&unit=PC_ACT"
+  },
+  {
+   "nombre": "eurostat-acd114aeb6.json",
+   "sha256": "b66bfd352033a72a0df88623c33eb1c6e0dba6e12e8cc1e25854e1e428cf4261",
+   "bytes": 4607,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_a?format=JSON&lang=EN&sinceTimePeriod=2010&age=Y_LT25&sex=T&unit=PC_ACT"
+  },
+  {
+   "nombre": "eurostat-53b47a4a51.json",
+   "sha256": "e31ba2055b7e3cbb05a1b8a1f5f3a83100b2c7311b0882ce50754cb11886a5ee",
+   "bytes": 11414,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/lfsi_emp_a?format=JSON&lang=EN&sinceTimePeriod=2010&indic_em=EMP_LFS&sex=T&age=Y20-64&unit=PC_POP"
+  },
+  {
+   "nombre": "eurostat-9065144381.json",
+   "sha256": "7eae55a3a4d7c0c1a63a81d5c6e30f5adb9321b80c139e64d36d759a548f8711",
+   "bytes": 13921,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/demo_mlexpec?format=JSON&lang=EN&sinceTimePeriod=2010&sex=T&age=Y_LT1&unit=YR"
+  },
+  {
+   "nombre": "eurostat-d65b1ddab0.json",
+   "sha256": "5234dd6265afc2fb872c103e852f4decd455b8f6063259854cdbad1faeb7cac7",
+   "bytes": 6005,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_aind?format=JSON&lang=EN&sinceTimePeriod=2010&coicop=CP00&unit=RCH_A"
+  },
+  {
+   "nombre": "eurostat-9060f30713.json",
+   "sha256": "6abf795515a4a26c1a01ad67022c0d79189f136b870a561a1c6d796e72a46301",
+   "bytes": 9369,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/gov_10dd_edpt1?format=JSON&lang=EN&sinceTimePeriod=2010&na_item=GD&sector=S13&unit=PC_GDP"
+  },
+  {
+   "nombre": "eurostat-3148703fa7.json",
+   "sha256": "d4f3f708c66bc6f2a4d84ff7350b6209b677f27f0eb15de013a36d026ffc334c",
+   "bytes": 13397,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/nama_10_pc?format=JSON&lang=EN&sinceTimePeriod=2010&na_item=B1GQ&unit=CP_EUR_HAB"
+  },
+  {
+   "nombre": "eurostat-6cc9a31bb4.json",
+   "sha256": "1d3e8009bbba66d89460ba5b944c14a93c03e3a185feedc3c85ccf893ae2585d",
+   "bytes": 13663,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/demo_find?format=JSON&lang=EN&sinceTimePeriod=2010&indic_de=TOTFERRT"
+  },
+  {
+   "nombre": "eurostat-5effe42e92.json",
+   "sha256": "4e933e72dcbc0ab46f6c6ba27597c8611883e73e2ae163abee265490b2da286e",
+   "bytes": 11683,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/edat_lfse_14?format=JSON&lang=EN&sinceTimePeriod=2010&sex=T&wstatus=POP&unit=PC"
+  },
+  {
+   "nombre": "eurostat-4d16a14572.json",
+   "sha256": "d71e7db865324596b6fafc687cf9499fa3b88181c44603c1535e98c6715d72f4",
+   "bytes": 12084,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/nrg_ind_ren?format=JSON&lang=EN&sinceTimePeriod=2010&nrg_bal=REN&unit=PC"
+  },
+  {
+   "nombre": "eurostat-a79a510329.json",
+   "sha256": "10b138166020d958b93efe700df26648a04a688ad37068c80074207b05c34d2d",
+   "bytes": 10292,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/env_wasmun?format=JSON&lang=EN&sinceTimePeriod=2010&wst_oper=GEN&unit=KG_HAB"
+  },
+  {
+   "nombre": "ine-1432.json",
+   "sha256": "07be53d9ecba8cffcc4566f046c294a86900d1f6bbc22655b59464442115829b",
+   "bytes": 26803,
+   "url": "https://servicios.ine.es/wstempus/js/ES/DATOS_TABLA/1432?nult=12"
+  },
+  {
+   "nombre": "ine-1445.json",
+   "sha256": "cdc0a6cf11fabbe1fe71a05c30b303fd9a875c606a81c314c99ed87a6b7bffd0",
+   "bytes": 26883,
+   "url": "https://servicios.ine.es/wstempus/js/ES/DATOS_TABLA/1445?nult=12"
+  },
+  {
+   "nombre": "ine-25204.json",
+   "sha256": "53f2925f52b6635ec57a3a40b8dfb1b97ba30562879dafdd632f6c45d8f1f302",
+   "bytes": 27483,
+   "url": "https://servicios.ine.es/wstempus/js/ES/DATOS_TABLA/25204?nult=12"
+  },
+  {
+   "nombre": "wikidata-juegos.json",
+   "sha256": "94237ed8023121ed150573dca375ba1fb4a5e7e41b87bf54a91983d56a6297f8",
+   "bytes": 97,
+   "url": "https://query.wikidata.org/sparql?format=json&query=SELECT%20%3Fitem%20%3Fy%20%3Fcl%20WHERE%20%7B%20%3Fitem%20wdt%3AP31%20wd%3AQ159821%3B%20wdt%3AP585%20%3Fd%3B%20wdt%3AP276%20%3Fc.%20%3Fc%20wdt%3AP31%2Fwdt%3AP279*%20wd%3AQ515%3B%20rdfs%3Alabel%20%3Fcl.%20FILTER(lang(%3Fcl)%3D%22es%22)%20BIND(YEAR(%…"
+  }
+ ]
+}
