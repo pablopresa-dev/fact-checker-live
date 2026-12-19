@@ -56,7 +56,8 @@ npm run dev                                     # servidor :8787 + web :5173
 ```
 
 Abre <http://localhost:5173>. Para probar sin micro, abre <http://localhost:5173/?debug=1> y escribe frases en
-«Escribe una frase para probar sin micro…».
+«Escribe una frase para probar sin micro…». Para ver las pantallas con datos inventados, sin micro ni servidor de modelos, abre
+<http://localhost:5173/?demo=1> (solo en desarrollo: no entra en la compilación).
 
 **En el móvil** (misma wifi): `LAN=1 npm run dev`. Abre `https://<ip-del-portátil>:5173` y acepta el certificado
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red

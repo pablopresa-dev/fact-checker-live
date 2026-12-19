@@ -31,6 +31,8 @@ export function useFactCheck(mode: Mode) {
   const sessionFrom = useRef(0);
   const sentAt = useRef(new Map<number, number>());
   const doneAt = useRef(new Map<string, number>());
+  /** From the first text of the session to the last one. */
+  const span = useRef<{ from: number; to: number }>(undefined);
   const voices = useRef(new Map<string, string[]>());
   /** Cards whose second check has already been announced as not agreeing. */
   const disagreed = useRef(new Set<string>());
@@ -136,7 +138,9 @@ export function useFactCheck(mode: Mode) {
   useEffect(() => link.current?.send({ type: "set_mode", mode }), [mode]);
 
   const sendText = useCallback((msg: Extract<ClientMsg, { type: "transcript" | "text_input" }>) => {
-    sentAt.current.set(msg.seq, Date.now());
+    const now = Date.now();
+    sentAt.current.set(msg.seq, now);
+    span.current = { from: span.current?.from ?? now, to: now };
     link.current?.send(msg);
   }, []);
 
@@ -186,6 +190,7 @@ export function useFactCheck(mode: Mode) {
     link.current?.send({ type: "reset" });
     sentAt.current.clear();
     doneAt.current.clear();
+    span.current = undefined;
     voices.current.clear();
     disagreed.current.clear();
     setBriefInUse(null);
@@ -223,7 +228,7 @@ export function useFactCheck(mode: Mode) {
     canDeepen: (c: Claim) =>
       !!config?.deep && server === "open" && !lost.has(c.id) && c.status === "done" && !c.completing
       && c.deep?.status !== "running" && c.deep?.status !== "done",
-    brief, vocabulary, setBrief,
+    brief, vocabulary, setBrief, span: span.current,
     latencyOf, notify, heard, typed, ask, check, deepen, dismiss, enter, reset,
     rejectInvite: useCallback(() => rejectInvite.current(), []),
   };

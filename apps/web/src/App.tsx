@@ -145,6 +145,7 @@ export function App() {
       ) : (
         <Summary
           claims={fc.all.filter(isUseful)}
+          span={fc.span}
           place={place}
           onBack={() => setScreen("session")}
           onNew={() => {

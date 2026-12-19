@@ -2,7 +2,8 @@ import { factOf, type Place } from "./model";
 import { Checking, Status } from "./Status";
 import type { FactCheck } from "./useFactCheck";
 import type { Listening } from "./useListening";
-import { Disagreement, VerdictWord, Who } from "./Verdict";
+import { SearchSuggestions } from "./Sources";
+import { Disagreement, Rectified, VerdictWord, Who } from "./Verdict";
 
 interface Props {
   fc: FactCheck;
@@ -38,7 +39,8 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
                 <VerdictWord claim={latest} size="lg" />
                 <Who claim={latest} />
               </div>
-              <p className="claim-quote">«{latest.claim}»</p>
+              <p className="claim-quote">{latest.claim}</p>
+              <Rectified claim={latest} all={fc.all} />
               <p className="verdict-summary">{factOf(latest)}</p>
               <Disagreement claim={latest} />
             </div>
@@ -46,6 +48,7 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
             <p className="hint">{paused ? "Nada se envía mientras está en pausa." : "Aquí saldrá el último dato comprobado."}</p>
           )}
         </section>
+        {latest?.searchSuggestions ? <SearchSuggestions html={latest.searchSuggestions} /> : null}
         {older.length ? (
           <ul className="compact-older" aria-label="Veredictos anteriores">
             {older.slice(0, 3).map((c) => (
@@ -55,6 +58,7 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
                   <Who claim={c} />
                 </div>
                 <p>{c.claim}</p>
+                <Rectified claim={c} all={fc.all} />
                 <Disagreement claim={c} />
               </li>
             ))}

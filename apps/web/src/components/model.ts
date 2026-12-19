@@ -1,4 +1,4 @@
-import type { Claim, Label, Mode, Speaker, Unconfirmed } from "@fcl/shared";
+import { LABEL_TEXT, type Claim, type Label, type Mode, type PassageGap, type QuoteStance, type Speaker, type Unconfirmed } from "@fcl/shared";
 
 /** Where the conversation happens. In a call there are two separate voices: the user and the rest. */
 export type Place = "persona" | "llamada";
@@ -46,6 +46,38 @@ export const LABEL_ICON: Record<Label, string> = {
 };
 
 export const SPEAKER_NAME: Record<Speaker, string> = { yo: "Tú", llamada: "La llamada" };
+
+/** Who said it, in words. When both channels may have heard the same voice, it does not pick one. */
+export function whoSaid(c: Claim): string | undefined {
+  if (c.attribution === "dudosa") return "Tú o la llamada: no está claro quién lo dijo";
+  return c.speaker && SPEAKER_NAME[c.speaker];
+}
+
+export const STANCE_TEXT: Record<QuoteStance, string> = {
+  apoya: "apoya lo que se dijo",
+  contradice: "contradice lo que se dijo",
+  matiza: "matiza lo que se dijo",
+};
+
+/** Why there is no literal passage. */
+export const GAP_TEXT: Record<PassageGap, string> = {
+  buscador: "Sin fragmento de la fuente: el buscador da los enlaces, no el texto de las páginas.",
+  no_encontrado: "Sin fragmento de la fuente: se leyó la página y no se encontró ninguno que se pudiera comprobar.",
+};
+
+/** What somebody said about this claim later or before. `all`: where to look for the other claim. */
+export function rectifiedText(c: Claim, all: Claim[]): string | undefined {
+  if (!c.correctedBy) return undefined;
+  const later = all.find((x) => x.id === c.correctedBy);
+  return later ? `Corregido después: ${later.claim}` : "Corregido después.";
+}
+
+/** What the card said before the deep check, the second check's verdict included when it disagreed. */
+export function beforeText(c: Claim): string | undefined {
+  const [first, second] = c.deep?.before ?? [];
+  if (!first) return undefined;
+  return `Comprobado a fondo. Antes: ${LABEL_TEXT[first]}${second ? `; la segunda comprobación decía: ${LABEL_TEXT[second]}` : ""}.`;
+}
 
 /** A fast verdict that stands alone. Finding nothing is neither agreeing nor disagreeing. */
 export const UNCONFIRMED_TEXT: Record<Unconfirmed, string> = {

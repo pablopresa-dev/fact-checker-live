@@ -1,33 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import type { Claim } from "@fcl/shared";
 import { UNCONFIRMED_TEXT, factOf, plural, type Place } from "./model";
-import { SourcesList } from "./Sources";
-import { COUNT_WORDS, countsOf, summaryOrder, summaryText } from "./summary-text";
-import { Disagreement, VerdictWord, Who } from "./Verdict";
+import { Report } from "./Report";
+import type { Span } from "./report-text";
+import { SearchSuggestions, SourcesList } from "./Sources";
+import { COUNT_WORDS, countsOf, summaryOrder } from "./summary-text";
+import { Disagreement, Question, Rectified, VerdictWord, Who } from "./Verdict";
 
 interface Props {
   claims: Claim[];
+  /** From the first thing heard to the last one. */
+  span?: Span;
   place: Place;
   onBack: () => void;
   onNew: () => void;
 }
 
-export function Summary({ claims, place, onBack, onNew }: Props) {
-  const [copied, setCopied] = useState<"yes" | "failed">();
+export function Summary({ claims, span, place, onBack, onNew }: Props) {
+  const [reporting, setReporting] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const done = summaryOrder(claims);
   const pending = claims.length - done.length;
 
   useEffect(() => title.current?.focus(), []);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(summaryText(claims, place));
-      setCopied("yes");
-    } catch {
-      setCopied("failed");
-    }
-  };
 
   return (
     <main className="summary">
@@ -48,9 +43,9 @@ export function Summary({ claims, place, onBack, onNew }: Props) {
       {pending ? <p className="hint">{plural(pending, "dato sigue", "datos siguen")} sin comprobar.</p> : null}
 
       <div className="summary-actions">
-        {done.length ? (
-          <button type="button" className="cta-start" onClick={() => void copy()}>
-            Copiar resumen
+        {claims.length && !reporting ? (
+          <button type="button" className="cta-start" onClick={() => setReporting(true)}>
+            Preparar informe
           </button>
         ) : null}
         <button type="button" className="dock-btn" onClick={onBack}>
@@ -60,22 +55,14 @@ export function Summary({ claims, place, onBack, onNew }: Props) {
           Nueva sesión
         </button>
       </div>
-      <p className="small" role="status">
-        {copied === "yes" ? <strong>Resumen copiado. </strong> : null}
-        {copied === "failed" ? <strong>El navegador no deja copiar: selecciona el texto y cópialo tú. </strong> : null}
+      <p className="small">
         No se guarda en ningún sitio: se borra al empezar otra sesión o cerrar la página.
+        {reporting ? " Si vuelves a la sesión, el informe se empieza de nuevo." : ""}
       </p>
-      {copied === "failed" ? (
-        <textarea
-          className="copy-text"
-          readOnly
-          rows={8}
-          value={summaryText(claims, place)}
-          aria-label="Texto del resumen"
-          onFocus={(e) => e.currentTarget.select()}
-        />
-      ) : null}
 
+      {reporting ? <Report claims={claims} span={span} place={place} /> : null}
+
+      {reporting && done.length ? <h2>Datos comprobados</h2> : null}
       <ul className="timeline">
         {done.map((c) => (
           <li key={c.id} className="timeline-item">
@@ -83,9 +70,12 @@ export function Summary({ claims, place, onBack, onNew }: Props) {
               <VerdictWord claim={c} size="sm" />
               <Who claim={c} withTime />
             </div>
-            <p className="claim-quote">«{c.claim}»</p>
+            <p className="claim-quote">{c.claim}</p>
+            <Rectified claim={c} all={claims} />
             <p className="verdict-summary">{factOf(c)}</p>
             <SourcesList sources={c.sources} />
+            {c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
+            {c.question ? <Question text={c.question} /> : null}
             {c.unconfirmed ? <p className="small">{UNCONFIRMED_TEXT[c.unconfirmed]}</p> : null}
             {c.second ? (
               <section className="second" aria-label="Segunda comprobación">
