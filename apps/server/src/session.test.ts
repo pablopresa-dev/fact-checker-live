@@ -103,7 +103,8 @@ test("a repetition in other words goes on the same card and is not checked again
     [{ quote: "soy el presidente que más veces ha ido a Ceuta", claim: "Sánchez es el presidente que más veces ha visitado Ceuta", score: 0.9, kind: "cifra" }],
     [{ quote: "no ha habido presidente que haya estado más veces en Ceuta que yo", claim: "Ningún presidente ha visitado Ceuta más veces que Sánchez", score: 0.9, kind: "cifra", repeatOf: 1 }],
   ]);
-  h.session.handle({ type: "text_input", seq: 1, text: "Soy el presidente que más veces ha ido a Ceuta." });
+  // The name the rewrite uses must have been heard.
+  h.session.handle({ type: "text_input", seq: 1, text: "Yo, Sánchez, soy el presidente que más veces ha ido a Ceuta." });
   await settle();
   h.session.handle({ type: "text_input", seq: 2, text: "No ha habido presidente que haya estado más veces en Ceuta que yo." });
   await settle();
@@ -348,7 +349,7 @@ test("five checks run in parallel and a sixth waits for a free slot", async () =
     },
   });
   try {
-    session.handle({ type: "text_input", seq: 1, text: "Seis datos." });
+    session.handle({ type: "text_input", seq: 1, text: Array.from({ length: 6 }, (_, i) => `Hubo ${40 + i} visitantes.`).join(" ") });
     await new Promise((r) => setImmediate(r));
     assert.equal(pending.length, 5);
     pending.shift()!();
@@ -390,7 +391,7 @@ test("a burst spends the checks saved up, then the budget refills at the per-min
     },
   });
   session.handle({ type: "hello", mode: "auto" });
-  session.handle({ type: "text_input", seq: 1, text: "Veinte datos seguidos." });
+  session.handle({ type: "text_input", seq: 1, text: burst.map((b) => b.claim).join(". ") });
   await flush();
   // A fresh session has 12 checks saved up: the burst takes them all at once.
   assert.equal(checked.length, 12);
@@ -515,7 +516,7 @@ test("reaching the session limit of automatic checks is said once, and the butto
   });
   try {
     session.handle({ type: "hello", mode: "auto" });
-    session.handle({ type: "text_input", seq: 1, text: "Un dato del paro, otro del IPC y otro de la deuda." });
+    session.handle({ type: "text_input", seq: 1, text: "Un dato del paro, un 11 % en 2025, otro del IPC, un 12 %, y otro de la deuda, un 13 %." });
     await settle();
     assert.equal(checked, 1);
     assert.equal(notices.filter((n) => /Límite de 1 comprobaciones/.test(n)).length, 1);

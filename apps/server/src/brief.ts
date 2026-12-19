@@ -3,7 +3,7 @@
  * session's memory and reaches the models only as data. Pure functions.
  */
 import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief, type Speaker } from "@fcl/shared";
-import { normalize } from "./text.ts";
+import { normalize, sameWord, spokenNumbers } from "./text.ts";
 
 /** One line of plain text: no control or invisible characters, no line breaks that could imitate a prompt section. */
 function cleanText(value: unknown, max: number): string {
@@ -100,4 +100,99 @@ export function guessedParticipant(
     && !(onSide.length === 1 && onSide[0] === p)
     // Two participants can share a surname: one of them being heard explains the word.
     && !named.some((o) => o !== p && wasHeard(nameWords(o.name))));
+}
+
+/** Capitalized words that name nobody in particular: «Comunidad de Madrid» brings only Madrid. */
+const GENERIC = new Set(("comunidad ministerio ministro ministra gobierno estado congreso senado ley partido union ayuntamiento junta "
+  + "reino tribunal constitucion real consejo banco universidad policia administracion seguridad social hacienda autonoma "
+  + "presidente presidenta parlamento camara iglesia corona boletin oficial instituto nacional audiencia suprema supremo").split(" "));
+/** After the capitalized first word of a sentence: "Existe una ley", "Sube el paro". A name is followed by its verb. */
+const AFTER_OPENER = /^(?:el|la|los|las|un|una|unos|unas|en|de|del|a|al|por|que|mas|menos|\d\S*)$/;
+const OPENER = /^(?:[a-z]+(?:aron|ieron|mente)|hay|ha|han|hubo|es|era|fue|cada|segun|casi|ningun\w*|nadie|alguien|tod[oa]s?|much[oa]s?|poc[oa]s?|no|ya|tambien|gran|gente)$/;
+const FUNCTION_WORD = /^(?:el|la|lo|un|una|de|del|al|a|y|e|o|u|su|se|le|que|este|esta|esto|ese|esa|eso|aquel|aquella|yo|llamada)$/;
+const ROMAN = /^[IVXLCDM]+$/;
+const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+const NAME_RUN = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}'’-]*(?: \p{Lu}[\p{L}\p{N}'’-]*)*/gu;
+
+/** Initials of a name, single and doubled: "INE", "CCOO". */
+function initialsOf(name: string): string[] {
+  const initials = normalize(name).split(" ").filter((w) => !FUNCTION_WORD.test(w) && !PARTICLES.has(w)).map((w) => w[0]!);
+  return initials.length < 2 ? [] : [initials.join(""), initials.map((c) => c + c).join("")];
+}
+
+/** Years and months that "el año pasado", "hace dos años" or "este mes" name without saying them. */
+function impliedDates(heard: string, today: string): { years: number[]; months: string[] } {
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)) - 1;
+  const years: number[] = [], months: string[] = [];
+  // A day and a month without a year are this year's.
+  const month_ = new RegExp(`\\b(?:${MONTH_NAMES.join("|")})\\b`);
+  if (/\b(?:este ano|ano actual|hoy|ahora|actualmente|este mes|esta semana|ayer)\b/.test(heard) || month_.test(heard)) years.push(year);
+  if (/\b(?:ano pasado|pasado ano|ultimo ano)\b/.test(heard)) years.push(year - 1);
+  if (/\b(?:ano que viene|proximo ano)\b/.test(heard)) years.push(year + 1);
+  for (const m of heard.matchAll(/\bhace (?:unos |casi |mas de )?(\d+|un) anos?\b/g)) years.push(year - (m[1] === "un" ? 1 : Number(m[1])));
+  // «La ley del 78», «los años 90».
+  for (const m of heard.matchAll(/\b(?:el|del|anos) (\d\d)\b(?! ?%| por ciento)/g)) years.push(1900 + Number(m[1]), 2000 + Number(m[1]));
+  if (/\b(?:este mes|hoy|ayer|esta semana)\b/.test(heard)) months.push(MONTH_NAMES[month]!);
+  if (/\bmes pasado\b/.test(heard)) months.push(MONTH_NAMES[(month + 11) % 12]!);
+  return { years, months };
+}
+
+/**
+ * What a rewritten claim brings that nobody said and the brief does not have. Resolving «esa ley» is reading what was
+ * said, so every figure, date and name in the result must come from there. A longer form of a name that was heard
+ * («Irene Montero» for «Montero») is cut back to what was heard instead: which Montero it is would be a guess.
+ * `quote` decides one case only: the conversations take place in Spain, so "aquí" may be written as "España".
+ */
+export function groundClaim(claim: string, quote: string, heard: string, brief: SessionBrief | undefined, today: string):
+{ claim: string; invented?: "figure" | "name" } {
+  const source = [heard, ...(brief ? [brief.topic, ...(brief.participants ?? []).flatMap((p) => [p.name, p.role]), ...(brief.vocabulary ?? [])] : [])]
+    .filter(Boolean).join(" . ");
+  const text = normalize(source);
+  const implied = impliedDates(text, today);
+
+  const amounts = spokenNumbers(source);
+  const said = (n: number) => n === 1 || amounts.includes(n) || implied.years.includes(n)
+    // «Uno sesenta» is 1,60.
+    || amounts.some((a, i) => i > 0 && Number(`${amounts[i - 1]}.${a}`) === n);
+  if (!spokenNumbers(claim.replace(/\bcovid[- ]?19\b/gi, "covid")).every(said)) return { claim, invented: "figure" };
+  const claimWords = normalize(claim).split(" ");
+  if (MONTH_NAMES.some((m) => claimWords.includes(m) && !text.split(" ").includes(m) && !implied.months.includes(m))) {
+    return { claim, invented: "figure" };
+  }
+
+  const list = text.split(" ");
+  // Two words heard can be one name: «bil du».
+  const words = new Set([...list, ...list.slice(1).map((w, i) => list[i]! + w)]);
+  const longNames = source.match(/\p{Lu}\p{L}+(?: (?:(?:de|del|la|las|los|y) ){0,2}\p{Lu}\p{L}+)+/gu) ?? [];
+  const spelledOut = new Set(longNames.flatMap(initialsOf));
+  const shortNames = (source.match(/(?<!\p{L})\p{Lu}{2,6}(?:\. ?\p{Lu}{2})?(?!\p{L})/gu) ?? []).map((w) => w.replace(/[. ]/g, "").toLowerCase());
+  // «el INE» lets the claim spell it out, and «el Partido Socialista» lets it say «PSOE».
+  const expanded = new Set((claim.match(/\p{Lu}\p{L}+(?: (?:(?:de|del|la|las|los|y) ){0,2}\p{Lu}\p{L}+)+/gu) ?? [])
+    .filter((n) => initialsOf(n).some((a) => shortNames.some((s) => s.startsWith(a))))
+    .flatMap((n) => normalize(n).split(" ")));
+  const wasHeard = (w: string) => words.has(w) || expanded.has(w)
+    || [...spelledOut].some((a) => a.length >= 2 && w.length <= 6 && w.startsWith(a))
+    || [...words].some((o) => o.length >= 4 && w.length >= 4 && (sameWord(w, o) || soundsLike(w, o)));
+  const spain = !/\b(?:alli|alla|ahi|(?:ese|aquel) (?:pais|sitio|lugar))\b/.test(normalize(quote));
+
+  let out = claim;
+  // Written in capitals throughout, a capital says nothing about names.
+  if (claim === claim.toUpperCase()) return { claim };
+  for (const run of claim.matchAll(NAME_RUN)) {
+    const parts = run[0].split(" ");
+    const next = normalize(claim.slice(run.index + run[0].length)).split(" ")[0]!;
+    const opens = (raw: string, i: number) => run.index === 0 && i === 0
+      && (OPENER.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && AFTER_OPENER.test(next)));
+    const names = parts.filter((raw, i) => {
+      const w = normalize(raw);
+      return w && !/\d/.test(raw) && !ROMAN.test(raw) && !FUNCTION_WORD.test(w) && !GENERIC.has(w) && !opens(raw, i) && !(spain && w === "espana");
+    });
+    const missing = names.filter((raw) => !wasHeard(normalize(raw)));
+    if (!missing.length || initialsOf(run[0]).some((a) => shortNames.some((s) => s.startsWith(a)))) continue;
+    if (missing.length === names.length) return { claim, invented: "name" };
+    const kept = parts.filter((raw) => !missing.includes(raw)).join(" ");
+    out = out.replace(run[0], kept);
+  }
+  return { claim: out };
 }

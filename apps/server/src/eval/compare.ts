@@ -110,7 +110,7 @@ export async function compare(args: string[]) {
     ...read(join(root, "detector.es.jsonl")).map((x, i) => ({
       set: simple,
       at: i,
-      input: { context: "", fresh: x.text },
+      input: { context: x.context ?? "", fresh: x.text },
       expected: x.checkable,
     })),
   );

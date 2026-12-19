@@ -19,6 +19,8 @@ if (process.argv[2] === "--comparar-jev") {
 interface Row {
   text: string;
   checkable: boolean;
+  /** What was said before, only to resolve references. */
+  context?: string;
 }
 
 const file = fileURLToPath(new URL("../../../../eval/detector.es.jsonl", import.meta.url));
@@ -41,9 +43,10 @@ const mistakes: string[] = [];
 for (const row of rows) {
   const t0 = Date.now();
   try {
-    const claims = await detectClaims({ context: "", fresh: row.text });
+    const claims = await detectClaims({ context: row.context ?? "", fresh: row.text });
     latencies.push(Date.now() - t0);
-    const best = Math.max(0, ...claims.map((c) => c.score));
+    // A held claim waits for the button: it is not checked on its own.
+    const best = Math.max(0, ...claims.filter((c) => !c.hold).map((c) => c.score));
     const predicted = best >= config.detectThreshold;
     if (predicted && row.checkable) tp++;
     else if (predicted && !row.checkable) {

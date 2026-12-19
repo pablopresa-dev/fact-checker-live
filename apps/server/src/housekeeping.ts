@@ -106,6 +106,38 @@ export function alwaysWorthChecking(claim: string, quote: string, kind: ClaimKin
   });
 }
 
+/** Nobody says these and means them. «No es broma» is the opposite. */
+const SARCASM = new RegExp([
+  String.raw`\by (?:yo soy|mi (?:abuela|abuelo|madre|padre|tia|tio|prima|primo|hermana|hermano|cunada|cunado|perro|gato) es) (?:el |la |un |una )?(?:papa|rey|reina|princesa|principe|napoleon|cleopatra|astronauta|batman|superman|obispo|emperador|emperatriz|marciano|extraterrestre)\b`,
+  String.raw`\bno te (?:fastidia|jode|joroba|amuela)\b`,
+  String.raw`\blos (?:cerdos|burros|elefantes|peces) vuelan\b|\bcuando las ranas crien pelo\b`,
+  String.raw`(?<!\bno )\b(?:es|era|estoy|estaba|lo digo|lo decia) (?:(?:de|en) )?(?:broma|coña|cona|cachondeo|guasa)\b|\bmodo ironia\b|(?<!\bno )\bes ironia\b`,
+].join("|"));
+/** «Sí, claro, y…» opens both a mockery and a serious "yes, and besides". */
+const MOCK_ASSENT = /\b(?:si claro|claro que si|seguro) y (?!ademas\b|tambien\b|encima\b|por eso\b)/;
+/** "Te lo he dicho un millón de veces": a private count that nobody means or could look up. */
+const PRIVATE_EXAGGERATION = /\b(?:te|os|se) l[oa]s? (?:he|hemos|habia|tengo|tenemos) (?:dich|repetid|explicad|contad|pedid|preguntad|avisad|advertid)[oa]s? (?:ya )?(?:como )?(?:(?:un|1|\d+) (?:millon(?:es)?|billon(?:es)?) de|mil(?:es de)?|millones de|\d{3,}|cientos de) veces\b/;
+
+/** The sentence of `text` that contains the quote. Another sentence may be another person's answer. */
+function sentenceOf(text: string, quote: string): string {
+  const at = quote ? text.toLowerCase().indexOf(quote.toLowerCase()) : -1;
+  if (at < 0) return quote;
+  const ends = [...text.matchAll(/[.!?…]+(?=\s|$)/g)].map((m) => m.index + m[0].length);
+  const last = quote.trimEnd().length + at;
+  return text.slice(ends.filter((e) => e <= at).at(-1) ?? 0, ends.find((e) => e >= last) ?? text.length);
+}
+
+/**
+ * Whether a claim waits as irony or as an exaggeration. We do not hear the tone, so the model's opinion is not enough:
+ * the words must show it, in the same sentence. A wrong "it was a joke" would hide something false said in earnest.
+ */
+export function soundsIronic(claim: string, quote: string, fresh: string, modelSaysSo: boolean): boolean {
+  if (PRIVATE_EXAGGERATION.test(normalize(quote))) return true;
+  if (!modelSaysSo) return false;
+  const sentence = normalize(sentenceOf(fresh, quote));
+  return SARCASM.test(sentence) || (MOCK_ASSENT.test(sentence) && !numbersIn(`${claim} ${quote}`).length);
+}
+
 interface Scored {
   claim: string;
   quote: string;
