@@ -104,6 +104,7 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
                 <Card
                   key={c.id}
                   claim={c}
+                  all={fc.all}
                   canCheck={fc.canCheck(c)}
                   onCheck={() => fc.check(c.id)}
                   canDeepen={fc.canDeepen(c)}

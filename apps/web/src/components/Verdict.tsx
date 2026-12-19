@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { LABEL_TEXT, type Claim, type VerdictFrom } from "@fcl/shared";
-import { LABEL_ICON, SPEAKER_NAME, UNCONFIRMED_TEXT, factOf, labelOf, pendingText } from "./model";
-import { SourcesList, SpectrumBar } from "./Sources";
+import { GAP_TEXT, LABEL_ICON, UNCONFIRMED_TEXT, beforeText, factOf, labelOf, pendingText, rectifiedText, whoSaid } from "./model";
+import { SearchSuggestions, SourcesList, SpectrumBar } from "./Sources";
 
 const time = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
 
@@ -18,9 +19,10 @@ export function VerdictWord({ claim: c, size = "" }: { claim: Claim; size?: "sm"
 }
 
 export function Who({ claim: c, withTime = false }: { claim: Claim; withTime?: boolean }) {
+  const who = whoSaid(c);
   return (
     <span className="who">
-      {c.speaker ? <span className={`speaker ${c.speaker}`}>{SPEAKER_NAME[c.speaker]}</span> : null}
+      {who ? <span className={`speaker ${c.attribution ?? c.speaker}`}>{who}</span> : null}
       {withTime ? <time dateTime={new Date(c.createdAt).toISOString()}>{time.format(c.createdAt)}</time> : null}
     </span>
   );
@@ -43,9 +45,44 @@ export function Disagreement({ claim: c }: { claim: Claim }) {
   );
 }
 
+/** Somebody rectified: the claim that was corrected and the one that corrects it both say so. */
+export function Rectified({ claim: c, all }: { claim: Claim; all: Claim[] }) {
+  const later = rectifiedText(c, all);
+  return (
+    <>
+      {later ? <p className="rectified">{later}</p> : null}
+      {c.corrects ? <p className="rectified">Corrige lo dicho antes</p> : null}
+    </>
+  );
+}
+
+/** A question to ask at the table. */
+export function Question({ text }: { text: string }) {
+  const [copied, setCopied] = useState<"yes" | "failed">();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("yes");
+    } catch {
+      setCopied("failed");
+    }
+  };
+  return (
+    <div className="question">
+      <p>Para aclararlo: {text}</p>
+      <button type="button" onClick={() => void copy()} aria-label={`Copiar la pregunta: ${text}`}>
+        Copiar
+      </button>
+      <span className="small" role="status">
+        {copied === "yes" ? "Copiada" : copied === "failed" ? "El navegador no deja copiar: selecciónala tú." : ""}
+      </span>
+    </div>
+  );
+}
+
 /** What is known besides the verdict: whether the second check agrees, human reviews and the deep check. */
 function MoreChecks({ claim: c, canDeepen, onDeepen }: Pick<Props, "claim" | "canDeepen" | "onDeepen">) {
-  const before = c.deep?.before ?? [];
+  const before = beforeText(c);
   return (
     <>
       {c.completing ? (
@@ -77,12 +114,7 @@ function MoreChecks({ claim: c, canDeepen, onDeepen }: Pick<Props, "claim" | "ca
           {c.deep.note}
         </p>
       ) : null}
-      {before.length ? (
-        <p className="small">
-          Comprobado a fondo. Antes: {LABEL_TEXT[before[0]!]}
-          {before[1] ? `; la segunda comprobación decía: ${LABEL_TEXT[before[1]]}` : ""}.
-        </p>
-      ) : null}
+      {before ? <p className="small">{before}</p> : null}
       {canDeepen ? (
         <div className="deepen">
           <button type="button" className="check-btn" onClick={onDeepen} title="Lee páginas completas. Puede tardar hasta 40 segundos.">
@@ -105,6 +137,7 @@ function Details({ claim: c }: { claim: Claim }) {
       {c.explanation ? <p>{c.explanation}</p> : null}
       {c.consensus ? <p>{c.consensus}</p> : null}
       {c.second?.explanation ? <p>Segunda comprobación: {c.second.explanation}</p> : null}
+      {c.passageGap ? <p className="small">{GAP_TEXT[c.passageGap]}</p> : null}
       <SpectrumBar sources={c.sources} />
       {c.from ? <p className="small">{FROM_TEXT[c.from]}</p> : null}
       {c.note ? <p className="small">{c.note}</p> : null}
@@ -121,6 +154,8 @@ function Details({ claim: c }: { claim: Claim }) {
 
 interface Props {
   claim: Claim;
+  /** Every claim of the session, to find the one that corrects this. */
+  all: Claim[];
   canCheck: boolean;
   onCheck: () => void;
   canDeepen: boolean;
@@ -128,14 +163,17 @@ interface Props {
 }
 
 /** Sentence, correct fact, sources: the same order everywhere. */
-export function VerdictBody({ claim: c, canCheck, onCheck, canDeepen, onDeepen }: Props) {
+export function VerdictBody({ claim: c, all, canCheck, onCheck, canDeepen, onDeepen }: Props) {
   const fact = factOf(c);
   return (
     <>
-      <p className="claim-quote">«{c.claim}»</p>
+      <p className="claim-quote">{c.claim}</p>
+      <Rectified claim={c} all={all} />
       {fact ? <p className="verdict-summary">{fact}</p> : null}
       {c.status === "candidate" && c.note ? <p className="small">{c.note}</p> : null}
       <SourcesList sources={c.sources} />
+      {c.status === "done" && c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
+      {c.question ? <Question text={c.question} /> : null}
       {c.status === "done" ? <MoreChecks claim={c} canDeepen={canDeepen} onDeepen={onDeepen} /> : null}
       {canCheck ? (
         <button type="button" className="check-btn" onClick={onCheck}>

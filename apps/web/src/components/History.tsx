@@ -33,7 +33,7 @@ export function History({ claims, place, canCheck, onCheck, canDeepen, onDeepen,
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
 
-  const bySpeaker = claims.filter((c) => speaker === "todos" || c.speaker === speaker);
+  const bySpeaker = claims.filter((c) => speaker === "todos" || c.speaker === speaker || c.attribution === "dudosa");
   const shown = bySpeaker.filter((c) => verdict === "todos" || verdictOf(c) === verdict);
 
   return (
@@ -82,6 +82,7 @@ export function History({ claims, place, canCheck, onCheck, canDeepen, onDeepen,
               </div>
               <VerdictBody
                 claim={c}
+                all={claims}
                 canCheck={canCheck(c)}
                 onCheck={() => onCheck(c.id)}
                 canDeepen={canDeepen(c)}

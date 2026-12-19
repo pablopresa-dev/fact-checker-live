@@ -1132,6 +1132,205 @@ p.banner {
   margin-top: 0;
 }
 
+.speaker.dudosa {
+  border-style: dashed;
+  white-space: normal;
+}
+
+.rectified {
+  margin: 0 0 8px;
+  color: #fde68a;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.passage {
+  margin: 12px 0 0;
+  padding-left: 12px;
+  border-left: 2px solid rgba(56, 189, 248, 0.45);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.passage figcaption {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.stance { font-weight: 650; }
+.stance.apoya { color: #6ee7b7; }
+.stance.contradice { color: #fca5a5; }
+.stance.matiza { color: #fde68a; }
+
+.passage blockquote {
+  margin: 4px 0;
+}
+
+.passage a {
+  color: #bae6fd;
+  font-size: 13px;
+}
+
+/* The height is fixed because the page cannot measure somebody else's frame: nothing moves when it loads. */
+.suggestions {
+  display: block;
+  flex-shrink: 0;
+  width: 100%;
+  height: 64px;
+  margin-top: 12px;
+  border: 0;
+  border-radius: 8px;
+}
+
+.question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 12px;
+  color: #cbd5e1;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.question p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.question button {
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+/* ---------- report ---------- */
+
+.report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.report h2, .report h3, .report p, .summary > h2 {
+  margin: 0;
+}
+
+.report h2 {
+  outline: 0;
+}
+
+.report h3, .report legend {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.report fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.report legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.report-field input, .report-field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  background: #0a101d;
+  color: var(--text);
+  font: inherit;
+}
+
+.pick-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 0;
+  color: #cbd5e1;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.pick > span {
+  min-width: 0;
+}
+
+.pick input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+
+.pick-heard {
+  display: block;
+}
+
+.formats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+.report .pii {
+  color: #fde68a;
+  font-size: 13px;
+}
+
+.report .pick-list .pii {
+  margin: 0 0 6px 28px;
+}
+
+.report-preview {
+  width: 100%;
+  height: 480px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+iframe.report-preview {
+  background: #fff;
+}
+
+pre.report-preview {
+  padding: 14px;
+  overflow: auto;
+  background: #0a101d;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- brief ---------- */
 
 .brief-line {
@@ -1363,17 +1562,6 @@ p.banner {
 
 .summary > .small, .summary > .hint {
   margin: 0;
-}
-
-.copy-text {
-  width: 100%;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.25);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
 }
 
 /* ---------- compact view: floating window, or inside the page ---------- */
