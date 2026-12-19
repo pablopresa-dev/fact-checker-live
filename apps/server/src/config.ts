@@ -56,6 +56,8 @@ export const config = {
   fastTimeoutMs: num("VERIFY_FAST_TIMEOUT_MS", 12_000),
   /** Streams the Gemini verifier, so `onPartial` can deliver the headline first. Only used when a caller passes it. */
   verifyStream: flag("VERIFY_STREAM", false),
+  /** Asks the Gemini verifier for a very short explanation, so the answer (and the links that come at its end) ends sooner. */
+  verifyBrief: flag("VERIFY_BRIEF", false),
   /** In-memory cache of verdicts shared by every session (verify/cache.ts). */
   verifyCache: flag("VERIFY_CACHE", false),
   /**

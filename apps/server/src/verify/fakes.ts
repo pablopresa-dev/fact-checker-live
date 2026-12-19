@@ -5,12 +5,13 @@ import { config } from "../config.ts";
 export type Reply = (url: string, init: RequestInit | undefined) => Response | Promise<Response>;
 
 /** Replaces fetch for one test. Anything that is not answered here fails loudly instead of reaching the network. */
-export function fakeNetwork(t: TestContext, routes: { gemini?: Reply; factcheck?: Reply }) {
-  const calls: { to: "gemini" | "factcheck" | "other"; url: string; body: string; headers: Headers }[] = [];
+export function fakeNetwork(t: TestContext, routes: { gemini?: Reply; factcheck?: Reply; wikipedia?: Reply }) {
+  const calls: { to: "gemini" | "factcheck" | "wikipedia" | "other"; url: string; body: string; headers: Headers }[] = [];
   t.mock.method(globalThis, "fetch", async (target: string | URL | Request, init?: RequestInit) => {
     const url = target instanceof Request ? target.url : String(target);
     const host = new URL(url).hostname;
-    const to = host === "generativelanguage.googleapis.com" ? "gemini" : host === "factchecktools.googleapis.com" ? "factcheck" : "other";
+    const to = host === "generativelanguage.googleapis.com" ? "gemini" : host === "factchecktools.googleapis.com" ? "factcheck"
+      : host === "es.wikipedia.org" ? "wikipedia" : "other";
     calls.push({ to, url, body: typeof init?.body === "string" ? init.body : "", headers: new Headers(init?.headers) });
     const route = to === "other" ? undefined : routes[to];
     if (!route) throw new Error(`unexpected request to ${host}`);
@@ -47,15 +48,18 @@ interface Piece {
   /** Sites cited by the answer. */
   cites?: string[];
   finish?: string;
+  /** Google's search suggestions. */
+  suggestions?: string;
 }
 
-export function geminiBody({ text, cites, finish }: Piece, extra: object = {}): object {
+export function geminiBody({ text, cites, finish, suggestions }: Piece, extra: object = {}): object {
   return {
     candidates: [{
       content: { role: "model", parts: text === undefined ? [] : [{ text }] },
       ...(finish ? { finishReason: finish } : {}),
       ...(cites ? {
         groundingMetadata: {
+          ...(suggestions !== undefined && { searchEntryPoint: { renderedContent: suggestions } }),
           groundingChunks: cites.map((site) => ({ web: { title: site, uri: `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${site}` } })),
           groundingSupports: [{ groundingChunkIndices: cites.map((_, i) => i) }],
         },

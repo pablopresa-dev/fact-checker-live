@@ -1,7 +1,7 @@
 import { UrlRetrievalStatus, type GenerateContentResponse } from "@google/genai";
 import { config } from "../config.ts";
 import { gemini } from "../gemini.ts";
-import { candidateHost, citedCandidates, finishVerdict, selectSources, thinkingLevel, verifierInstructions, verifierRequest } from "./google.ts";
+import { candidateHost, citedCandidates, finishVerdict, searchSuggestions, selectSources, thinkingLevel, verifierInstructions, verifierRequest } from "./google.ts";
 import { logLanes, type LaneTiming } from "./lanes.ts";
 import { normalizeHost } from "./lean.ts";
 import { isPublicUrl } from "./safe-url.ts";
@@ -41,7 +41,14 @@ export function deepVerdict(res: GenerateContentResponse, input?: VerifyInput): 
   const read = cited.length ? pages.filter((p) => hosts.has(normalizeHost(p.url))) : pages;
   // A page could slip an address into the prose; links only come from the tools.
   const text = (res.text ?? "").replace(ADDRESS, "").replace(/\(\s*\)/g, "");
-  return { ...finishVerdict(text, selectSources([...read, ...cited]), "google", input), pagesRead: pages.length };
+  const suggestions = searchSuggestions(res);
+  return {
+    ...finishVerdict(text, selectSources([...read, ...cited]), "google", input),
+    // Google's tool reads the pages and reports their addresses, not their text: there is nothing to check a quote against.
+    passageGap: "no_encontrado",
+    ...(suggestions && { searchSuggestions: suggestions }),
+    pagesRead: pages.length,
+  };
 }
 
 /**

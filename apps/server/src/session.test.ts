@@ -187,6 +187,19 @@ test("interim scans start at 45 characters after 900 ms or after a 350 ms pause"
   }
 });
 
+test("text without a whole new sentence makes no call and does not delay the next one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const h = harness([]);
+  const send = (seq: number, text: string) => h.session.handle({ type: "transcript", kind: "interim", seq, text });
+  t.after(() => h.session.close());
+  const half = "El año pasado el paro registrado en toda España ";
+  send(1, half);
+  t.mock.timers.tick(300);
+  assert.equal(h.inputs.length, 0);
+  send(2, `${half}bajó un 5 por ciento. Y ahora`);
+  assert.equal(h.inputs.length, 1, "at once: the 900 ms count from the last call, and there was none");
+});
+
 test("a final transcript only sends the detector what the interim text had not reached", async () => {
   const h = harness([]);
   const scanned = "Primera frase con un dato del paro. Segunda frase con otro dato del IPC.";

@@ -341,6 +341,7 @@ test("the times follow the sentence from the audio to the verdict and hold no te
   assert.deepEqual(rest, {
     status: "done", label: "respaldado", trigger: "auto", speculative: false, agreed: true, lane: "fast",
     transcribeMs: 700, settleMs: 340, queueMs: 0, detectMs: 800, waitMs: 0, verifyMs: 2500, completeMs: 5500, totalMs: 3640,
+    speechToCardMs: 4340,
   });
   assert.doesNotMatch(JSON.stringify(times), /paro/);
 });
@@ -360,6 +361,68 @@ test("the report gives each stage and who won, without any text", () => {
   assert.deepEqual(s.stages.verifyMs, { n: 4, median: 3000, p90: 9000, max: 9000 });
   assert.equal(s.stages.transcribeMs, undefined);
   assert.match(timesReport(s), /comprobación → primer veredicto\s+4\s+3000\s+9000/);
+});
+
+test("the report says how many cards came in under 5 s, and how many could not be timed", () => {
+  const base = { id: "a", trigger: "auto", speculative: false, status: "done" } as const;
+  const s = summarizeTimes([{ ...base, speechToCardMs: 4_999 }, { ...base, speechToCardMs: 5_000 }, { ...base, speechToCardMs: 9_000 }, base]);
+  assert.deepEqual(s.speechToCard, { measured: 3, unmeasured: 1, under5sPct: 33 });
+  assert.deepEqual(s.stages.speechToCardMs, { n: 3, median: 5_000, p90: 9_000, max: 9_000 });
+  assert.match(timesReport(s), /menos de 5 s: 33 % de 3 medidas\. Sin poder medirse: 1/);
+  assert.match(timesReport(summarizeTimes([base])), /sin medir\. Sin poder medirse: 1/);
+});
+
+test("a card without sources, or one that a person asks for later, has no time from the end of the sentence", async (t) => {
+  for (const [sources, label] of [[[], "sin_datos"], [src("ine.es"), "respaldado"]] as const) {
+    const h = harness(t);
+    h.session.handle({ type: "transcript", kind: "final", text: SAID, seq: 1, speechAgoMs: 500 });
+    await tick();
+    if (label === "sin_datos") h.checks[0]!.end({ ...FAST, label, sources: [...sources], from: undefined });
+    else {
+      h.checks[0]!.fail(new Error("se cayó"));
+      await tick();
+      h.session.handle({ type: "check_claim", claimId: h.card().id });
+      h.checks[1]!.end(FAST);
+    }
+    await tick();
+    assert.equal(h.card().status, "done");
+    assert.equal(h.times.at(-1)!.speechToCardMs, undefined);
+  }
+});
+
+test("the card carries the search suggestions, why there is no passage and a question, and a new check clears them", async (t) => {
+  const h = harness(t);
+  await h.say("El paro es del 12,2 por ciento.");
+  const { id } = h.card();
+  h.checks[0]!.end({ ...FAST, from: undefined, label: "contradicho", passageGap: "buscador", searchSuggestions: "<div>a</div>" });
+  await tick();
+  assert.equal(h.card().passageGap, "buscador");
+  assert.equal(h.card().searchSuggestions, "<div>a</div>");
+  assert.equal(h.card().question, "¿A qué fecha exacta corresponde ese 12,2 por ciento?");
+  h.deepen();
+  h.deeps[0]!.end({ ...DEEP, label: "respaldado", passageGap: "no_encontrado", searchSuggestions: "<div>b</div>" });
+  await tick();
+  assert.equal(h.card().id, id);
+  assert.equal(h.card().passageGap, "no_encontrado");
+  assert.equal(h.card().searchSuggestions, "<div>b</div>");
+  assert.equal(h.card().question, undefined);
+});
+
+test("what was held as irony gets no question, even when somebody asks for the check", async (t) => {
+  withConfig(t, {});
+  const sent: Claim[] = [];
+  const session = new Session((m) => { if (m.type === "claim") sent.push(m.claim); }, {
+    detect: async ({ fresh }) => [{ quote: fresh, claim: fresh, kind: "cifra", score: 0.9, hold: "ironia" }],
+    verify: async () => ({ ...FAST, from: undefined, label: "contradicho" }),
+  });
+  t.after(() => session.close());
+  session.handle({ type: "hello", mode: "auto" });
+  session.handle({ type: "text_input", text: "El paro es del 99 por ciento.", seq: 1 });
+  await tick();
+  session.handle({ type: "check_claim", claimId: sent.at(-1)!.id });
+  await tick();
+  assert.equal(sent.at(-1)!.label, "contradicho");
+  assert.equal(sent.at(-1)!.question, undefined);
 });
 
 test("the checks are told whether the claim is about words or about the fact", async (t) => {

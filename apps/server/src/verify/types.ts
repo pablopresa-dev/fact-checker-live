@@ -1,4 +1,4 @@
-import type { Label, Source, VerifierEngine } from "@fcl/shared";
+import type { Label, PassageGap, Source, VerifierEngine } from "@fcl/shared";
 
 export interface VerifyInput {
   claim: string;
@@ -25,6 +25,10 @@ export interface VerifyResult {
   sources: Source[];
   verifier: VerifierEngine;
   note?: string;
+  /** Why none of the sources has a literal passage. */
+  passageGap?: PassageGap;
+  /** Google's search suggestions (HTML, as received): its terms ask to show them with a grounded result. */
+  searchSuggestions?: string;
   /** "sin_datos" or "en_parte" that reading whole pages could settle (see deep.ts). */
   doubtful?: boolean;
   /** What the call spent, when the provider reports it (for evals). */
