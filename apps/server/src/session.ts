@@ -1,22 +1,27 @@
 import { randomUUID } from "node:crypto";
 import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, VerdictLane } from "@fcl/shared";
-import { cleanBrief, guessedParticipant } from "./brief.ts";
+import { cleanBrief, groundClaim, guessedParticipant } from "./brief.ts";
 import { config, publicConfig } from "./config.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
+  changesOneFact,
   completedInterimText,
   conflictingDetails,
+  contentTokens,
+  correctionMarker,
   correctedQuote,
   couldBeSameClaim,
   coveringClaim,
   isNearRepeat,
   isSameClaim,
   normalize,
+  openReference,
   oppositeQuotes,
   sameUtterance,
   scannedPrefixEnd,
+  statesWithdrawn,
   textAroundQuote,
 } from "./text.ts";
 import { preferDeep, verify, verifyDeep, type VerifyOutcome } from "./verify/index.ts";
@@ -139,6 +144,22 @@ const LISTED_CLAIMS = 25;
 const MAX_REPEATS = 5;
 /** An idea in other words is the same card only this soon after it was last said. */
 const NEAR_REPEAT_MS = 30_000;
+/** A correction takes back only what was said this soon before. */
+const CORRECTION_MS = 60_000;
+const WITHDRAWN_NOTE = "Quien lo dijo lo rectificó enseguida: se comprueba el dato corregido. Pulsa Comprobar si quieres verificar este también.";
+
+/** What was said, as a claim of its own: the rewrite brought something nobody said. */
+function literal(quote: string): string {
+  const q = quote.trim().replace(/^[\s,.;:…¿¡«"]+/, "");
+  return q.charAt(0).toLocaleUpperCase("es") + q.slice(1);
+}
+
+/** Whether the words heard can be checked without the rewrite: a subject in front, enough words, nothing left open. */
+function standsAlone(quote: string): boolean {
+  const q = literal(quote);
+  return contentTokens(q).size >= 3 && !openReference(q)
+    && /^(?:(?:El|La|Los|Las|Hay)\s|\p{Lu}\p{L}+\s+\p{Ll})/u.test(q) && !/^(?:Un|Una|El|La|Los|Las)\s+\d/.test(q);
+}
 
 /** Everything a verdict leaves on a claim. */
 const NO_VERDICT = {
@@ -254,8 +275,16 @@ export class Session {
       // Somebody introduced at the start can be named later, so the whole conversation counts as heard.
       const everything = () => [heard, d.quote, ...this.segments.map((s) => s.text)].join(" ");
       const guessed = brief && guessedParticipant(claim, everything(), brief, input.speaker);
-      if (claim === d.claim && !guessed) return d;
-      return { ...d, claim, ...(guessed && { hold: "identidad" as const }) };
+      // Only what this reading had: the conversation before, the new text and the brief. The quote is the model's.
+      const grounded = groundClaim(claim, d.quote, heard, brief, today);
+      if (grounded.invented) {
+        // The rewrite resolved something with data nobody gave: keep what was said, and wait if that is not enough.
+        const alone = grounded.invented === "figure" && standsAlone(d.quote);
+        const hold = guessed ? "identidad" as const : alone ? d.hold : "referencia" as const;
+        return { ...d, claim: literal(d.quote), ...(hold && { hold }) };
+      }
+      if (grounded.claim === d.claim && !guessed) return d;
+      return { ...d, claim: grounded.claim, ...(guessed && { hold: "identidad" as const }) };
     });
   }
 
@@ -368,7 +397,8 @@ export class Session {
       this.verifyBacklog = this.verifyBacklog.filter((x) => x !== c);
       this.verifyQueue = this.verifyQueue.filter((x) => x !== c);
       this.checks.get(c)?.abort();
-      const skipped: Claim = { ...c, ...NO_VERDICT, status: "skipped", surface: false,
+      this.unlink(c);
+      const skipped: Claim = { ...c, ...NO_VERDICT, status: "skipped", surface: false, corrects: undefined, correctedBy: undefined,
         note: "La transcripción definitiva corrigió esta frase." };
       this.claims.set(c.id, skipped);
       this.verificationContext.set(skipped, this.verificationContext.get(c) ?? c.quote);
@@ -419,14 +449,24 @@ export class Session {
   private hear(track: Track, kind: "final" | "interim", text: string): void {
     if (!track.speaker) return;
     this.echo.hear(track.speaker, kind, text);
-    if (track.speaker !== "llamada") return;
     const since = Date.now() - ECHO_WINDOW_MS;
+    // Either side's text can arrive first: whose voice a recent claim of "yo" is may only now become unclear, or clear.
+    for (const c of this.activeClaims()) {
+      if (c.speaker !== "yo" || c.createdAt < since) continue;
+      const doubt = this.echo.isUnsure(c.quote) ? "dudosa" as const : undefined;
+      if (c.attribution === doubt) continue;
+      c.attribution = doubt;
+      this.emit(c);
+    }
+    if (track.speaker !== "llamada") return;
     const echoed = (x: { quote: string; speaker?: Speaker }, at: number) =>
       x.speaker === "yo" && at >= since && this.echo.isEcho(x.quote, true);
     for (const c of this.activeClaims()) {
       const own = echoed(c, c.createdAt);
       if (own) {
         c.speaker = "llamada";
+        // Given to the call only because a few words were identical: either voice could have said them.
+        c.attribution = this.echo.isEcho(c.quote) ? undefined : "dudosa";
         this.echoed.add(c);
       }
       const repeats = c.repeats?.map((r) => echoed(r, r.at) ? { ...r, speaker: "llamada" as const } : r);
@@ -585,6 +625,9 @@ export class Session {
       found.sort((a, b) => Number(b.kind === "cifra") - Number(a.kind === "cifra") || b.score - a.score);
       const transcript = [context.slice(-300), speakerLine(speaker, freshText), following].filter(Boolean).join(" ");
       const arrived = interim ? this.segments.find((s) => s.speaker === speaker && s.seq > interim.seq) : undefined;
+      // A fact taken back in this same text («eran cinco mil, perdón, tres mil») is kept but not checked on its own.
+      const withdrawn = this.withdrawnIn(found, freshText);
+      found.sort((a, b) => Number(withdrawn.has(b)) - Number(withdrawn.has(a)));
       for (const d of found) {
         if (arrived && interim && normalize(interim.text).includes(normalize(d.quote)) && correctedQuote(d.quote, arrived.text)) {
           arrived.scanned = 0;
@@ -594,7 +637,8 @@ export class Session {
           detectedFrom: t0, track };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
         const evidenceContext = textAroundQuote(transcript, d.quote, context.slice(-300).length);
-        this.addClaim(d, meta, evidenceContext, repeated);
+        const claim = this.addClaim(d, meta, evidenceContext, repeated, withdrawn.has(d));
+        if (claim) this.linkCorrection(claim, d, correctionMarker(freshText, d.quote), d.corrects ? listed[d.corrects - 1] : undefined);
       }
     } catch (err) {
       if (this.closed) return;
@@ -634,7 +678,7 @@ export class Session {
   }
 
   /** Creates (or ignores, if duplicate) a claim and verifies it when the mode allows. */
-  private addClaim(d: DetectedClaim, meta: DetectMeta, evidenceContext: string, hint?: Claim): Claim | undefined {
+  private addClaim(d: DetectedClaim, meta: DetectMeta, evidenceContext: string, hint?: Claim, withdrawn = false): Claim | undefined {
     if (d.score < config.buttonThreshold) return undefined;
 
     const now = Date.now();
@@ -675,6 +719,7 @@ export class Session {
       score: d.score,
       kind: d.kind,
       ...(speaker && { speaker }),
+      ...(this.unsureVoice(meta.speaker, echoed, d.quote) && { attribution: "dudosa" as const }),
       ...(d.about && { about: d.about }),
       status: "candidate",
       sources: [],
@@ -696,9 +741,10 @@ export class Session {
     if (echoed) this.echoed.add(claim);
     this.verificationContext.set(claim, evidenceContext);
 
-    if (this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
+    if (!withdrawn && this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
     else {
       if (d.hold) claim.hold = d.hold;
+      if (withdrawn) claim.note = WITHDRAWN_NOTE;
       claim.note ??= this.mode === "manual"
         ? "Modo manual: pulsa Comprobar para verificarla."
         : d.hold ? HOLD_NOTE[d.hold]
@@ -737,7 +783,9 @@ export class Session {
       this.readyAt.set(claim, Date.now());
     }
     const waiting = this.verifyBacklog.includes(claim);
-    if (claim.status === "candidate" && (!waiting || meta.trigger === "button") && this.shouldVerify(d, meta.trigger)) {
+    // Reading again what was rectified is no reason to check it; saying it again is.
+    const takenBack = !!claim.correctedBy && !isNew && meta.trigger !== "button";
+    if (claim.status === "candidate" && !takenBack && (!waiting || meta.trigger === "button") && this.shouldVerify(d, meta.trigger)) {
       claim.trigger = meta.trigger;
       claim.score = Math.max(claim.score, d.score);
       this.enqueueVerify(claim);
@@ -1026,7 +1074,8 @@ export class Session {
 
   private async checkRecent(windowMs: number): Promise<void> {
     const now = Date.now();
-    const recent = this.activeClaims().filter((c) => now - c.createdAt <= windowMs);
+    // What its speaker took back is not what anybody doubts: the corrected card is.
+    const recent = this.activeClaims().filter((c) => now - c.createdAt <= windowMs && !(c.correctedBy && c.status === "candidate"));
     if (recent.length) {
       for (const c of recent) {
         c.trigger = "button";
@@ -1066,6 +1115,7 @@ export class Session {
       const detectMs = Date.now() - t0;
       const made = found
         .flat()
+        .filter(({ d, text }) => !this.withdrawnIn(found.flat().filter((x) => x.text === text).map((x) => x.d), text).has(d))
         .sort((a, b) => b.d.score - a.d.score)
         .slice(0, 2)
         .map(({ d, track, text }) =>
@@ -1086,6 +1136,92 @@ export class Session {
       });
     } catch (err) {
       this.send({ type: "notice", level: "error", text: `Detector: ${errorMessage(err).slice(0, 200)}` });
+    }
+  }
+
+  // ---------------------------------------------------------------- corrections and voices
+
+  /** In call mode, whether a claim of "yo" may be the other side's voice: the echo filter cannot tell. */
+  private unsureVoice(speaker: Speaker | undefined, echoed: boolean, quote: string): boolean {
+    if (speaker !== "yo") return false;
+    return echoed ? !this.echo.isEcho(quote) : this.echo.isUnsure(quote);
+  }
+
+  /** Claims of one reading that the same text takes back, by a correction marker or by stating the withdrawn figure. */
+  private withdrawnIn(found: DetectedClaim[], fresh: string): Set<DetectedClaim> {
+    const out = new Set<DetectedClaim>();
+    const at = (d: DetectedClaim) => normalize(fresh).indexOf(normalize(d.quote));
+    for (const d of found) {
+      if (statesWithdrawn(d.claim, d.quote)) out.add(d);
+      if (correctionMarker(fresh, d.quote) !== "explicit") continue;
+      for (const e of found) {
+        if (e !== d && at(e) >= 0 && at(e) < at(d) && changesOneFact(e.claim, d.claim)) out.add(e);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Links a claim to the earlier one it corrects. Only the same voice corrects itself: in a call one side contradicting
+   * the other is a disagreement. A bare «no, en 2019» could be an answer, so it counts only for "yo", the one voice the
+   * app knows is a single person, when the detector also read it as a correction and nobody else spoke in between.
+   */
+  private linkCorrection(claim: Claim, d: DetectedClaim, marker: "explicit" | "weak" | undefined, hint?: Claim): void {
+    if (!marker || claim.corrects || claim.correctedBy || claim.status === "skipped" || claim.attribution) return;
+    const weak = marker === "weak";
+    if (weak && (claim.speaker !== "yo" || !hint)) return;
+    const now = Date.now();
+    const fits = (c: Claim) => c !== claim && c.speaker === claim.speaker && !c.correctedBy && !c.corrects && !c.attribution
+      && c.status !== "skipped" && c.createdAt <= claim.createdAt
+      && now - (c.repeats?.at(-1)?.at ?? c.createdAt) <= CORRECTION_MS
+      && changesOneFact(c.claim, claim.claim, c === hint)
+      && !(weak && this.otherSideSince(c));
+    const earlier = hint && fits(hint) ? hint : weak ? undefined : this.activeClaims().filter(fits).at(-1);
+    if (earlier) this.supersede(earlier, claim);
+  }
+
+  /** Whether the call said anything after `c` was said: then «no, …» may be the answer to it. */
+  private otherSideSince(c: Claim): boolean {
+    const after = c.repeats?.at(-1)?.segSeq ?? c.segSeq;
+    const other = this.tracks.get("llamada");
+    return this.segments.some((s) => s.speaker === "llamada" && s.seq > after) || (!!other?.interim && other.interim.seq > after);
+  }
+
+  /**
+   * `old` was rectified by `by`. What was said stays on its card. A check nobody asked for that can stop cleanly does:
+   * waiting for the budget or a free slot, or with no verdict yet. A verdict already given stays, marked as rectified.
+   */
+  private supersede(old: Claim, by: Claim): void {
+    old.correctedBy = by.id;
+    by.corrects = old.id;
+    if (old.trigger === "auto" && (old.status === "candidate" || (old.status === "checking" && !old.completing))) {
+      this.verifyBacklog = this.verifyBacklog.filter((c) => c !== old);
+      const queued = this.verifyQueue.includes(old);
+      if (queued) {
+        // Not started: its search was not spent.
+        this.verifyQueue = this.verifyQueue.filter((c) => c !== old);
+        this.verifyTokens = Math.min(verifyCapacity(), this.verifyTokens + 1);
+        this.verifyTotal--;
+      }
+      this.checks.get(old)?.abort();
+      this.checks.delete(old);
+      Object.assign(old, NO_VERDICT, { status: "candidate", surface: false, hold: undefined, note: WITHDRAWN_NOTE });
+    }
+    this.emit(old);
+    this.emit(by);
+  }
+
+  /** A card withdrawn by the final transcript corrects nothing, and nothing corrects it any more. */
+  private unlink(c: Claim): void {
+    for (const id of [c.corrects, c.correctedBy]) {
+      const other = id ? this.claims.get(id) : undefined;
+      if (!other) continue;
+      if (other.correctedBy === c.id) {
+        other.correctedBy = undefined;
+        if (other.note === WITHDRAWN_NOTE) other.note = "La rectificación no se confirmó en la transcripción definitiva. Pulsa Comprobar si quieres verificarla.";
+      }
+      if (other.corrects === c.id) other.corrects = undefined;
+      this.emit(other);
     }
   }
 

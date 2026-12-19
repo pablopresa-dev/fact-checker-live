@@ -15,6 +15,8 @@ const KEEP_MS = 3 * 60_000;
 const MIN_WORDS = 5;
 const MIN_CONTENT_WORDS = 3;
 const MAX_CHANGED = 0.25;
+/** Up to here the two texts are too alike to say whose voice it was. */
+const MAX_UNSURE = 0.4;
 
 interface Heard {
   word: string;
@@ -24,6 +26,7 @@ interface Heard {
 
 const wordsOf = (text: string) => normalize(text).replace(/ por ciento\b/g, "%").split(" ").filter(Boolean);
 const isContent = (word: string) => contentTokens(word).size > 0;
+const isShort = (words: string[]) => words.length < MIN_WORDS || words.filter(isContent).length < MIN_CONTENT_WORDS;
 
 function editDistance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -126,22 +129,37 @@ export class EchoFilter {
    */
   isEcho(text: string, quote = false): boolean {
     const words = wordsOf(text);
-    const short = words.length < MIN_WORDS || words.filter(isContent).length < MIN_CONTENT_WORDS;
+    const short = isShort(words);
     if (short && !quote) return false;
-    const limit = short ? 0 : MAX_CHANGED * words.length;
+    const found = this.inCall(words);
+    if (!found || found.match.cost > (short ? 0 : MAX_CHANGED * words.length) || found.match.ownWord) return false;
+    return !conflictingDetails(found.said, found.theirs) && !oppositeQuotes(found.said, found.theirs);
+  }
 
+  /**
+   * Whether the words of a claim of "yo" may be either voice: too close to what the call said at that moment, and not
+   * close enough to be its echo. Saying the opposite is a person answering, not an echo.
+   */
+  isUnsure(text: string): boolean {
+    const words = wordsOf(text);
+    const found = this.inCall(words);
+    if (!found || oppositeQuotes(found.said, found.theirs)) return false;
+    // A few identical words are given to the call, but both people could have said them.
+    if (isShort(words)) return found.match.cost === 0;
+    return found.match.cost <= MAX_UNSURE * words.length && !this.isEcho(text, true);
+  }
+
+  /** The closest the call came to these words of "yo" around the moment they were heard. */
+  private inCall(words: string[]): { match: Match; said: string; theirs: string } | undefined {
     const mine = this.logs.yo.words();
     const own = closest(words, mine);
-    if (!own || own.cost > MAX_CHANGED * words.length || own.to === own.from) return false;
+    if (!own || own.cost > MAX_CHANGED * words.length || own.to === own.from) return undefined;
     const since = mine[own.from]!.at - ECHO_WINDOW_MS;
     const until = mine[own.to - 1]!.at + ECHO_WINDOW_MS;
-
     const call = this.logs.llamada.words().filter((w) => w.at >= since && w.at <= until);
     const match = closest(words, call);
-    if (!match || match.cost > limit || match.ownWord) return false;
-    const theirs = call.slice(match.from, match.to).map((w) => w.word).join(" ");
-    const said = words.join(" ");
-    return !conflictingDetails(said, theirs) && !oppositeQuotes(said, theirs);
+    if (!match) return undefined;
+    return { match, said: words.join(" "), theirs: call.slice(match.from, match.to).map((w) => w.word).join(" ") };
   }
 
   /** The sentences of a text of "yo" that are echo, as character ranges. */

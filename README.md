@@ -151,6 +151,14 @@ Compartir solo la pestaña de la llamada es más limpio y más privado.
 casi el mismo texto llega por los dos lados con menos de 8 segundos de diferencia, se atribuye a «llamada» y no cuenta
 como otra afirmación ni como repetición. Ante la duda (frase corta, otra cifra, una negación, una palabra distinta) se
 conserva lo que dijiste. Si repites palabra por palabra una frase de la llamada en esos segundos, se toma por eco.
+Cuando no se puede saber de quién es la voz, la tarjeta lo dice («atribución dudosa»), y se comprueba igual. A
+«llamada» nunca se le pone nombre, salvo que la ficha diga que en ese lado hay una sola persona.
+
+**Rectificaciones, referencias e ironía.** Si quien habla se corrige («perdón, eran tres mil»), se comprueba el dato
+corregido y las dos tarjetas quedan enlazadas; lo que se dijo primero se conserva. Que el otro lado de la llamada
+corrija un dato es un desacuerdo: se comprueban los dos. Una frase que depende de algo anterior que no está claro
+(«esa ley», «allí», «el doble») y una ironía que se nota en las palabras esperan al botón Comprobar. Ante la duda, el
+dato se comprueba.
 
 **Avisa a los participantes.** Antes de empezar, di a todas las personas de la llamada que la estás transcribiendo con
 una herramienta que envía el audio a Google, y para si alguien no está de acuerdo. La aplicación no las avisa y el

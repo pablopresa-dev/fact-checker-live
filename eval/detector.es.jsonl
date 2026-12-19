@@ -58,3 +58,17 @@
 {"text": "si hubiera ganado el otro ahora tendríamos la luz a la mitad", "checkable": false}
 {"text": "el Constitucional tumbó el estado de alarma de la pandemia", "checkable": true}
 {"text": "Puigdemont se fue a Bélgica en dos mil diecisiete", "checkable": true}
+{"text": "sí, hombre, y mi primo es astronauta, el tranvía llega a todos los pueblos de la comarca", "checkable": false, "sintetico": true, "caso": "ironia"}
+{"text": "que sí, que te lo he explicado un millón de veces", "checkable": false, "sintetico": true, "caso": "exageracion privada"}
+{"text": "sí, claro, y la luz bajó un treinta por ciento en noviembre", "checkable": true, "sintetico": true, "caso": "parece ironia pero lleva cifra"}
+{"text": "el puerto de Valencia movió más contenedores que ningún otro del Mediterráneo, de verdad", "checkable": true, "sintetico": true, "caso": "dato normal con muletilla"}
+{"text": "han vendido un millón de coches eléctricos este mes, lo leí ayer", "checkable": true, "sintetico": true, "caso": "exageracion con cifra publica"}
+{"text": "pues esa ley la tumbaron en los tribunales", "checkable": false, "sintetico": true, "caso": "referencia sin antecedente"}
+{"context": "hablábamos de la ley de vivienda que aprobaron en el Congreso", "text": "pues esa ley la recurrieron cinco comunidades", "checkable": true, "sintetico": true, "caso": "referencia resuelta"}
+{"context": "en Lisboa y en Oporto subieron los alquileres", "text": "allí ya cuesta el doble que hace diez años", "checkable": false, "sintetico": true, "caso": "referencia con dos candidatos"}
+{"context": "el museo recibió cuatrocientas mil visitas en dos mil veintitrés", "text": "y aquel año también abrieron la sala nueva", "checkable": true, "sintetico": true, "caso": "referencia temporal resuelta"}
+{"text": "ayer cortaron la autovía seis mil agricultores, perdón, cuatro mil", "checkable": true, "sintetico": true, "caso": "rectificacion en la misma frase"}
+{"context": "la biblioteca municipal abre ahora los domingos", "text": "perdón, quería decir los sábados", "checkable": true, "sintetico": true, "caso": "rectificacion de un dato anterior"}
+{"text": "el Rey pidió perdón por el viaje a Botsuana en dos mil doce", "checkable": true, "sintetico": true, "caso": "perdon como hecho, no como rectificacion"}
+{"text": "perdona, pero el embalse está al cuarenta por ciento", "checkable": true, "sintetico": true, "caso": "desacuerdo, no rectificacion"}
+{"text": "el desempleo juvenil ronda el veintiséis por ciento, perdón, y la inflación el tres", "checkable": true, "sintetico": true, "caso": "dos cifras sin relacion"}
