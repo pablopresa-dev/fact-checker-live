@@ -6,7 +6,7 @@
  *   npx tsx --env-file-if-exists=apps/server/.env apps/server/src/eval/fiabilidad/ejecutar.ts
  *     [--parte ajuste|reserva|todo] [--grupo real|oficial|alterada] [--muestra N]
  *     [--salida eval/results/fiabilidad/resultados.jsonl] [--usd-por-llamada 0.03]
- *     [--gastar --max-llamadas N --max-euros X]
+ *     [--dry-run (default) | --gastar --max-llamadas N --max-euros X]
  *
  * The verifier only gets the sentence and the date it is judged on: never the id, the group or the answer.
  */
@@ -127,6 +127,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { filas, cambiadas } = filasLocales(publicas, existsSync(CONJUNTO_LOCAL) ? leerJsonl<Fila>(CONJUNTO_LOCAL) : []);
   if (cambiadas.length) console.log(`${cambiadas.length} filas sin texto local o con el texto cambiado: no se comprueban (genera la copia local con conjunto.ts).`);
   const gastar = argv.includes("--gastar");
+  // --dry-run is the default; asking for both is a mistake, so nothing runs.
+  if (gastar && argv.includes("--dry-run")) throw new Error("--gastar y --dry-run a la vez: elige uno.");
   let verificar: Verificar = async () => {
     throw new Error("en seco");
   };

@@ -556,7 +556,8 @@ async function claimReview(): Promise<Revisada[]> {
       vistos.add(id);
       const nota = String((it.reviewRating as { alternateName?: string } | undefined)?.alternateName ?? "").trim().toLowerCase();
       const respuesta = NOTAS[nota];
-      const medio = String((it.author as { name?: string } | undefined)?.name ?? new URL(enlace).host).trim();
+      // The feed's author field is sometimes a person or a URL; the link's domain names the outlet reliably.
+      const medio = new URL(enlace).host.replace(/^www\./, "");
       if (!respuesta) {
         cuentasReales["nota no reconocida"] = (cuentasReales["nota no reconocida"] ?? 0) + 1;
         continue;
