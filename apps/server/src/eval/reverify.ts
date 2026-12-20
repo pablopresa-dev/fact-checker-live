@@ -61,10 +61,14 @@ async function worker(): Promise<void> {
   for (let c = queue.shift(); c; c = queue.shift()) {
     const context = textAroundQuote(heardBefore(firstSeen.get(c.id) ?? 0), c.quote);
     const t0 = Date.now();
+    let firstMs: number | undefined;
     try {
-      const r = await verify({ claim: c.claim, quote: c.quote, context, today });
-      results.set(c.id, { label: r.label, summary: r.summary, explanation: r.explanation, sources: r.sources, note: r.note });
-      console.log(`${c.label} -> ${r.label}  ${((Date.now() - t0) / 1000).toFixed(1)} s  ${c.claim.slice(0, 90)}`);
+      const r = await verify({ claim: c.claim, quote: c.quote, context, today, about: c.about }, undefined, { onFirst: () => (firstMs = Date.now() - t0) });
+      firstMs ??= Date.now() - t0;
+      results.set(c.id, {
+        label: r.label, summary: r.summary, explanation: r.explanation, sources: r.sources, note: r.note, from: r.from, second: r.second, unconfirmed: r.unconfirmed,
+      });
+      console.log(`${c.label} -> ${r.label}${r.second ? ` (la otra: ${r.second.label})` : ""}  ${(firstMs / 1000).toFixed(1)} s  ${c.claim.slice(0, 90)}`);
     } catch (err) {
       console.error("error:", String(err).slice(0, 200));
     }

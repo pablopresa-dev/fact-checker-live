@@ -1,32 +1,35 @@
-import { ThinkingLevel, type GenerateContentResponse } from "@google/genai";
+import { ThinkingLevel, type GenerateContentParameters, type GenerateContentResponse, type GroundingMetadata } from "@google/genai";
 import type { Label, Source } from "@fcl/shared";
-import { config } from "../config.ts";
+import { config, type Thinking } from "../config.ts";
 import { gemini, parseJsonObject } from "../gemini.ts";
 import { classifySource, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
-import { asLabel, type VerifyInput, type VerifyResult } from "./types.ts";
+import type { StreamMarks } from "./lanes.ts";
+import { HeadlineWatcher } from "./stream.ts";
+import { settleVerdict, type Checked } from "./summary-checks.ts";
+import { asLabel, type VerifyInput, type VerifyPartial, type VerifyResult } from "./types.ts";
 
 const SYSTEM = `Eres un verificador de datos en directo para conversaciones en España con enfoque estilo Ground News.
 Lee la cita literal y el contexto para saber si hay una afirmación factual. Si lo que se oye es una promesa, propuesta, hipótesis o pregunta y la afirmación la reformula como ley o hecho vigente, indica ALCANCE: no_coincide y VEREDICTO: sin_datos. No busques una refutación de una promesa. Para un hecho usa siempre la búsqueda de {BUSCADOR} antes de emitir un veredicto.
-El contexto ayuda a entender qué se dijo. Nunca es evidencia de que lo dicho sea cierto ni una segunda afirmación que debas investigar.
-Ancla la búsqueda en la entidad, el suceso y el periodo exacto de la afirmación. Respeta también el tipo y la población del dato en la cita literal: una subcategoría jamás se refuta con el total general. Si el alcance queda ambiguo o las fuentes solo miden otro universo, devuelve sin_datos y explica el límite. Si la cita habla de una propuesta, una condición o una previsión y la reformulación la convierte en un hecho consumado, devuelve sin_datos. Nunca compruebes esa propuesta contra la normativa actual para declararla falsa. Si ha habido varios sucesos similares, no supongas el año con el primer resultado de búsqueda. Ante expresiones como «al día siguiente», identifica primero a qué suceso se refiere la conversación. Si hubo varias ocasiones plausibles y las palabras oídas no permiten elegir una, indica no_coincide aunque encuentres una noticia que encaje. Si es un dato actual o comparativo (paro, empleo, IPC, inmigración, PIB, pensiones, precios), busca los datos oficiales concretos de ambos términos de la comparación.
-Para comparaciones numéricas explica qué se mide (unidad, periodo y base de comparación). Da cifras comparables con su fuente. Un récord histórico exige una serie comparable a lo largo del periodo afirmado: si solo puedes verificar parte del intervalo, explica ese límite. Para leyes busca el BOE o la norma primaria e indica qué se aprobó, cuándo y qué artículo o efecto concreto resuelve la afirmación. Distingue una prohibición de un requisito para obtener subvenciones, y una propuesta de una norma vigente.
-En temas políticos o polémicos, contrasta fuentes primarias oficiales (INE, Eurostat, BOE, ministerios, Banco de España) y medios de distinta línea editorial (izquierda, centro y derecha).
+El contexto solo ayuda a entender qué se dijo: no es evidencia ni una segunda afirmación que debas investigar.
+Ancla la búsqueda en la entidad, el suceso y el periodo exacto de la afirmación. Respeta también el tipo y la población del dato en la cita literal: una subcategoría jamás se refuta con el total general. Si el alcance queda ambiguo o las fuentes solo miden otro universo, devuelve sin_datos y explica el límite. Si la cita habla de una propuesta, una condición o una previsión y la reformulación la convierte en un hecho consumado, devuelve sin_datos. Nunca compruebes esa propuesta contra la normativa actual para declararla falsa. Si ha habido varios sucesos similares, no supongas el año con el primer resultado de búsqueda. Ante expresiones como «al día siguiente», identifica primero a qué suceso se refiere la conversación. Si hubo varias ocasiones plausibles y las palabras oídas no permiten elegir una, indica no_coincide aunque encuentres una noticia que encaje. Si es un dato actual o comparativo, busca los datos oficiales concretos, de ambos términos si es una comparación.
+En una comparación coteja indicador, unidad, denominador, ámbito y periodo, y la cifra inicial y la final, cada una en su fecha. Si el cambio se atribuye a una gestión o a una ley, aunque la cita no diga de cuánto partía, compara con el dato de cuando empezó y ponlo fechado en el RESUMEN; un mínimo o un cierre posterior es otro dato. Si no lo encuentras, NUCLEO: dudoso. Un récord histórico exige una serie comparable a lo largo del periodo afirmado: si solo puedes verificar parte del intervalo, explica ese límite. Para leyes busca el BOE o la norma primaria e indica qué se aprobó, cuándo y qué artículo o efecto concreto resuelve la afirmación. Distingue una prohibición de un requisito para obtener subvenciones, y una propuesta de una norma vigente.
+En temas políticos o polémicos, contrasta también medios de distinta línea editorial (izquierda, centro y derecha).
 Prioriza fuentes primarias oficiales (BOE, INE, ministerios, OCDE, Eurostat, sentencias) y medios o verificadores humanos consolidados frente a vídeos de YouTube, foros o resumidores automáticos de IA.
 
 Reglas de veredicto. Antes de decidir, separa lo esencial de los detalles:
-- Núcleo: que ocurrió, quién lo hizo o lo dijo, el sentido de la cifra (sube o baja, más o menos) y su orden de magnitud.
-- Detalles: la cifra exacta, el puesto en una clasificación, la fecha, el motivo o las palabras exactas, la base de comparación.
+- Núcleo: que ocurrió, quién lo hizo o lo dijo, el sentido de la cifra (sube o baja, más o menos) y su orden de magnitud; también ser «el que más» de un ámbito, o de cuánto partía un cambio que se atribuye a alguien.
+- Detalles: la cifra exacta, el puesto en una clasificación, la fecha, el motivo o las palabras exactas, si no son el núcleo.
 Mójate cuando los datos sean claros:
 - verdadero: el núcleo y los detalles coinciden con las fuentes. Una cifra redondeada cuenta como igual si quien habla aproxima («unos», «casi», «más de», «sobre») o el redondeo es natural (10,4 % ≈ «un 10 %»). Las proporciones dichas de palabra («duplicar», «la mitad», «el triple») también son aproximaciones: pasar de 40 a 78 es duplicar. Si el periodo es impreciso («estos años», «ahora»), júzgalo con el periodo reciente que encaja, no con toda la historia.
-- falso: el núcleo es falso: no ocurrió, ocurrió lo contrario, la cifra está en otro orden de magnitud o se aleja más de un 25 % del dato comparable, o lo que se dice de «todos», «nunca» o «siempre» no se cumple para una parte importante.
-- debatible: el núcleo es cierto pero falla un detalle: una cifra que se aleja poco (4 % frente a 4,2 %), otro puesto en una clasificación o un puesto que cambia según se mida (en euros o en % del PIB), el motivo o las palabras de una crítica, o dos cifras que no salen de la misma base. También si fuentes fiables discrepan sobre el mismo dato. El perfil editorial por sí solo no demuestra respaldo ni refutación.
-  Es debatible, no verdadero ni falso, cuando el resultado depende de la elección: del año o el periodo, de la métrica o del denominador (una clasificación que cambia entre % del PIB, euros absolutos o euros por habitante; una cifra que solo se cumple en un año concreto). Entonces marca DETALLES: segun_medida. También es debatible si el núcleo es cierto pero lleva un extremo más lejos de lo que dicen los datos («el que más», «nunca», «todos» cuando solo vale para parte) o falla un detalle relevante. En la explicación di qué parte coincide y qué matiz falla.
+- falso: el núcleo es falso: no ocurrió, ocurrió lo contrario, la cifra está en otro orden de magnitud o se aleja más de un 25 % del dato comparable, o lo que se dice de «todos», «nunca» o «siempre» no se cumple para una parte importante. También si se dice «el que más» de un ámbito y una fuente muestra que otro lo supera en el mismo indicador, ámbito y periodo: liderar solo una parte no basta.
+- debatible: el núcleo es cierto pero falla un detalle: una cifra que se aleja poco (4 % frente a 4,2 %), otro puesto en una clasificación, un «todos» o «nunca» con pocas excepciones, el motivo o las palabras de una crítica, o dos cifras que no salen de la misma base. También si fuentes fiables discrepan sobre el mismo dato. El perfil editorial por sí solo no demuestra respaldo ni refutación.
+  Es debatible cuando el resultado depende del periodo, la métrica o el denominador elegidos (una clasificación que cambia entre % del PIB, euros absolutos o euros por habitante; una cifra que solo se cumple en un año concreto). Entonces marca DETALLES: segun_medida. En la explicación di qué parte coincide y qué matiz falla.
   Reserva verdadero para coincidencias sólidas con cualquier medida razonable y falso para un núcleo claramente falso.
-- sin_datos: no hay fuentes fiables sobre ese dato concreto. Que no encuentres respaldo no es una contradicción.
+- sin_datos: no hay fuentes fiables sobre ese dato concreto. Que no encuentres respaldo, o que solo tengas el dato de una parte del ámbito, no es una contradicción.
 Un supuesto o un ejemplo ilustrativo («si te suben un tanto por ciento…», «supongamos que…», «imagina que…») que no afirma un dato histórico ni una norma real no se comprueba: ALCANCE: no_coincide y VEREDICTO: sin_datos, nunca falso, aunque las cuentas del ejemplo no salgan con datos reales.
 Una afirmación que solo describe lo que alguien dijo, mencionó o planteó en esta conversación («el hablante hace referencia a…», «el entrevistado menciona…») no afirma ningún dato: ALCANCE: no_coincide y VEREDICTO: sin_datos.
 Si la afirmación es que alguien dijo, criticó, pidió o votó algo, comprueba que lo hizo (declaraciones, entrevistas, redes, actas), no si tenía razón: el núcleo es que lo dijo o lo hizo; el motivo y las palabras exactas son detalles, y una paráfrasis fiel de lo que dijo cuenta como DETALLES: exactos. Una clasificación entre comunidades o países se compara con la medida habitual (% del PIB, por habitante); una tendencia sin medida («los precios suben», «más empleo que nunca») se juzga en euros corrientes, salvo que la frase pida otra. Antes de dar por falsa una cifra de recaudación, gasto o deuda, compárala con las bases habituales (Estado o todas las administraciones, con o sin cotizaciones): si encaja con una de ellas, es debatible.
-Lo que quien habla dice en esta conversación no es prueba de sí mismo. Las noticias que recogen esta entrevista o debate («X afirmó en la entrevista que…», «X negó ante…») no confirman ni desmienten lo que dice. Si de lo que el hablante cuenta de sí mismo solo hay sus propias declaraciones, NUCLEO: dudoso. Si la reformulación dice que el hablante afirma o niega algo, comprueba lo que afirma o niega, no que lo dijo. Una promesa o un plan de quien habla («bajaremos el IVA», «vamos a construir») no se comprueba, ni si se cumplirá ni que lo haya propuesto, salvo que la frase diga expresamente que la propuesta existe.
+Lo que quien habla dice en esta conversación no es prueba de sí mismo. Las noticias que recogen esta entrevista o debate («X afirmó en la entrevista que…», «X negó ante…») no confirman ni desmienten lo que dice. Si la afirmación es un hecho y solo encuentras que esa frase se pronunció («X pronunció esta frase en el debate»), eso no prueba nada: NUCLEO: dudoso. Si de lo que el hablante cuenta de sí mismo solo hay sus propias declaraciones, NUCLEO: dudoso. Si la reformulación dice que el hablante afirma o niega algo, comprueba lo que afirma o niega, no que lo dijo. Una promesa o un plan de quien habla («bajaremos el IVA», «vamos a construir») no se comprueba, ni si se cumplirá ni que lo haya propuesto, salvo que la frase diga expresamente que la propuesta existe.
 
 Antes de emitir el veredicto indica si la cita expresa realmente lo que se busca y si las fuentes se refieren al mismo asunto. Marca no_coincide si compruebas la legislación vigente para responder a una promesa, si las fuentes tratan de otro suceso similar o si se desconoce un detalle imprescindible. Sí se puede comprobar la afirmación explícita de que una propuesta existe o de lo que contiene, usando pruebas sobre esa propuesta.
 Responde en exactamente siete líneas, sin markdown ni texto extra:
@@ -41,6 +44,17 @@ CONTRASTE: <una frase muy corta de máximo 16 palabras sobre si hay consenso ent
 /** The verifier's instructions, naming the search engine the model has. Every verifier gets the same rules. */
 export function verifierInstructions(searchEngine = "Google"): string {
   return SYSTEM.replaceAll("{BUSCADOR}", searchEngine);
+}
+
+/**
+ * The same rules and the same seven lines, with the two that come after the headline cut short: the links arrive with
+ * the last piece of the answer, so every word written there delays the card. The explanation still gives the date of
+ * a starting figure, which settleVerdict looks for. A test fails if the wording above changes and this stops cutting.
+ */
+export function briefInstructions(): string {
+  return verifierInstructions()
+    .replace(/(\nEXPLICACION: )<[^>]*>/, "$1<una sola frase de máximo 20 palabras con el dato que decide y su fecha; si hay una cifra de partida, también la suya; no repitas el RESUMEN>")
+    .replace(/(\nCONTRASTE: )<[^>]*>/, "$1<máximo 6 palabras: si hay consenso o discrepancia>");
 }
 
 /** The request text for one claim. */
@@ -65,7 +79,7 @@ export const MALFORMED_SUMMARY = "No se pudo interpretar la respuesta del verifi
 /** Tool calls, code or JSON leaking into a field that the card shows as prose. */
 const TECHNICAL_TEXT = /\bcall\s*:|[{}]|```|\btool_code\b|\bprint\s*\(|\bgoogle_search\b|\bgoogle:search\b/i;
 
-function looksTechnical(text: string | undefined): boolean {
+export function looksTechnical(text: string | undefined): boolean {
   return !!text && TECHNICAL_TEXT.test(text);
 }
 
@@ -87,6 +101,8 @@ export interface ParsedVerdict {
   scopeMatches: boolean;
   core?: Core;
   details?: Details;
+  /** The code changed the model's own verdict to fit its reading of the core and the details. */
+  adjusted?: boolean;
   /** The answer follows neither the seven lines nor JSON, or carries code or a tool call where prose belongs. */
   malformed?: boolean;
 }
@@ -115,6 +131,7 @@ export function parseGoogleVerdict(text: string): ParsedVerdict {
       scopeMatches,
       core,
       details,
+      adjusted: reconcileVerdict(mapped, core, details) !== mapped,
     };
   }
   const parsed = parseJsonObject<{ scope?: unknown; label?: unknown; summary?: unknown; explanation?: unknown; contrast?: unknown }>(text);
@@ -164,27 +181,103 @@ function mapVerdictWord(raw: string): Label {
 }
 
 /** Verify with Gemini + Grounding with Google Search. Sources come from groundingMetadata, never from model text. */
-export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal): Promise<VerifyResult> {
+export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal, opts: GoogleOptions = {}): Promise<VerifyResult> {
   return verifyWithRetry(async (retry) => {
-    const res = await gemini().models.generateContent({
+    const request: GenerateContentParameters = {
       model: config.verifierModel,
       contents: retry ? verifierRetryRequest(input) : verifierRequest(input),
       config: {
-        systemInstruction: verifierInstructions(),
+        systemInstruction: config.verifyBrief ? briefInstructions() : verifierInstructions(),
         tools: [{ googleSearch: {} }],
         temperature: 0.2,
         maxOutputTokens: 1000,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        thinkingConfig: { thinkingLevel: thinkingLevel(config.verifierThinking) },
         abortSignal: signal,
       },
-    });
-    return { text: res.text ?? "", sources: groundingSources(res) };
-  }, "google", signal);
+    };
+    if (retry && opts.marks) opts.marks.retried = true;
+    // The retry is not streamed: it only runs when the stream was cut or its answer was unusable.
+    if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal, input);
+    const res = await gemini().models.generateContent(request);
+    return { text: res.text ?? "", sources: groundingSources(res), suggestions: searchSuggestions(res) };
+  }, "google", signal, input);
+}
+
+export interface GoogleOptions {
+  /** Streams the call and reports the headline as soon as its label is settled. */
+  onPartial?: (partial: VerifyPartial) => void;
+  marks?: StreamMarks;
+}
+
+export function thinkingLevel(level: Thinking): ThinkingLevel {
+  return ThinkingLevel[level.toUpperCase() as Uppercase<Thinking>];
+}
+
+/**
+ * One streamed call. A stream that breaks after the headline was shown still ends with that headline: the complete
+ * lines and the sources received are enough for it. One that breaks earlier counts as an unusable answer, which
+ * verifyWithRetry asks again.
+ */
+async function streamAttempt(
+  request: GenerateContentParameters,
+  onPartial: (partial: VerifyPartial) => void,
+  marks: StreamMarks | undefined,
+  signal?: AbortSignal,
+  input?: VerifyInput,
+): Promise<VerifierAttempt> {
+  const t0 = performance.now();
+  const elapsed = () => Math.round(performance.now() - t0);
+  const stream = await gemini().models.generateContentStream(request);
+  const watcher = new HeadlineWatcher(onPartial, input);
+  const candidates: SourceCandidate[] = [];
+  let text = "";
+  let sources: Source[] = [];
+  let finished = false;
+  let suggestions: string | undefined;
+  // Supports point into the list of links that came with them. If the API sends the two halves apart, they are paired.
+  let links: GroundingMetadata["groundingChunks"];
+  let early: GroundingMetadata["groundingSupports"];
+  try {
+    for await (const res of stream) {
+      text += res.text ?? "";
+      if (text && marks) marks.firstTextMs ??= elapsed();
+      const meta = res.candidates?.[0]?.groundingMetadata;
+      suggestions = searchSuggestions(res) ?? suggestions;
+      const own = meta?.groundingChunks?.length ? meta.groundingChunks : undefined;
+      const supports = meta?.groundingSupports?.length ? meta.groundingSupports : own && !links ? early : undefined;
+      links = own ?? links;
+      if (supports && !links) early = supports;
+      const cited = citedLinks({ groundingChunks: links, groundingSupports: supports });
+      if (cited.length) {
+        candidates.push(...cited);
+        sources = selectSources(candidates);
+        if (sources.length && marks) marks.sourcesMs ??= elapsed();
+      }
+      finished ||= !!res.candidates?.[0]?.finishReason;
+      watcher.update(text, sources);
+      if (watcher.written && marks) marks.headlineTextMs ??= elapsed();
+      if (watcher.sent && marks) marks.headlineMs ??= elapsed();
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    finished = false;
+  }
+  signal?.throwIfAborted();
+  if (finished) return { text, sources, suggestions };
+  if (marks) marks.cut = true;
+  // A headline held for the explanation is decided with what arrived, so holding it never costs another call.
+  if (watcher.waiting) watcher.update(text, sources, true);
+  // Only whole lines: a sentence cut in half must not reach the card.
+  return watcher.sent ? { text: text.slice(0, text.lastIndexOf("\n") + 1), sources, suggestions } : { text: "", sources: [], broken: true };
 }
 
 export interface VerifierAttempt {
   text: string;
   sources: Source[];
+  /** See searchSuggestions. */
+  suggestions?: string;
+  /** The connection broke before there was an answer, so there is nothing to keep if the retry fails too. */
+  broken?: boolean;
 }
 
 /**
@@ -206,45 +299,69 @@ export async function verifyWithRetry(
   attempt: (retry: boolean) => Promise<VerifierAttempt>,
   verifier: VerifyResult["verifier"],
   signal?: AbortSignal,
+  input?: VerifyInput,
 ): Promise<VerifyResult> {
+  const finish = ({ text, sources, suggestions }: VerifierAttempt): VerifyResult =>
+    ({ ...finishVerdict(text, sources, verifier, input), ...(suggestions && { searchSuggestions: suggestions }) });
   const first = await attempt(false);
-  if (!shouldRetryVerdict(first.text, first.sources)) return finishVerdict(first.text, first.sources, verifier);
+  if (!shouldRetryVerdict(first.text, first.sources)) return finish(first);
   signal?.throwIfAborted();
   let second: VerifierAttempt;
   try {
     second = await attempt(true);
   } catch (err) {
-    if (signal?.aborted) throw err;
-    return finishVerdict(first.text, first.sources, verifier);
+    if (signal?.aborted || first.broken) throw err;
+    return finish(first);
   }
   const keepFirst = parseGoogleVerdict(second.text).malformed && !parseGoogleVerdict(first.text).malformed;
-  const chosen = keepFirst ? first : second;
-  return finishVerdict(chosen.text, chosen.sources, verifier);
+  return finish(keepFirst ? first : second);
 }
 
 /**
  * Turns the model's seven-line answer and the sources its search returned into the card's result. An answer without
  * linked sources, or whose sources do not match the claim's scope, is no label: the model's own memory is not evidence.
+ * With the claim in `input`, a summary that does not support its own verdict corrects it (see summary-checks.ts).
+ *
+ * No source gets a quote here: these searches give links, and the text around them is the model's, not the page's.
  */
-export function finishVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"]): VerifyResult {
-  const { label, summary, explanation, contrast, scopeMatches } = parseGoogleVerdict(text);
-  if (!scopeMatches && label !== "sin_datos") {
+export function finishVerdict(
+  text: string,
+  sources: Source[],
+  verifier: VerifyResult["verifier"],
+  input?: Checked,
+): VerifyResult {
+  return { ...readVerdict(text, sources, verifier, input), ...(sources.length && { passageGap: "buscador" as const }) };
+}
+
+function readVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"], input?: Checked): VerifyResult {
+  const parsed = parseGoogleVerdict(text);
+  const { explanation, contrast, scopeMatches, core, adjusted, malformed } = parsed;
+  const { label, summary, changed } = settleVerdict(input, parsed);
+  if (!scopeMatches && parsed.label !== "sin_datos") {
     return {
       label: "sin_datos",
       summary: "La búsqueda no confirmó que sus fuentes respondan a la afirmación exacta.",
       sources,
       verifier,
+      doubtful: true,
     };
   }
   const consensus = summarizeConsensus(sources, contrast);
-  if (sources.length === 0 && label !== "sin_datos") {
+  if (sources.length === 0 && parsed.label !== "sin_datos") {
     return {
       label: "sin_datos",
       summary: "La búsqueda no devolvió fuentes enlazadas para comprobar esta afirmación.",
       sources,
       verifier,
+      doubtful: true,
     };
   }
+  if (changed) return { label, summary, sources, verifier, doubtful: true };
+  // Out of scope (a promise, an example) is settled; missing data on a real claim is not. "En parte" is doubtful when
+  // the model contradicted itself or when neither an official record nor a human fact-checker backs it.
+  const primary = sources.some((s) => s.lean === "oficial" || s.tag === "Verificador");
+  const doubtful = label === "sin_datos" ? scopeMatches || !!malformed
+    : label === "en_parte" ? !!adjusted || core !== "cierto" || !primary : false;
   return {
     label,
     summary: summary || "No se encontraron fuentes claras.",
@@ -252,12 +369,30 @@ export function finishVerdict(text: string, sources: Source[], verifier: VerifyR
     consensus,
     sources,
     verifier,
+    ...(doubtful ? { doubtful } : {}),
   };
+}
+
+/** Above this the suggestions are left out whole: cut HTML could show anything. Google's are a few KB. */
+const MAX_SUGGESTIONS = 30_000;
+
+/** Google's search suggestions of an answer, exactly as they came. */
+export function searchSuggestions(res: GenerateContentResponse): string | undefined {
+  const html = res.candidates?.[0]?.groundingMetadata?.searchEntryPoint?.renderedContent;
+  return html && html.length <= MAX_SUGGESTIONS ? html : undefined;
 }
 
 /** A search hit alone is not evidence. Only return web links cited by an answer segment, the best four of them. */
 export function groundingSources(res: GenerateContentResponse): Source[] {
-  const meta = res.candidates?.[0]?.groundingMetadata;
+  return selectSources(citedCandidates(res));
+}
+
+/** Every web link cited by an answer segment, before choosing the ones for the card. */
+export function citedCandidates(res: GenerateContentResponse): SourceCandidate[] {
+  return citedLinks(res.candidates?.[0]?.groundingMetadata);
+}
+
+function citedLinks(meta: GroundingMetadata | undefined): SourceCandidate[] {
   const chunks = meta?.groundingChunks ?? [];
   const cited = new Set<number>();
   for (const s of meta?.groundingSupports ?? []) for (const i of s.groundingChunkIndices ?? []) cited.add(i);
@@ -267,7 +402,7 @@ export function groundingSources(res: GenerateContentResponse): Source[] {
     if (!web?.uri || !/^https?:\/\//i.test(web.uri) || !URL.canParse(web.uri)) continue;
     candidates.push({ title: web.title ?? web.domain ?? "fuente", url: web.uri, domain: web.domain });
   }
-  return selectSources(candidates);
+  return candidates;
 }
 
 export interface SourceCandidate {
@@ -282,7 +417,7 @@ const HOST_LIKE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/;
 const REDIRECT_HOST = /(^|\.)vertexaisearch\.cloud\.google\.com$/;
 
 /** The source's site: the reported domain, else a title that is a site name (Gemini's usual), else the link's host. */
-function candidateHost(c: SourceCandidate): string {
+export function candidateHost(c: SourceCandidate): string {
   for (const raw of [c.domain, c.title, c.url]) {
     if (!raw) continue;
     const host = normalizeHost(raw);

@@ -84,7 +84,7 @@ export async function verifyWithResponses(engine: ResponsesEngine, input: Verify
     acceptedEffort.set(key, effort);
     const response = ep.planFunded ? completedFromStream(raw) : JSON.parse(raw);
     const { text, sources, usage } = readResponse(response);
-    return { ...finishVerdict(text, sources, engine), usage: { ...usage, effort } };
+    return { ...finishVerdict(text, sources, engine, input), usage: { ...usage, effort } };
   }
   throw new Error(`${engine}: ${ep.model} no aceptó ningún esfuerzo de razonamiento.`);
 }

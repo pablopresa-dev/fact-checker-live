@@ -48,7 +48,7 @@ export async function verifyWithOpenRouter(input: VerifyInput, signal?: AbortSig
     if (!res.ok) throw new Error(`openrouter ${res.status}: ${raw.slice(0, 300)}`);
     acceptedEffort.set(model, effort);
     const { text, sources, usage } = readChatCompletion(JSON.parse(raw) as ChatCompletion);
-    return { ...finishVerdict(text, sources, "openrouter"), usage: { ...usage, effort } };
+    return { ...finishVerdict(text, sources, "openrouter", input), usage: { ...usage, effort } };
   }
   throw new Error(`openrouter: ${model} no aceptó ningún esfuerzo de razonamiento.`);
 }

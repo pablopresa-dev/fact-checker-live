@@ -1,11 +1,21 @@
-import type { Label, Source, VerifierEngine } from "@fcl/shared";
+import type { Label, PassageGap, Source, VerifierEngine } from "@fcl/shared";
 
 export interface VerifyInput {
   claim: string;
   quote: string;
   context?: string;
   today?: string;
+  /** Whether the claim is that somebody said it or the fact itself, when the detector settled it. */
+  about?: "dicho" | "hecho";
 }
+
+/**
+ * What `verify` can say before it finishes. `progress` carries no label and no text: the model is writing, but nothing
+ * is certain yet. `headline` is sent at most once, and the final result always has that label and summary.
+ */
+export type VerifyPartial =
+  | { kind: "progress"; stage: "redactando" }
+  | { kind: "headline"; label: Label; summary: string };
 
 export interface VerifyResult {
   label: Label;
@@ -15,6 +25,12 @@ export interface VerifyResult {
   sources: Source[];
   verifier: VerifierEngine;
   note?: string;
+  /** Why none of the sources has a literal passage. */
+  passageGap?: PassageGap;
+  /** Google's search suggestions (HTML, as received): its terms ask to show them with a grounded result. */
+  searchSuggestions?: string;
+  /** "sin_datos" or "en_parte" that reading whole pages could settle (see deep.ts). */
+  doubtful?: boolean;
   /** What the call spent, when the provider reports it (for evals). */
   usage?: { inputTokens?: number; outputTokens?: number; searches?: number; costUsd?: number; effort?: string };
 }

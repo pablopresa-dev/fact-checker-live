@@ -53,6 +53,30 @@ async function fixture(t: TestContext) {
   return { send, rotate, transcriber, received, errors, closed };
 }
 
+test("the end of the speech comes from the API's offset, or from the silence when there is none", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 50_000 });
+  const ends: (number | undefined)[] = [];
+  const transcriber = new Transcriber({
+    onInterim: (_, end) => ends.push(end), onFinal: (_, __, end) => ends.push(end), onError: () => {}, onStatus: () => {},
+  });
+  t.after(() => transcriber.stop());
+  const session = { sendRealtimeInput() {}, close() {} } as unknown as Session;
+  const bridge = transcriber as unknown as { open(): Promise<Session>; onMessage(m: unknown, from: Session): void };
+  bridge.open = async () => session;
+  await transcriber.start();
+  const chunk = (sample: number) => {
+    transcriber.sendAudio(Buffer.from(new Int16Array(1600).fill(sample).buffer).toString("base64"));
+    t.mock.timers.tick(100);
+  };
+  const says = (field: string, over: object = {}) => bridge.onMessage({ serverContent: { [field]: { text: "Hola.", ...over } } }, session);
+  for (let i = 0; i < 5; i++) chunk(6000);
+  says("interimInputTranscription");
+  for (let i = 0; i < 3; i++) chunk(0);
+  says("interimInputTranscription");
+  says("inputTranscription", { endOffset: "0.450s" });
+  assert.deepEqual(ends, [undefined, 50_400, 50_450]);
+});
+
 test("rotation preserves a late final before the next stream, without promoting partial text", async (t) => {
   const h = await fixture(t);
   h.send(0, "Perú");

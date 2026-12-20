@@ -7,7 +7,10 @@ import { config, publicConfig, verifierModelFor } from "./config.ts";
 import { errorMessage } from "./gemini.ts";
 import { Session } from "./session.ts";
 import { serveStatic, staticRoot } from "./static.ts";
-import { createLiveToken, InvalidTokenRequest, tokenLanguageCodes } from "./token.ts";
+import { createLiveToken, InvalidTokenRequest, tokenLanguageCodes, tokenVocabulary } from "./token.ts";
+
+/** Characters of a token request: the languages and the names of a full brief, even if every letter is escaped. */
+const MAX_TOKEN_BODY = 32 * 1024;
 
 interface AppServerOptions {
   accessCode?: string;
@@ -39,9 +42,9 @@ export function createAppServer(opts: AppServerOptions = {}) {
         req.setEncoding("utf8");
         for await (const chunk of req.iterator({ destroyOnReturn: false })) {
           raw += chunk;
-          if (raw.length > 1024) return json(res, 413, { error: "Solicitud demasiado grande." });
+          if (raw.length > MAX_TOKEN_BODY) return json(res, 413, { error: "Solicitud demasiado grande." });
         }
-        return json(res, 200, await createToken(tokenLanguageCodes(raw)));
+        return json(res, 200, await createToken(tokenLanguageCodes(raw), tokenVocabulary(raw)));
       }
       if (root && await serveStatic(root, req, res)) return;
       json(res, 404, { error: "not found" });
@@ -66,7 +69,12 @@ export function createAppServer(opts: AppServerOptions = {}) {
     const send = (msg: ServerMsg) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
     };
-    const session = new Session(send, undefined, { today: process.env.SESSION_TODAY });
+    const session = new Session(send, undefined, {
+      today: process.env.SESSION_TODAY,
+      onTimes: (times) => {
+        if (config.verifyTimings) console.log(`[claim] ${JSON.stringify(times)}`);
+      },
+    });
     const heartbeat = setInterval(() => {
       if (ws.readyState === ws.OPEN) ws.ping();
     }, 30_000);
@@ -95,7 +103,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   createAppServer().listen(config.port, config.host, () => {
     console.log(`[server] http://${config.host}:${config.port}  (key: ${config.apiKey ? "sí" : "NO — falta GEMINI_API_KEY"})`);
     console.log(
-      `[server] transcribe=${config.transcribeModel} detector=${config.detectorModel} verifier=${config.verifier}/${verifierModelFor(config.verifier)}`,
+      `[server] transcribe=${config.transcribeModel} detector=${config.detectorModel} verifier=${config.verifier}/${verifierModelFor(config.verifier)}`
+        + ` rápido=${publicConfig().fastModel ?? "no"} profundizar=${publicConfig().deep ? "sí" : "no"}`,
     );
   });
 }

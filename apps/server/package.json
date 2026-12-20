@@ -9,6 +9,10 @@
     "eval:detector": "tsx --env-file-if-exists=.env src/eval/detector.ts",
     "eval:replay": "tsx --env-file-if-exists=.env src/eval/replay.ts",
     "eval:reverify": "tsx --env-file-if-exists=.env src/eval/reverify.ts",
+    "eval:fiabilidad": "tsx --env-file-if-exists=.env src/eval/fiabilidad/ejecutar.ts",
+    "eval:fiabilidad:conjunto": "tsx src/eval/fiabilidad/conjunto.ts",
+    "eval:fiabilidad:grabado": "tsx src/eval/fiabilidad/grabado.ts",
+    "eval:fiabilidad:medir": "tsx src/eval/fiabilidad/medir.ts",
     "login:chatgpt": "tsx --env-file-if-exists=.env src/chatgpt-login.ts"
   },
   "dependencies": {

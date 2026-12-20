@@ -7,7 +7,8 @@
  * is never matched, so a fact said by the moderator, or mixed into the same intervention, is still checked.
  * Pure functions on the detector's own output: no names, channels or parties are listed here.
  */
-import { normalize, splitSentences, stripAccents } from "./text.ts";
+import type { ClaimKind } from "@fcl/shared";
+import { normalize, numbersIn, splitSentences, stripAccents } from "./text.ts";
 
 export type Housekeeping = "presentacion" | "emision" | "horario" | "tiempo";
 
@@ -85,6 +86,56 @@ export function housekeepingKind(claim: string, quote: string, sentence = ""): H
   if (STAGING.test(q) && EVENT_DEIXIS.test(q)) return "emision";
   if (PARTICIPANTS.test(both) && (NIGHT.test(both) || EVENT_DEIXIS.test(q))) return "emision";
   return undefined;
+}
+
+/** Accusations, misconduct and disputed credentials: whoever is named has something to lose. */
+const ACCUSATION = /\b(?:acus\w*|denunci\w*|corrup\w*|fraud\w*|defraud\w*|rob(?:o|a|an|ar|aron|ado|ando)|menti\w*|mient\w*|falsific\w*|fals[oa]s?|estaf\w*|sobor\w*|comision\w*|malvers\w*|prevaric\w*|delit\w*|delincuen\w*|crim\w*|abus\w*|agre(?:d|s)\w*|maltrat\w*|viola\w*|traicion\w*|plagi\w*|copi(?:o|ado|aron)|drog\w*|narco\w*|terroris\w*|amenaz\w*|insult\w*|espi(?:o|aron|aba|ado|onaje)|ilegal\w*|carcel|preso\w*|prision|expuls\w*|despid\w*|ocult\w*|enchuf\w*|titulo\w*|master|doctorad\w*|tesis|curriculum)\b/;
+/** Records, comparisons, absolutes and cause and effect: where the surprising facts are. */
+const STRIKING = /\b(?:mas|menos|mayor(?:es)?|menor(?:es)?|mejor(?:es)?|peor(?:es)?|primer\w*|ultim[oa]s?|unic[oa]s?|record|doble|triple|mitad|nunca|jamas|nadie|ningun\w*|siempre|tod[oa]s|prohib\w*|obligator\w*|caus(?:a|an|o|aron)|provoc\w*|cura|curan|previen\w*|vacun\w*|cancer)\b/;
+
+/**
+ * Whether a claim must be checked even if the detector finds it obvious or biographical filler: figures, laws, quotes,
+ * accusations and anything surprising. A wrong "nobody cares" hides a false fact, so the filter only acts when neither
+ * what was said nor its rewrite has any of these.
+ */
+export function alwaysWorthChecking(claim: string, quote: string, kind: ClaimKind): boolean {
+  if (kind === "cifra" || kind === "ley" || kind === "cita") return true;
+  return [claim, quote].some((s) => {
+    const text = normalize(s);
+    return numbersIn(s).length > 0 || MATERIAL.test(text) || ACCUSATION.test(text) || STRIKING.test(text);
+  });
+}
+
+/** Nobody says these and means them. «No es broma» is the opposite. */
+const SARCASM = new RegExp([
+  String.raw`\by (?:yo soy|mi (?:abuela|abuelo|madre|padre|tia|tio|prima|primo|hermana|hermano|cunada|cunado|perro|gato) es) (?:el |la |un |una )?(?:papa|rey|reina|princesa|principe|napoleon|cleopatra|astronauta|batman|superman|obispo|emperador|emperatriz|marciano|extraterrestre)\b`,
+  String.raw`\bno te (?:fastidia|jode|joroba|amuela)\b`,
+  String.raw`\blos (?:cerdos|burros|elefantes|peces) vuelan\b|\bcuando las ranas crien pelo\b`,
+  String.raw`(?<!\bno )\b(?:es|era|estoy|estaba|lo digo|lo decia) (?:(?:de|en) )?(?:broma|coña|cona|cachondeo|guasa)\b|\bmodo ironia\b|(?<!\bno )\bes ironia\b`,
+].join("|"));
+/** «Sí, claro, y…» opens both a mockery and a serious "yes, and besides". */
+const MOCK_ASSENT = /\b(?:si claro|claro que si|seguro) y (?!ademas\b|tambien\b|encima\b|por eso\b)/;
+/** "Te lo he dicho un millón de veces": a private count that nobody means or could look up. */
+const PRIVATE_EXAGGERATION = /\b(?:te|os|se) l[oa]s? (?:he|hemos|habia|tengo|tenemos) (?:dich|repetid|explicad|contad|pedid|preguntad|avisad|advertid)[oa]s? (?:ya )?(?:como )?(?:(?:un|1|\d+) (?:millon(?:es)?|billon(?:es)?) de|mil(?:es de)?|millones de|\d{3,}|cientos de) veces\b/;
+
+/** The sentence of `text` that contains the quote. Another sentence may be another person's answer. */
+function sentenceOf(text: string, quote: string): string {
+  const at = quote ? text.toLowerCase().indexOf(quote.toLowerCase()) : -1;
+  if (at < 0) return quote;
+  const ends = [...text.matchAll(/[.!?…]+(?=\s|$)/g)].map((m) => m.index + m[0].length);
+  const last = quote.trimEnd().length + at;
+  return text.slice(ends.filter((e) => e <= at).at(-1) ?? 0, ends.find((e) => e >= last) ?? text.length);
+}
+
+/**
+ * Whether a claim waits as irony or as an exaggeration. We do not hear the tone, so the model's opinion is not enough:
+ * the words must show it, in the same sentence. A wrong "it was a joke" would hide something false said in earnest.
+ */
+export function soundsIronic(claim: string, quote: string, fresh: string, modelSaysSo: boolean): boolean {
+  if (PRIVATE_EXAGGERATION.test(normalize(quote))) return true;
+  if (!modelSaysSo) return false;
+  const sentence = normalize(sentenceOf(fresh, quote));
+  return SARCASM.test(sentence) || (MOCK_ASSENT.test(sentence) && !numbersIn(`${claim} ${quote}`).length);
 }
 
 interface Scored {

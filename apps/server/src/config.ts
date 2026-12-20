@@ -13,6 +13,24 @@ function str(name: string, fallback: string): string {
   return v === undefined || v === "" ? fallback : v;
 }
 
+/** A switch: on/true/1 or off/false/0. */
+function flag(name: string, fallback: boolean): boolean {
+  const v = str(name, "").trim().toLowerCase();
+  if (v === "") return fallback;
+  if (["on", "true", "1", "yes", "si"].includes(v)) return true;
+  if (["off", "false", "0", "no"].includes(v)) return false;
+  throw new Error(`${name} must be on or off, got "${v}"`);
+}
+
+const THINKING = ["minimal", "low", "medium", "high", "xhigh"] as const;
+export type Thinking = (typeof THINKING)[number];
+
+function thinking(name: string, fallback: Thinking): Thinking {
+  const v = str(name, fallback).trim().toLowerCase() as Thinking;
+  if (!THINKING.includes(v)) throw new Error(`${name} must be one of ${THINKING.join(", ")}, got "${v}"`);
+  return v;
+}
+
 export const config = {
   apiKey: process.env.GEMINI_API_KEY ?? "",
   accessCode: str("ACCESS_CODE", "").trim(),
@@ -28,6 +46,40 @@ export const config = {
   /** A claim waiting for a free verification slot is dropped after this long: late cards stop being useful. */
   verifyBacklogMs: num("VERIFY_BACKLOG_MS", 90_000),
   verifierModel: str("VERIFIER_MODEL", "gemini-3.8-flash"),
+  /** Thinking level of the Gemini verifier. gemini-3.8-flash and Gemini 4 reject "minimal" with an error. */
+  verifierThinking: thinking("VERIFIER_THINKING", "low"),
+  /** Fast lane next to the Google verifier (verify/fast.ts). Each check then makes two searches. */
+  verifyFast: flag("VERIFY_FAST", false),
+  fastModel: str("VERIFY_FAST_MODEL", "gemini-3.6-flash"),
+  fastThinking: thinking("VERIFY_FAST_THINKING", "low"),
+  /** After this long the fast lane is given up and only the usual check counts. */
+  fastTimeoutMs: num("VERIFY_FAST_TIMEOUT_MS", 12_000),
+  /** Streams the Gemini verifier, so `onPartial` can deliver the headline first. Only used when a caller passes it. */
+  verifyStream: flag("VERIFY_STREAM", false),
+  /** Asks the Gemini verifier for a very short explanation, so the answer (and the links that come at its end) ends sooner. */
+  verifyBrief: flag("VERIFY_BRIEF", false),
+  /** In-memory cache of verdicts shared by every session (verify/cache.ts). */
+  verifyCache: flag("VERIFY_CACHE", false),
+  /**
+   * Also caches verdicts grounded with Google Search. Off on its own: the Gemini API terms forbid caching grounded
+   * results, so turning it on is a decision for whoever answers for the deployment.
+   */
+  verifyCacheGoogle: flag("VERIFY_CACHE_GOOGLE", false),
+  verifyCacheMax: num("VERIFY_CACHE_MAX", 500),
+  verifyCacheTtlMs: num("VERIFY_CACHE_TTL_MS", 6 * 60 * 60_000),
+  /** Google Fact Check Tools API, asked in parallel with the verifier. It also needs a key. */
+  factCheck: flag("FACTCHECK", false),
+  factCheckApiKey: str("FACTCHECK_API_KEY", "").trim(),
+  factCheckTimeoutMs: num("FACTCHECK_TIMEOUT_MS", 1500),
+  /** Second level: reads whole pages instead of search snippets (verify/deep.ts). */
+  verifyDeep: flag("VERIFY_DEEP", false),
+  deepThinking: thinking("DEEP_THINKING", "medium"),
+  /** Keep it under the session's own limit for a check (45 s). */
+  deepTimeoutMs: num("DEEP_TIMEOUT_MS", 40_000),
+  /** For AutoDeepBudget, which the session does not use: deep checks only run when a person asks. */
+  deepAutoPerSession: num("DEEP_AUTO_PER_SESSION", 5),
+  /** Log lines with the time of each lane and of each stage of a card, never the claim. */
+  verifyTimings: flag("VERIFY_TIMINGS", true),
   /** Model that reads Wikipedia extracts in the free fallback. */
   readerModel: str("READER_MODEL", "gemini-3.5-flash-lite"),
   /**
@@ -61,6 +113,8 @@ export const config = {
   detectThreshold: num("DETECT_THRESHOLD", 0.55),
   /** Detector score used when the button is pressed (more permissive). */
   buttonThreshold: num("BUTTON_THRESHOLD", 0.35),
+  /** Obvious facts and biographical filler wait as candidates instead of spending an automatic check. */
+  interestFilter: flag("INTEREST_FILTER", true),
   /** Long-run rate of automatic checks. Each one is a paid Google Search grounding call. */
   maxVerifyPerMin: num("MAX_VERIFY_PER_MIN", 6),
   /** Checks a quiet stretch can save up for a burst. The rate stays MAX_VERIFY_PER_MIN over any long stretch. */
@@ -85,6 +139,11 @@ export function verifierModelFor(engine: VerifierEngine | "auto"): string {
   return config.verifierModel;
 }
 
+/** The fast lane and the deep check only exist for the Gemini verifier. */
+function usesGoogle(): boolean {
+  return config.verifier === "auto" || config.verifier === "google";
+}
+
 export function publicConfig(): PublicConfig {
   return {
     transcribeModel: config.transcribeModel,
@@ -93,5 +152,7 @@ export function publicConfig(): PublicConfig {
     verifier: config.verifier,
     languageCodes: config.languageCodes,
     maxVerifyPerMin: config.maxVerifyPerMin,
+    deep: config.verifyDeep && usesGoogle(),
+    ...(config.verifyFast && usesGoogle() && { fastModel: config.fastModel }),
   };
 }

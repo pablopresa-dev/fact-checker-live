@@ -1,5 +1,5 @@
 import type { LiveConnectConfig, LiveServerMessage, Session } from "@google/genai";
-import { SpeechPauses } from "./pauses";
+import { SpeechEnd, SpeechPauses } from "./pauses";
 import { storedCode } from "./server";
 
 /**
@@ -39,13 +39,15 @@ export function pcmLevel(base64: string): number {
 
 interface Handoff {
   old: Session;
-  finals: { text: string; languageCode?: string }[];
+  finals: { text: string; languageCode?: string; speechEnd?: number }[];
   partial?: string;
+  partialEnd?: number;
 }
 
 export interface TranscriberEvents {
-  onInterim(text: string): void;
-  onFinal(text: string, languageCode?: string): void;
+  /** `speechEnd`: when the speech of this text ended (Date.now() clock), if it is known. */
+  onInterim(text: string, speechEnd?: number): void;
+  onFinal(text: string, languageCode?: string, speechEnd?: number): void;
   onStatus(status: "connecting" | "live" | "reconnecting" | "stopped"): void;
   onError(message: string): void;
   onAuthError?(): void;
@@ -75,6 +77,12 @@ export async function readTokenResponse(res: Response, onAuthError?: () => void)
   return body;
 }
 
+/** Seconds of a duration as the API writes it ("12.340s"). */
+function seconds(offset: string | undefined): number | undefined {
+  const n = offset ? Number.parseFloat(offset) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 export class Transcriber {
   private active: Session | undefined;
   private rotateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -88,14 +96,32 @@ export class Transcriber {
   /** When each session started the utterance it has not finalized yet. */
   private utteranceSince = new WeakMap<Session, number>();
   private pauses = new SpeechPauses();
+  private speech = new SpeechEnd();
+  /** When each session got its first audio: the origin of the offsets it reports. */
+  private audioSince = new WeakMap<Session, number>();
   private rotating = false;
   private rotateAfterHandoff = false;
 
-  constructor(private readonly ev: TranscriberEvents, private languageCodes: readonly string[] = ["es-ES"]) {}
+  constructor(
+    private readonly ev: TranscriberEvents,
+    private languageCodes: readonly string[] = ["es-ES"],
+    private vocabulary: readonly string[] = [],
+  ) {}
 
   setLanguageCodes(codes: readonly string[]): void {
     if (codes.join() === this.languageCodes.join()) return;
     this.languageCodes = codes;
+    this.renew();
+  }
+
+  /** Names the transcription should get right: briefVocabulary(brief). They are fixed when a session opens, so a change opens another. */
+  setVocabulary(terms: readonly string[]): void {
+    if (terms.join("\n") === this.vocabulary.join("\n")) return;
+    this.vocabulary = terms;
+    this.renew();
+  }
+
+  private renew(): void {
     if (this.stopped || !this.active || this.rotating) return;
     // Only one previous stream can owe a final at a time.
     if (this.handoff) this.rotateAfterHandoff = true;
@@ -115,7 +141,10 @@ export class Transcriber {
   sendAudio(base64: string): void {
     const s = this.active;
     s?.sendRealtimeInput({ audio: { data: base64, mimeType: "audio/pcm;rate=16000" } });
-    const pause = this.pauses.push(pcmLevel(base64));
+    const level = pcmLevel(base64);
+    if (s && !this.audioSince.has(s)) this.audioSince.set(s, Date.now());
+    this.speech.push(level, Date.now());
+    const pause = this.pauses.push(level);
     const since = s ? this.utteranceSince.get(s) : undefined;
     if (since === undefined || this.rotating || this.handoff || this.draining.size) return;
     const ms = Date.now() - since;
@@ -185,8 +214,8 @@ export class Transcriber {
     const waiting = this.handoff;
     if (waiting?.old !== s) return;
     this.handoff = undefined;
-    for (const line of waiting.finals) this.ev.onFinal(line.text, line.languageCode);
-    if (waiting.partial && !this.stopped) this.ev.onInterim(waiting.partial);
+    for (const line of waiting.finals) this.ev.onFinal(line.text, line.languageCode, line.speechEnd);
+    if (waiting.partial && !this.stopped) this.ev.onInterim(waiting.partial, waiting.partialEnd);
     if (this.rotateAfterHandoff) {
       this.rotateAfterHandoff = false;
       void this.rotate();
@@ -215,19 +244,19 @@ export class Transcriber {
   /** Discard a connection opened for an obsolete choice, even during startup or reconnection. */
   private async openSelected(): Promise<Session> {
     for (;;) {
-      const codes = this.languageCodes;
-      const session = await this.open(codes);
-      if (this.stopped || codes === this.languageCodes) return session;
+      const codes = this.languageCodes, terms = this.vocabulary;
+      const session = await this.open(codes, terms);
+      if (this.stopped || (codes === this.languageCodes && terms === this.vocabulary)) return session;
       session.close();
     }
   }
 
-  private async open(languageCodes: readonly string[]): Promise<Session> {
+  private async open(languageCodes: readonly string[], vocabulary: readonly string[]): Promise<Session> {
     const code = storedCode();
     const res = await fetch("/api/token", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(code && { "X-Access-Code": code }) },
-      body: JSON.stringify({ languageCodes }),
+      body: JSON.stringify({ languageCodes, ...(vocabulary.length && { vocabulary }) }),
     });
     const body = await readTokenResponse(res, () => {
       if (!this.stopped) this.ev.onAuthError?.();
@@ -257,6 +286,15 @@ export class Transcriber {
     return session;
   }
 
+  /** The end the API gives, if it does; otherwise the last sound heard, when there is silence now. */
+  private speechEnd(from: Session, offset: string | undefined): number | undefined {
+    const since = this.audioSince.get(from);
+    const end = seconds(offset);
+    if (since !== undefined && end !== undefined) return since + end * 1000;
+    // The levels are those of the audio going to the active session.
+    return from === this.active ? this.speech.at() : undefined;
+  }
+
   private onMessage(m: LiveServerMessage, from: Session | undefined): void {
     const c = m.serverContent;
     if (!c || !from) return;
@@ -270,17 +308,20 @@ export class Transcriber {
       if (timers) {
         clearTimeout(timers.idle);
         timers.idle = setTimeout(() => this.finishDrain(from), DRAIN_MS);
-      } else if (waiting) waiting.partial = partial;
-      else this.ev.onInterim(partial);
+      }
+      const end = this.speechEnd(from, c.interimInputTranscription?.endOffset);
+      if (!timers && waiting) Object.assign(waiting, { partial, partialEnd: end });
+      else if (!timers) this.ev.onInterim(partial, end);
     }
     if (c.inputTranscription?.text) {
       this.unfinished.delete(from);
       this.utteranceSince.delete(from);
-      const { text, languageCode } = c.inputTranscription;
+      const { text, languageCode, endOffset } = c.inputTranscription;
+      const speechEnd = this.speechEnd(from, endOffset);
       if (waiting) {
-        waiting.finals.push({ text, languageCode });
+        waiting.finals.push({ text, languageCode, speechEnd });
         waiting.partial = undefined;
-      } else this.ev.onFinal(text, languageCode);
+      } else this.ev.onFinal(text, languageCode, speechEnd);
       if (timers) this.finishDrain(from);
     }
   }

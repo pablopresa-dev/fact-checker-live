@@ -178,7 +178,7 @@ function words(s: string): Word[] {
 }
 
 /** Same word in another form: "vivienda" and "viviendas", "ocupas" and "ocupaciones". */
-function sameWord(a: string, b: string): boolean {
+export function sameWord(a: string, b: string): boolean {
   if (a === b) return true;
   if (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
   let i = 0;
@@ -266,6 +266,36 @@ function changedUnits(a: string, b: string): boolean {
   return false;
 }
 
+/** Verbs that report words, in the forms a claim uses: "dijo", "ha dicho", "afirma", "aseguraba", "llamaron". */
+const SAY = String.raw`(?:(?:ha|han|habia|habian) (?:dicho|afirmado|asegurado|declarado|sostenido|explicado|senalado|comentado|mencionado|indicado|recordado|admitido|reconocido|anunciado|prometido|negado|llamado)`
+  + String.raw`|dijo|dijeron|dice|dicen|decia|decian|(?:afirm|asegur|declar|explic|senal|coment|mencion|indic|anunci|llam)(?:o|aron|a|an|aba|aban)|sostuvo|sostuvieron|sostiene|sostienen`
+  + String.raw`|recordo|recuerda|admitio|admite|reconocio|reconoce|prometio|promete|nego|negaron|niega|niegan)`;
+/** "X dijo [en el Congreso] que…", "X llamó garrapatas a…": who said it, and that it was said. */
+const REPORTED = new RegExp(String.raw`^(?:(.{1,80}?) )??(?:se |les? |nos )?(?:${SAY}\b(?: (?!que\b)\S+){0,8}? que\b|(?:ha |han )?llam(?:o|aron|a|an|ado|aba|aban) \S+(?: \S+)? (?:a|al)\b)`);
+
+/** Who a claim says said something ("" when it does not name them), or undefined when it is not about somebody's words. */
+export function reportedAuthor(claim: string): string | undefined {
+  const m = REPORTED.exec(normalize(claim));
+  const author = m?.[1] ?? "";
+  // "Había un presupuesto que decía que…", "cuando el Gobierno dice que…": the words are not what is claimed.
+  return m && !/\b(?:que|cuando|si|donde|quien|aunque|como|mientras|porque)\b/.test(author) ? author : undefined;
+}
+
+/** That somebody said it is one fact and what they said is another; so is the same thing said by two people. */
+function otherStatement(a: string, b: string): boolean {
+  const x = reportedAuthor(a), y = reportedAuthor(b);
+  if (x === undefined || y === undefined) return x !== y;
+  const left = contentTokens(x), right = contentTokens(y);
+  return left.size > 0 && right.size > 0 && ![...left].some((w) => [...right].some((o) => sameWord(w, o)));
+}
+
+/** "Votó a favor" and "votó en contra" differ in words every other comparison ignores. */
+function oppositeStance(a: string, b: string): boolean {
+  const FOR = /\ba favor\b/, AGAINST = /\ben contra\b/;
+  const x = normalize(a), y = normalize(b);
+  return (FOR.test(x) && AGAINST.test(y) && !FOR.test(y)) || (AGAINST.test(x) && FOR.test(y) && !FOR.test(x));
+}
+
 /**
  * Whether two claims state different facts, so one cannot take the other's verdict: changed negation, direction,
  * figures, months, names or units (conflictingDetails and changedUnits) and, unless `swaps` is 0, a changed subject,
@@ -274,6 +304,8 @@ function changedUnits(a: string, b: string): boolean {
  */
 export function differentFacts(a: string, b: string, swaps = 2): boolean {
   if (conflictingDetails(a, b) || changedUnits(a, b) || oppositeDirection(words(a), words(b))) return true;
+  // "Alguien robó dinero" must not pass its verdict to whoever is named next.
+  if (otherStatement(a, b) || oppositeStance(a, b) || anonymousSubject(a) !== anonymousSubject(b)) return true;
   return swaps > 0 && normalize(a) !== normalize(b) && changedWording(a, b, swaps);
 }
 
@@ -319,6 +351,8 @@ export function coveringClaim<T extends { claim: string; quote: string }>(claim:
   // mistaken for the first occurrence of the same figure ("46 muertos").
   if (!own.length || new Set(own).size !== own.length) return undefined;
   const mine = stems(claim);
+  // One part of "X dijo que A y B" reads like the plain fact B, so the whole claims are compared first.
+  earlier = earlier.filter((e) => !otherStatement(claim, e.claim));
   const used: T[] = [];
   for (const f of own) {
     const clause = clauseOf(claim, f);
@@ -349,6 +383,71 @@ export function isSameClaim(a: string, b: string, sameQuote = false): boolean {
   if (j >= 0.6 || sameQuote) return true;
   const na = numbersIn(a);
   return na.length > 0 && na.join("|") === numbersIn(b).join("|");
+}
+
+/**
+ * Subjects that name nobody: the one speaking or "alguien". Not a group or a case that can be checked: "los hablantes
+ * de catalán", "los entrevistados por el CIS", "alguien que ha cotizado 37 años".
+ */
+const NOBODY = /^(?:(?:(?:el|la|un|una|otro|otra) )?(?:hablante(?! (?:de|nativ))|interlocutora?|locutora?|entrevistad[oa](?! por))|la persona que habla|alguien(?! (?:que|con|sin|de)\b)|yo)\b/;
+
+/** Whether a claim starts with a subject that names nobody. "La llamada" is a common noun; "LLAMADA" is a side of a call. */
+export function anonymousSubject(claim: string): boolean {
+  return NOBODY.test(normalize(claim)) || /^\W*LLAMADA\b/.test(claim);
+}
+
+/** Somebody or something left open: "a alguien", "de una persona". */
+const OPEN = /\b(a|de|con|contra|por|para|sobre) (?:alguien|una persona|alguna persona|algunas personas|unas personas|otra persona|un colectivo|un grupo de personas)(?= |$)/;
+const SAYING = new RegExp(`^(?:${SAY}|dicho|decir|llamado|llamar|son|eran)$`);
+const DENIES = /\b(?:neg(?:o|aron|ado|aba|aban)|nieg(?:a|an)|desmin\w+|desmient\w+)\b/;
+
+/**
+ * The same idea said again seconds later, with no figure to compare: "llamó garrapatas a alguien" and "llamó
+ * garrapatas a los maestros". Only one claim may say more than the other, and only where the other leaves it open
+ * ("a alguien", or who did it); two claims that each have something of their own are two facts. `later` never
+ * brings a name or a subject the earlier card lacks, because the card keeps its text and its verdict.
+ */
+export function isNearRepeat(earlier: string, later: string): boolean {
+  if (numbersIn(earlier).length || numbersIn(later).length) return false;
+  if (anonymousSubject(earlier) && !anonymousSubject(later)) return false;
+  // The capital of the first word says nothing about it being a name.
+  const plain = (s: string) => s.trim().replace(/^\p{Lu}/u, (c) => c.toLowerCase());
+  const a = plain(earlier), b = plain(later);
+  if (conflictingDetails(a, b) || otherStatement(a, b) || oppositeStance(a, b)) return false;
+  if (DENIES.test(normalize(a)) !== DENIES.test(normalize(b))) return false;
+  const read = (s: string) => {
+    const text = s.replace(/\s+/g, " ");
+    const open = OPEN.test(normalize(text));
+    const anonymous = anonymousSubject(text);
+    const bare = normalize(text).replace(OPEN, "$1").replace(NOBODY, "");
+    const proper = names(text);
+    const list = words(bare).map((w) => ({ ...w, name: proper.has(w.key), content: w.content && !SAYING.test(w.key) }));
+    return { open, anonymous, list };
+  };
+  const x = read(a), y = read(b);
+  if (oppositeDirection(x.list, y.list)) return false;
+  const missing = (mine: Word[], other: Word[]) =>
+    mine.flatMap((w, i) => (w.content && !other.some((o) => o.content && sameWord(w.key, o.key)) ? [i] : []));
+  const onlyEarlier = missing(x.list, y.list), onlyLater = missing(y.list, x.list);
+  const shared = y.list.filter((w) => w.content).length - onlyLater.length;
+  const bothSay = reportedAuthor(a) !== undefined && reportedAuthor(b) !== undefined;
+  if (shared < (bothSay && (x.open || y.open) ? 1 : 2)) return false;
+  if (onlyEarlier.length && onlyLater.length) return false;
+
+  /** The words fill the gap the other claim leaves open: "a los maestros". */
+  const fillsGap = (list: Word[], at: number[]) => {
+    if (!at.length) return true;
+    const first = at[0]!;
+    const before = ARTICLE.test(list[first - 1]?.key ?? "") ? list[first - 2] : list[first - 1];
+    return at.length <= 2 && at.at(-1)! - first < 2 && /^(?:a|al|de|del|con|contra|por|para|sobre)$/.test(before?.key ?? "");
+  };
+  if (onlyLater.length) return x.open && !onlyLater.some((i) => y.list[i]!.name) && fillsGap(y.list, onlyLater);
+  if (!onlyEarlier.length) return true;
+  if (y.open && fillsGap(x.list, onlyEarlier)) return true;
+  // The later one only leaves out who did it. A place or a time in front is not who.
+  const firstShared = x.list.findIndex((w, i) => w.content && !onlyEarlier.includes(i));
+  return onlyEarlier.every((i) => i < firstShared)
+    && !x.list.slice(0, firstShared).some((w) => PREPOSITION.test(w.key));
 }
 
 /** A provisional sentence needs punctuation and two following words before it is safe to read. */
@@ -458,4 +557,177 @@ export function scannedPrefixEnd(text: string, scanned: string, anchorWords = 6)
   if (best < 0) return 0;
   const end = words[best + anchorWords - 1]!.end;
   return end + (/^[.!?…»"']*/.exec(text.slice(end))?.[0].length ?? 0);
+}
+
+// ------------------------------------------------------------------ figures, as anybody may say them
+
+const HUNDREDS = ["doscient", "trescient", "cuatrocient", "quinient", "seiscient", "setecient", "ochocient", "novecient"];
+const SPOKEN: Record<string, number> = {
+  ...NUMBER_WORDS, un: 1, uno: 1, una: 1, ciento: 100,
+  ...Object.fromEntries(HUNDREDS.flatMap((w, i) => [[w + "os", (i + 2) * 100], [w + "as", (i + 2) * 100]])),
+};
+
+/**
+ * Every amount in a text as a number, in words, digits or both: "mil ciento ochenta y cuatro", "1.184", "3,5 millones".
+ * numbersIn compares two transcriptions; this one answers whether a figure was said at all.
+ */
+export function spokenNumbers(s: string): number[] {
+  const text = stripAccents(s.toLowerCase())
+    .replace(/\b[1-9]\d{0,2}(?:\.\d{3})+\b/g, (n) => n.replaceAll(".", ""))
+    .replace(/\b(\d+),(\d+)\b/g, "$1.$2");
+  const out: number[] = [];
+  let millions = 0, thousands = 0, scale = 1;
+  let group: number | undefined;
+  let open = false, inWords = false;
+  const flush = () => {
+    if (open) out.push(Math.round((millions + thousands + (group ?? 0)) * 1e4) / 1e4);
+    millions = thousands = 0;
+    scale = 1;
+    group = undefined;
+    open = inWords = false;
+  };
+  const tokens = text.match(/[\p{L}\p{N}]+(?:\.\d+)?|[^\s\p{L}\p{N}]/gu) ?? [];
+  tokens.forEach((t, i) => {
+    const word = SPOKEN[t];
+    const n = word ?? (/^\d+(?:\.\d+)?$/.test(t) ? Number(t) : undefined);
+    if (n !== undefined) {
+      // «6 millones 27.000»: what follows a scale fills it.
+      const joins = group === undefined ? n < (millions && !thousands ? scale : 1000)
+        : word !== undefined && inWords && (group % 100 === 0 ? n < 100 : group % 10 === 0 && n < 10 && tokens[i - 1] === "y");
+      if (open && !joins) flush();
+      group = (group ?? 0) + n;
+      open = true;
+      inWords = word !== undefined;
+    } else if (t === "mil") {
+      if (thousands) flush();
+      thousands = (group ?? 1) * 1000;
+      group = undefined;
+      scale = 1000;
+      open = true;
+    } else if (/^(?:millon|millones|billon|billones)$/.test(t)) {
+      scale = t.startsWith("b") ? 1e12 : 1e6;
+      millions += (thousands + (group ?? (thousands ? 0 : 1))) * scale;
+      thousands = 0;
+      group = undefined;
+      open = true;
+    } else if (open && /^medi[oa]$/.test(t) && tokens[i - 1] === "y") {
+      group = (group ?? 0) + 0.5 * scale;
+      flush();
+    } else if (t !== "y") flush();
+  });
+  flush();
+  return out;
+}
+
+// ------------------------------------------------------------------ references left open
+
+const DEMONSTRATIVE = String.raw`(?:es[ea]s?|es[oa]s|est[ea]|est[oa]s|aquel|aquell[oa]s?)`;
+/** "Eso subió…", "Allí el paro…", "En aquel año…": the claim opens with something only the conversation explains. */
+const OPENS_WITH_REFERENCE = new RegExp(String.raw`^(?:(?:en|de|con|por|para|a|segun|desde|hasta|durante) )?(?:eso|esto|aquello|alli|alla|ahi|(?:es[ea]|es[oa]s|aquel|aquell[oa]s?) (?!que\b|de\b)\p{L}+\b(?! (?:de|del|que)\b))(?= |$)`, "u");
+const ANYWHERE_REFERENCE: { pattern: RegExp; resolvedBy: RegExp }[] = [
+  {
+    pattern: new RegExp(String.raw`\b${DEMONSTRATIVE} (?:ley|norma|decreto|reforma|medida|sentencia|articulo|impuesto|acuerdo|informe|estudio)(?:es|s)?\b(?! (?:de|del)\b)`),
+    resolvedBy: /\b(?:ley|norma|decreto|reforma|medida|sentencia|articulo|impuesto|acuerdo|informe|estudio)(?:es|s)?\b/,
+  },
+  // «este año» is not one: today's date explains it.
+  { pattern: /\b(?:ese|aquel|esos|aquellos) (?:ano|mes|dia|verano|invierno|siglo)s?\b|\b(?:esa|aquella) (?:epoca|decada|semana|fecha)\b/, resolvedBy: /\d|\b(?:cuando|durante|tras|desde)\b/ },
+];
+/** "El alquiler cuesta el doble": than what? */
+const BARE_MULTIPLE = /\b(?:el (?:doble|triple|cuadruple)|la mitad)\b(?! (?:de|del|que|mas|menos)\b)/;
+const COMPARED = /\b(?:que|desde|respecto|frente|comparad[oa]s?|antes|hace|entre|ano|anos|mes|meses|siglo)\b|\d/;
+
+/**
+ * Whether a rewritten claim still leans on something said before. The detector is asked to resolve those references, so
+ * one that is still there was not clear. Only wordings that cannot stand on their own count.
+ */
+export function openReference(claim: string): boolean {
+  const c = normalize(claim);
+  if (OPENS_WITH_REFERENCE.test(c)) return true;
+  for (const { pattern, resolvedBy } of ANYWHERE_REFERENCE) {
+    const m = pattern.exec(c);
+    if (m && !resolvedBy.test(c.slice(0, m.index))) return true;
+  }
+  return BARE_MULTIPLE.test(c) && !COMPARED.test(c);
+}
+
+// ------------------------------------------------------------------ corrections
+
+/**
+ * Ways of taking back one's own words. «Perdona» is said to somebody else and «perdón, pero…» starts an objection, so
+ * neither is here; «pidió perdón» is a fact.
+ */
+const OWN_CORRECTION = [
+  String.raw`(?<!\b(?:pid\p{L}*|ped\p{L}*|el|un|su|sin|de|al|con) )(?<!¿\s*)perdon\b(?!\s*\?)(?!\s*,?\s*(?:pero|que)\b)`,
+  String.raw`mejor dicho\b`,
+  String.raw`(?<!\b(?:no|que|eso|te|os|le|les) )(?:quiero|queria) decir\b`,
+  String.raw`(?<!\bno )me (?:he equivocado|equivoque|he confundido|confundi)\b`,
+  String.raw`(?<!\b(?:no|si|que) )(?:lo )?he dicho mal\b`,
+  String.raw`(?<!\bno )(?:me )?(?:corrijo|rectifico)\b`,
+  String.raw`(?<=[,.…]\s*)digo\b(?=\s*,|\s+\d|\s+en\b)(?!\s*,?\s*(?:que|yo)\b)`,
+].join("|");
+const EXPLICIT = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${OWN_CORRECTION})`, "gu");
+/** «No, en 2019»: one's own correction or an answer to somebody else. The words alone do not tell. */
+const BARE_NO = /(?:^|[.,;:…]\s*)(?:(?:que )?no|perdona|perdone|disculpa|disculpe)\s*,\s*(?:no\s*,\s*)?/gu;
+
+/** The text between a marker and the corrected words must not say anything else. */
+function nothingBetween(text: string): boolean {
+  if (/[?¿!¡]/.test(text)) return false;
+  const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+  return /[.…]/.test(text) ? words === 0 : words <= 3;
+}
+
+const folded = (s: string) => stripAccents(s.toLowerCase()).replace(/\s+/g, " ").trim();
+
+/**
+ * Whether `quote`, inside the `fresh` text of one voice, is said as a correction. "explicit": with words nobody uses to
+ * contradict another person. "weak": with a «no, …» that could also be an answer.
+ */
+export function correctionMarker(fresh: string, quote: string): "explicit" | "weak" | undefined {
+  const text = folded(fresh);
+  const q = folded(quote).replace(/[.!?…]+$/, "");
+  const at = q ? text.lastIndexOf(q) : -1;
+  if (at < 0) return undefined;
+  const end = at + q.length;
+  const near = (pattern: RegExp) => [...text.matchAll(pattern)].some((m) => {
+    const after = m.index + m[0].length;
+    if (m.index < end && after > at) return true;
+    return after <= at && nothingBetween(text.slice(after, at));
+  });
+  if (near(EXPLICIT) || /^\s*,?\s*perdon\s*(?:[.,;]|$)(?!\s*pero)/.test(text.slice(end))) return "explicit";
+  return near(BARE_NO) ? "weak" : undefined;
+}
+
+/**
+ * Whether the claim states what its own quote takes back: «bajó un 10, perdón, un 12 %» rewritten as a 10 %. Only when
+ * the figures before and after the marker say so.
+ */
+export function statesWithdrawn(claim: string, quote: string): boolean {
+  const q = folded(quote);
+  const marker = [...q.matchAll(EXPLICIT)].at(-1);
+  if (!marker) return false;
+  const before = spokenNumbers(q.slice(0, marker.index)), after = spokenNumbers(q.slice(marker.index + marker[0].length));
+  const own = spokenNumbers(claim).filter((n) => n !== 1);
+  return after.some((n) => n !== 1) && own.some((n) => before.includes(n) && !after.includes(n)) && !own.some((n) => after.includes(n));
+}
+
+/**
+ * Whether `later` is `earlier` with one fact changed: the same matter with another figure, date, name or direction.
+ * `hinted` is for a pair the detector already linked. Two figures about different things are never a correction.
+ */
+export function changesOneFact(earlier: string, later: string, hinted = false): boolean {
+  if (!differentFacts(earlier, later)) return false;
+  // "Dijo que…" and what was said are two facts, not two versions of one.
+  if (otherStatement(earlier, later)) return false;
+  const a = names(earlier), b = names(later);
+  const matter = (s: string, other: Set<string>, own: Set<string>) => new Set(
+    [...stems(s.replace(/%|\bpor ciento\b/gi, " "))].filter((w) => !w.match(MONTH) && ![...own].some((n) => n.startsWith(w) && !other.has(n))),
+  );
+  const x = matter(earlier, b, a), y = matter(later, a, b);
+  const shared = [...x].filter((w) => y.has(w)).length;
+  if (!shared) return false;
+  if (hinted) return jaccard(x, y) >= 0.34;
+  // "El paro de Francia es del 7 %" and "el de Italia, del 6 %": with both changed, they are two facts.
+  const figure = numbersIn(earlier).join() !== numbersIn(later).join();
+  const name = [...a].some((n) => !b.has(n)) && [...b].some((n) => !a.has(n));
+  return !(figure && name) && jaccard(x, y) >= 0.6;
 }
