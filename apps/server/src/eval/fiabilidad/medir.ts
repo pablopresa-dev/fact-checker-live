@@ -7,6 +7,7 @@
  * A firm verdict is "respaldado" (Verdadero) or "contradicho" (Falso). It is right only when it equals the reference.
  */
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIRMES, type Fila, type Modo, type Resultado } from "./tipos.ts";
 
@@ -221,8 +222,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error("uso: medir.ts <resultados.jsonl> [--conjunto <conjunto.jsonl>] [--parte ajuste|reserva|todo] [--json]");
     process.exit(2);
   }
-  const filas = parte(leerJsonl<Fila>(opt("--conjunto") ?? CONJUNTO), opt("--parte"));
-  const inf = medir(filas, leerJsonl<Resultado>(archivo));
+  // npm runs scripts inside apps/server; paths are read from where the command was typed.
+  const desde = (f: string) => resolve(process.env.INIT_CWD ?? ".", f);
+  const conjunto = opt("--conjunto");
+  const filas = parte(leerJsonl<Fila>(conjunto ? desde(conjunto) : CONJUNTO), opt("--parte"));
+  const inf = medir(filas, leerJsonl<Resultado>(desde(archivo)));
   console.log(argv.includes("--json") ? JSON.stringify(inf, null, 1) : formatear(inf));
 }
 

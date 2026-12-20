@@ -1,43 +1,44 @@
 {
  "generado": "2026-12-19",
- "filas": 470,
- "reserva": 149,
+ "filas": 517,
+ "reserva": 163,
  "porGrupo": {
   "real": 370,
-  "oficial": 36,
-  "alterada": 64
+  "oficial": 56,
+  "alterada": 91
  },
  "porRespuesta": {
-  "respaldado": 165,
-  "en_parte": 120,
-  "sin_datos": 22,
-  "contradicho": 163
+  "respaldado": 185,
+  "en_parte": 127,
+  "sin_datos": 23,
+  "contradicho": 182
  },
  "porTipo": {
-  "cifra": 126,
-  "hecho": 93,
+  "cifra": 146,
+  "hecho": 90,
   "cita": 107,
-  "porcentaje": 66,
-  "clasificacion": 31,
-  "comparacion": 22,
-  "matiz": 12,
-  "desfasada": 8,
-  "sin_respuesta": 5
+  "porcentaje": 74,
+  "clasificacion": 40,
+  "comparacion": 27,
+  "matiz": 16,
+  "desfasada": 11,
+  "sin_respuesta": 6
  },
  "porTema": {
-  "otros": 133,
-  "política": 48,
-  "empleo": 73,
-  "seguridad": 18,
-  "economía": 47,
-  "inmigración": 16,
-  "vivienda": 14,
-  "educación": 21,
-  "salud": 60,
-  "demografía": 15,
+  "empleo": 84,
+  "política": 57,
+  "seguridad": 30,
+  "sociedad": 35,
+  "economía": 56,
+  "medio ambiente": 17,
+  "inmigración": 18,
+  "salud": 59,
+  "vivienda": 11,
+  "otros": 73,
+  "educación": 22,
+  "demografía": 32,
   "energía": 10,
-  "medio ambiente": 8,
-  "sociedad": 7
+  "ciencia": 13
  },
  "reales": {
   "nota no reconocida": 3,
@@ -47,14 +48,10 @@
   "referencias en conflicto, descartadas": 12
  },
  "descartes": [
-  "Eurostat une_rt_a?age=Y_LT25&sex=T&unit=PC_ACT: la dimensión age tiene 0 valores",
-  "Eurostat prc_hicp_aind?coicop=CP00&unit=RCH_A: la dimensión unit tiene 0 valores",
-  "Eurostat ilc_li02?indic_il=LI_R_MD60&sex=T&age=TOTAL&unit=PC: 400 en ec.europa.eu",
-  "Wikidata elementos: 502 en query.wikidata.org",
-  "Wikidata capitales: 502 en query.wikidata.org",
-  "Wikidata montañas: 500 en query.wikidata.org",
-  "Wikidata obras: 504 en query.wikidata.org",
-  "Wikidata pinturas: 502 en query.wikidata.org"
+  "Wikidata capitales: falta wikidata-capitales.json en la caché y se pidió --sin-red",
+  "Wikidata montañas: falta wikidata-montañas.json en la caché y se pidió --sin-red",
+  "Wikidata obras: falta wikidata-obras.json en la caché y se pidió --sin-red",
+  "Wikidata pinturas: falta wikidata-pinturas.json en la caché y se pidió --sin-red"
  ],
  "descargas": [
   {
@@ -70,10 +67,10 @@
    "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_a?format=JSON&lang=EN&sinceTimePeriod=2010&age=Y15-74&sex=T&unit=PC_ACT"
   },
   {
-   "nombre": "eurostat-acd114aeb6.json",
-   "sha256": "b66bfd352033a72a0df88623c33eb1c6e0dba6e12e8cc1e25854e1e428cf4261",
-   "bytes": 4607,
-   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_a?format=JSON&lang=EN&sinceTimePeriod=2010&age=Y_LT25&sex=T&unit=PC_ACT"
+   "nombre": "eurostat-ce3c6d6d1a.json",
+   "sha256": "d78046526465988304f87f7b24dbdea8354e1455b0e727d9b7a8d310d79d9f94",
+   "bytes": 11157,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_a?format=JSON&lang=EN&sinceTimePeriod=2010&age=Y15-24&sex=T&unit=PC_ACT"
   },
   {
    "nombre": "eurostat-53b47a4a51.json",
@@ -88,10 +85,10 @@
    "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/demo_mlexpec?format=JSON&lang=EN&sinceTimePeriod=2010&sex=T&age=Y_LT1&unit=YR"
   },
   {
-   "nombre": "eurostat-d65b1ddab0.json",
-   "sha256": "5234dd6265afc2fb872c103e852f4decd455b8f6063259854cdbad1faeb7cac7",
-   "bytes": 6005,
-   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_aind?format=JSON&lang=EN&sinceTimePeriod=2010&coicop=CP00&unit=RCH_A"
+   "nombre": "eurostat-6c09467b7a.json",
+   "sha256": "e577f9dd755c323395a1bcf605788596ae6f06d2b01b0ebe02e6a7f2808a5ad8",
+   "bytes": 13722,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_aind?format=JSON&lang=EN&sinceTimePeriod=2010&coicop=CP00&unit=RCH_A_AVG"
   },
   {
    "nombre": "eurostat-9060f30713.json",
@@ -116,6 +113,18 @@
    "sha256": "4e933e72dcbc0ab46f6c6ba27597c8611883e73e2ae163abee265490b2da286e",
    "bytes": 11683,
    "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/edat_lfse_14?format=JSON&lang=EN&sinceTimePeriod=2010&sex=T&wstatus=POP&unit=PC"
+  },
+  {
+   "nombre": "eurostat-aa838b214a.json",
+   "sha256": "2c586ab54b6954eb599c5ecd9f04040bafc531aa0e74cbfd2f1a31754895b162",
+   "bytes": 19022,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/demo_gind?format=JSON&lang=EN&sinceTimePeriod=2010&indic_de=JAN"
+  },
+  {
+   "nombre": "eurostat-10c5f03808.json",
+   "sha256": "3ac6687a4ccfc3692d0097297a5c41a86987172271b4d9d1e8f0d7b4e1eb5427",
+   "bytes": 15387,
+   "url": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/demo_gind?format=JSON&lang=EN&sinceTimePeriod=2010&indic_de=GBIRTHRT"
   },
   {
    "nombre": "eurostat-4d16a14572.json",
@@ -146,6 +155,12 @@
    "sha256": "53f2925f52b6635ec57a3a40b8dfb1b97ba30562879dafdd632f6c45d8f1f302",
    "bytes": 27483,
    "url": "https://servicios.ine.es/wstempus/js/ES/DATOS_TABLA/25204?nult=12"
+  },
+  {
+   "nombre": "wikidata-elementos.json",
+   "sha256": "3ea4df88b48118b4a6d9b3f093358abb03ad3431cdba0e588494b57edaaaca97",
+   "bytes": 33122,
+   "url": "https://query.wikidata.org/sparql?format=json&query=SELECT%20%3Fitem%20%3Fl%20%3Fz%20WHERE%20%7B%20%3Fitem%20wdt%3AP31%20wd%3AQ11344%3B%20wdt%3AP1086%20%3Fz%3B%20rdfs%3Alabel%20%3Fl.%20FILTER(lang(%3Fl)%3D%22es%22)%20FILTER(%3Fz%20%3C%3D%2092)%20%7D"
   },
   {
    "nombre": "wikidata-juegos.json",

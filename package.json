@@ -11,6 +11,10 @@
     "eval:detector": "npm run eval:detector -w apps/server",
     "eval:replay": "npm run eval:replay -w apps/server --",
     "eval:reverify": "npm run eval:reverify -w apps/server --",
+    "eval:fiabilidad": "npm run eval:fiabilidad -w apps/server --",
+    "eval:fiabilidad:conjunto": "npm run eval:fiabilidad:conjunto -w apps/server --",
+    "eval:fiabilidad:grabado": "npm run eval:fiabilidad:grabado -w apps/server --",
+    "eval:fiabilidad:medir": "npm run eval:fiabilidad:medir -w apps/server --",
     "login:chatgpt": "npm run login:chatgpt -w apps/server --"
   },
   "devDependencies": {
