@@ -20,6 +20,7 @@ import { usePersonas } from "./features/numeros/QuienLoDijo";
 import { useGuardado } from "./features/numeros/useGuardado";
 import { firmaDe } from "./features/encuentro/estado";
 import { usePronosticos } from "./features/pronostico/usePronosticos";
+import type { Pronosticos } from "./features/pronostico/logica";
 import { Compartir } from "./features/tarjeta/Compartir";
 import { ComprobarTexto } from "./features/texto/ComprobarTexto";
 import type { Connect } from "./features/texto/comprobacion";
@@ -44,6 +45,10 @@ const VIEWS = { portada: "Portada", sesion: "Sesión", historial: "Historial", r
 const PLACES = { persona: "En persona", llamada: "Llamada" } as const;
 const STATES = {
   comprobando: "Comprobando",
+  "pronostico-elegido": "Pronóstico, elegido",
+  "pronostico-acertado": "Pronóstico, acertado",
+  "pronostico-fallado": "Pronóstico, no acertado",
+  "pronostico-sin-datos": "Pronóstico, sin datos",
   casos: "Casos especiales",
   candidata: "Sin comprobar",
   error: "Error al comprobar",
@@ -196,7 +201,13 @@ const CASES: Claim[] = [
 const byState = (): Claim[] => {
   switch (state) {
     case "comprobando":
+    case "pronostico-elegido":
       return [{ ...SAID[0]!, id: "ejemplo-nuevo", status: "checking", trigger: "button", label: undefined }, ...SAID.slice(1)];
+    case "pronostico-acertado":
+    case "pronostico-fallado":
+      return SAID;
+    case "pronostico-sin-datos":
+      return [{ ...SAID[6]!, createdAt: at(43) }, ...SAID.filter((_, i) => i !== 6)];
     case "casos":
       return CASES;
     case "candidata":
@@ -392,12 +403,28 @@ function HomeView({ at: frozen, first = place, supported = window.innerWidth > 8
 const memory = almacenEnMemoria();
 const examples = almacenEnMemoria(sesionesDeEjemplo(Date.now()));
 
+const initialGuesses = (): Pronosticos => {
+  if (view !== "estados") return {};
+  switch (state) {
+    case "pronostico-elegido":
+      return { "ejemplo-nuevo": "contradicho" };
+    case "pronostico-acertado":
+      return { [SAID[0]!.id]: "contradicho" };
+    case "pronostico-fallado":
+      return { [SAID[0]!.id]: "respaldado" };
+    case "pronostico-sin-datos":
+      return { [SAID[6]!.id]: "respaldado" };
+    default:
+      return {};
+  }
+};
+
 /** What the app keeps next to the claims, here in memory. */
 function useExtras(fc: FactCheck) {
   const claims = useMemo(() => fc.all.filter(isUseful), [fc.all]);
   const names = ["Marta", "Dani"];
   const personas = usePersonas(names);
-  const pronostico = usePronosticos();
+  const pronostico = usePronosticos(initialGuesses());
   const guardado = useGuardado({ claims, place, span: fc.span, guesses: pronostico.pronosticos, who: personas.who }, memory);
   const wrap = (screen: ReactNode) => (
     <Compartir claims={fc.all} names={names}>

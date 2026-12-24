@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from "react";
 import { LABEL_TEXT, type Claim, type VerdictFrom } from "@fcl/shared";
 import { Acierto, Pronostico } from "../features/pronostico/Pronostico";
+import { sePuedeDecir } from "../features/pronostico/logica";
 import type { Pronostico as Pronosticos } from "../features/pronostico/usePronosticos";
 import { BotonCompartir } from "../features/tarjeta/Compartir";
 import { porQueNo } from "../features/tarjeta/contenido";
@@ -239,11 +240,14 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
       <Rectified claim={c} all={all} />
       {c.status === "checking" ? (
         <div className="sheet">
-          <p className="watching">
-            <Joining />
-            Comprobando…
-          </p>
-          {pronostico ? <Pronostico claim={c} pronostico={pronostico} /> : null}
+          {pronostico && sePuedeDecir(c) ? (
+            <Pronostico claim={c} pronostico={pronostico} />
+          ) : (
+            <p className="watching">
+              <Joining />
+              Comprobando…
+            </p>
+          )}
         </div>
       ) : !done ? (
         <div className="sheet">
@@ -258,8 +262,8 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
         </div>
       ) : (
         <div className="sheet arrive">
-          <Verdict claim={c} />
           {pronostico ? <Acierto claim={c} pronostico={pronostico} /> : null}
+          <Verdict claim={c} />
           <p className="why">{factOf(c)}</p>
           {c.explanation && !long ? <p className="explains">{c.explanation}</p> : null}
           {c.second ? (

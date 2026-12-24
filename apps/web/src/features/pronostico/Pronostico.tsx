@@ -1,7 +1,7 @@
-import { useId } from "react";
-import { LABEL_TEXT, type Claim } from "@fcl/shared";
+import { LABEL_TEXT, type Claim, type Guess } from "@fcl/shared";
+import { Joining, Logo } from "../../components/Logo";
 import { GUESSES } from "../../components/model";
-import { lineaDe, sePuedeDecir } from "./logica";
+import { lineaDe, palabraDe, sePuedeDecir, titularDe } from "./logica";
 import type { Pronostico as Todos } from "./usePronosticos";
 
 interface Props {
@@ -9,16 +9,40 @@ interface Props {
   pronostico: Todos;
 }
 
-/** «¿Tú qué dirías?», mientras se comprueba. Está desde que aparece «Comprobando…», así que contestar no mueve nada. */
-export function Pronostico({ claim: c, pronostico }: Props) {
-  const titulo = useId();
-  if (!sePuedeDecir(c)) return null;
+/** La frase con la forma de «De hecho: falso»: los dos puntos de la marca y la palabra en su color. */
+function Frase({ texto, guess }: { texto: string; guess: Guess }) {
+  const palabra = palabraDe(guess);
+  const [antes, resto = ""] = texto.split(": ");
   return (
-    <div className="guess" role="group" aria-labelledby={titulo}>
-      <p id={titulo}>¿Tú qué dirías?</p>
-      <div>
+    <>
+      <Logo text={antes} /> <b className={guess}>{palabra}</b>
+      {resto.slice(palabra.length)}
+    </>
+  );
+}
+
+/** «¿Tú qué dirías?», mientras se comprueba: da sentido a la espera y no mueve nada al elegir. */
+export function Pronostico({ claim: c, pronostico }: Props) {
+  if (!sePuedeDecir(c)) return null;
+  const elegido = pronostico.pronosticos[c.id];
+  return (
+    <div className="guess">
+      <p className="guess-state">
+        <Joining />
+        Comprobando…
+      </p>
+      <p className="guess-title" aria-live="polite" aria-atomic="true">
+        {elegido ? <Frase texto={titularDe(elegido)} guess={elegido} /> : titularDe(undefined)}
+      </p>
+      <div className="guess-options" role="group" aria-label={titularDe(undefined)}>
         {GUESSES.map((g) => (
-          <button key={g} type="button" className="btn" aria-pressed={g === pronostico.pronosticos[c.id]} onClick={() => pronostico.decir(c, g)}>
+          <button
+            key={g}
+            type="button"
+            className={g}
+            aria-pressed={g === elegido}
+            onClick={() => pronostico.decir(c, g)}
+          >
             {LABEL_TEXT[g]}
           </button>
         ))}
@@ -27,8 +51,13 @@ export function Pronostico({ claim: c, pronostico }: Props) {
   );
 }
 
-/** Lo que se dijo, junto al veredicto. */
+/** Lo que se dijo, justo encima de «De hecho: …». */
 export function Acierto({ claim, pronostico }: Props) {
-  const linea = lineaDe(claim, pronostico.pronosticos[claim.id]);
-  return linea ? <p className="guessed">{linea}</p> : null;
+  const elegido = pronostico.pronosticos[claim.id];
+  const linea = lineaDe(claim, elegido);
+  return elegido && linea ? (
+    <p className="guessed">
+      <Frase texto={linea} guess={elegido} />
+    </p>
+  ) : null;
 }

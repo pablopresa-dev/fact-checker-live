@@ -1,10 +1,10 @@
 import { APP_NAME } from "../name";
 
-/** The name and its colon: two people, two dots. What goes after them is the fact. */
-export function Logo() {
+/** The name (or another lead-in) and its colon: two people, two dots. What goes after them is the fact. */
+export function Logo({ text = APP_NAME }: { text?: string } = {}) {
   return (
     <span className="logo">
-      {APP_NAME}
+      {text}
       <svg viewBox="0 0 40 104" aria-hidden="true">
         <circle cx="20" cy="20" r="20" />
         <circle cx="20" cy="84" r="20" />
