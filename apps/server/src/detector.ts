@@ -4,7 +4,7 @@ import { briefData } from "./brief.ts";
 import { config } from "./config.ts";
 import { gemini, parseJsonObject } from "./gemini.ts";
 import { alwaysWorthChecking, demoteHousekeeping, soundsIronic, type Housekeeping } from "./housekeeping.ts";
-import { anonymousSubject, normalize, openReference, reportedAuthor, splitSentences } from "./text.ts";
+import { anonymousSubject, dropBareGroup, dropSharedSum, normalize, openReference, reportedAuthor, splitSentences } from "./text.ts";
 
 export interface DetectedClaim {
   quote: string;
@@ -110,7 +110,7 @@ Para cada afirmación:
   - vaga: tan general que casi cualquier noticia relacionada parecería confirmarla y ninguna la desmentiría ("todos los políticos roban", "esto antes no pasaba").
   - valoracion: opinión, juicio, promesa o predicción, aunque lleve un hecho dentro. Lo que alguien promete hacer es valoracion. Una medida propuesta o una condición hipotética sigue siéndolo aunque el hablante enumere sus efectos como si ya estuvieran decididos. No conviertas una frase nominal sin verbo o condición en un hecho consumado.
   - mezcla: junta algo concreto con una valoración o algo vago, y una etiqueta al lado se leería como un juicio sobre todo. Si el hecho se puede separar de la opinión, saca solo el hecho: es falsable.
-  - no_afirma: es una pregunta de verdad; cuenta lo que dijo alguien sin nombre o en privado para discutirlo ("dice mi cuñado que…, menuda tontería"); va dentro de una hipótesis o un ejemplo; o el hecho solo va dado por supuesto dentro de una opinión ("ha hecho bien en subir el salario mínimo" opina; no afirma la subida).
+  - no_afirma: es una pregunta de verdad; cuenta lo que dijo alguien sin nombre o en privado para discutirlo ("dice mi cuñado que…, menuda tontería"); va dentro de una hipótesis o un ejemplo inventado; o el hecho solo va dado por supuesto dentro de una opinión ("ha hecho bien en subir el salario mínimo" opina; no afirma la subida).
 - score: de 0 a 1, cuánto merece comprobarse. Más de 0,8 solo si es falsable y lleva un dato concreto (cifra, fecha, nombre, hecho específico). Si gate no es falsable, score como mucho 0,3.
 - kind: cifra, hecho, cita, ley, ciencia u otro.
 
@@ -216,6 +216,8 @@ export function stripInjectedDate(claim: string, heard: string, today: string): 
 // "list the claims" lists only the most salient ones; asked to judge every numbered sentence,
 // it cannot silently skip one. The code splits the sentences, so the quote is always literal.
 
+const TEMAS = "Antes de escribir las afirmaciones: cada persona pública, grupo, lugar o cosa de la que la frase afirma algo comprobable. Si hay una regla, primero su grupo y después cada nombre puesto como caso. Nunca gente de la vida privada de quien habla. Vacío si no hay ninguna";
+
 const sentenceSchema = (interest: boolean): Schema => ({
   type: Type.OBJECT,
   properties: {
@@ -226,13 +228,15 @@ const sentenceSchema = (interest: boolean): Schema => ({
         properties: {
           n: { type: Type.INTEGER, description: "Número de la frase" },
           tipo: { type: Type.STRING, enum: ["hecho", "opinion", "promesa", "pregunta", "hipotesis", "relleno"] },
+          // List subjects first so the model produces a claim for each one.
+          temas: { type: Type.ARRAY, items: { type: Type.STRING }, description: TEMAS },
           afirmaciones: {
             type: Type.ARRAY,
             items: claimSchema("Trozo literal de ESA frase, copiado carácter a carácter", interest),
           },
         },
-        required: ["n", "tipo", "afirmaciones"],
-        propertyOrdering: ["n", "tipo", "afirmaciones"],
+        required: ["n", "tipo", "temas", "afirmaciones"],
+        propertyOrdering: ["n", "tipo", "temas", "afirmaciones"],
       },
     },
   },
@@ -242,15 +246,20 @@ const sentenceSchema = (interest: boolean): Schema => ({
 export const SENTENCE_NOTE = `
 
 MODO FRASE A FRASE. El FRAGMENTO NUEVO viene partido en frases numeradas [1], [2]… Devuelve una entrada por CADA frase, en orden, sin saltarte ninguna:
-- tipo: hecho si quien habla afirma como cierto al menos un hecho o una cifra (aunque vaya mezclado con opinión, aunque sea fácil de confirmar o parezca poco importante: un viaje, una reunión, una petición, un cargo, una medida en vigor, una comparación como «más que nunca» o «el doble», lo que una persona pública dijo o criticó aunque se cuente para rebatirlo). Una frase rematada con «¿no?» o «¿verdad?» que afirma algo es hecho, no pregunta. opinion, promesa, pregunta, hipotesis (ejemplo o supuesto) o relleno en otro caso. Organizar la conversación (tiempos, turnos, quién habla) o contar lo que alguien acaba de decir en ella es relleno.
-- afirmaciones: solo si tipo es hecho; una por hecho comprobable de esa frase. Sácalos todos, hasta cinco si encadena varios: no te quedes con el primero ni juntes dos temas en una afirmación. quote es un trozo literal de esa misma frase: para cada afirmación, su parte. Las reglas de los demás campos son las de arriba.
+- tipo: hecho si quien habla afirma como cierto al menos un hecho o una cifra (aunque vaya mezclado con opinión, aunque sea fácil de confirmar o parezca poco importante: un viaje, una reunión, una petición, un cargo, una medida en vigor, una comparación como «más que nunca», «el doble» o «unos crecen más que otros», aunque generalice con «siempre», lo que una persona pública dijo o criticó aunque se cuente para rebatirlo). Una frase rematada con «¿no?» o «¿verdad?» que afirma algo es hecho, no pregunta. opinion, promesa, pregunta, hipotesis (un supuesto, una condición o un ejemplo inventado) o relleno en otro caso. Organizar la conversación (tiempos, turnos, quién habla) o contar lo que alguien acaba de decir en ella es relleno.
+- temas: solo si tipo es hecho; las personas públicas, grupos, lugares o cosas de las que esa frase afirma algo comprobable. Si hay una regla, primero su grupo y después cada nombre puesto como caso; si el dato es un total del grupo, solo el grupo. La gente de la vida privada de quien habla («mi primo», «mi jefe») no es un tema.
+- afirmaciones: solo si tipo es hecho; una por hecho comprobable de esa frase, y al menos una por cada uno de los temas. Sácalos todos, hasta cinco si encadena varios: no te quedes con el primero ni juntes dos temas en una afirmación. quote es un trozo literal de esa misma frase: para cada afirmación, su parte. Las reglas de los demás campos son las de arriba.
 - Partes que no repiten el verbo («…lo mismo», «…también», «…igual», «…tampoco», «ni… ni…»): cada tema o lugar es una afirmación aparte, entera, con el verbo, el sentido y el periodo de la primera, que puede estar en el CONTEXTO. No copies su cifra salvo que se diga que es la misma, ni añadas un país o un nombre que no se haya oído.
   - «desde la reforma cayeron las exportaciones y el turismo lo mismo» → «Las exportaciones cayeron desde la reforma» y «El turismo cayó desde la reforma» (quote: «el turismo lo mismo»).
   - «ni crecieron las ventas ni bajaron los costes» → «Las ventas no crecieron» y «Los costes no bajaron».
   - «en Italia cerraron fábricas y en Grecia igual» → «En Italia cerraron fábricas» y «En Grecia cerraron fábricas».
   Resuelta así, reserva es ninguna y no repite a la primera parte: comparte verbo y periodo, pero es otro hecho. Si no se sabe qué predicado repite, reserva es referencia.
+- Regla y casos: si quien habla afirma algo comprobable de un grupo y nombra casos reales («como X», «mira X», «pasó con X y con Y», «ahí está X», nombres sueltos), saca primero la regla y después una afirmación por cada caso nombrado, cada una entera, con el mismo predicado y la misma comparación que la regla. Da igual el orden: los nombres pueden ir antes del verbo, y la regla o los nombres pueden estar en el CONTEXTO y llegar ahora lo que falta. «Y demás» no es un caso.
+  - «los países nórdicos gastan más en colegios que los del sur, mira Suecia, mira Noruega» → «Los países nórdicos gastan más en colegios que los del sur», «Suecia gasta más en colegios que los países del sur» y «Noruega gasta más en colegios que los países del sur».
+  - «siempre pasa con los peajes que como el de Vigo o el de Reus al final quitan más atascos que las rotondas», o «siempre pasa con los peajes: con el de Vigo, con el de Reus, al final…» → «Los peajes quitan más atascos que las rotondas», «El peaje de Vigo quita más atascos que las rotondas» y «El peaje de Reus quita más atascos que las rotondas».
+  Un caso real no es una hipótesis ni repite la regla: es otro hecho, con reserva ninguna aunque la regla esté en el CONTEXTO. No saques que un caso pertenece al grupo («Suecia es un país nórdico»). Un total del grupo junto («entre todos», «en total») es una sola afirmación: no se lo atribuyas a ningún caso. Si el grupo solo se conoce por sus casos («países como X o Y»), saca solo los casos, sin inventar un grupo. Si la regla es una opinión, un gusto o algo privado, sus casos también: ninguna afirmación.
 - Una opinión en la frase no quita los hechos: «menudo caos, cerraron dos juzgados y las listas de espera crecieron» es hecho y tiene dos afirmaciones.
-- Una tendencia medible sin cifra lleva score entre 0,6 y 0,8, igual en la primera parte que en las siguientes.
+- Una tendencia, un récord («nunca visto») o una comparación medible sin cifra lleva score entre 0,6 y 0,8, igual en la primera parte que en las siguientes.
 Las afirmaciones del entrevistador cuentan igual que las del entrevistado. Una frase irónica con un dato también es hecho, con reserva = ironia.`;
 
 async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promise<DetectedClaim[]> {
@@ -277,6 +286,7 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
   const out: DetectedClaim[] = [];
   for (const row of parsed?.frases ?? []) {
     const sentence = sentences[(row.n ?? 0) - 1] ?? "";
+    const found: DetectedClaim[] = [];
     for (const c of row.afirmaciones ?? []) {
       if (row.tipo !== "hecho" && c.reserva !== "ironia") continue;
       if (typeof c.claim !== "string" || !c.claim.trim() || !passesGate(c)) continue;
@@ -289,8 +299,9 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
         else score = Math.max(0, score - 0.25);
       }
       const d = readClaim(c, quote, score, input);
-      if (d) out.push(d);
+      if (d) found.push(d);
     }
+    out.push(...dropBareGroup(dropSharedSum(found, sentence), sentence));
   }
   return demoteAutomatic(out, input);
 }

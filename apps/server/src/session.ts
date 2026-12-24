@@ -22,6 +22,7 @@ import {
   normalize,
   openReference,
   oppositeQuotes,
+  ruleAndCase,
   sameUtterance,
   scannedPrefixEnd,
   separateTopics,
@@ -732,6 +733,8 @@ export class Session {
     const quote = normalize(d.quote);
     const claimText = normalize(d.claim);
     const recent = this.activeClaims().filter((c) => now - c.createdAt < DEDUPE_WINDOW_MS);
+    // Across readings a title can turn into a name, so require stronger evidence of a group.
+    const apart = (c: Claim) => ruleAndCase(c.claim, d.claim, !meta.siblings?.has(c));
     const matches = (c: Claim) => {
       if (normalize(c.claim) === claimText) return !oppositeQuotes(c.quote, d.quote);
       if (conflictingDetails(c.quote, d.quote)) return false;
@@ -742,6 +745,7 @@ export class Session {
       const sameQuote = quote.length >= 24 && quote === normalize(c.quote) && !meta.siblings?.has(c)
         && !separateTopics(c.claim, d.claim, d.quote);
       if (!sameQuote && addsTopic(c.claim, d.claim)) return false;
+      if (c !== hint && apart(c)) return false;
       const compare = c === hint ? couldBeSameClaim : isSameClaim;
       if (compare(c.claim, d.claim, sameQuote)) return true;
       const lastSaid = c.repeats?.at(-1)?.at ?? c.createdAt;
@@ -750,7 +754,7 @@ export class Session {
     const dup = hint && recent.includes(hint) && matches(hint) ? hint : recent.find(matches);
     // An identical rewrite rejected for an opposite quote cannot qualify as a partial match.
     const covering = dup ?? (meta.trigger === "button" ? undefined :
-      coveringClaim(d.claim, d.quote, recent.filter((c) => normalize(c.claim) !== claimText)));
+      coveringClaim(d.claim, d.quote, recent.filter((c) => normalize(c.claim) !== claimText && !apart(c))));
     if (covering) {
       // The card was waiting because of its wording ("votó en contra…", nobody knew who): check the one that can be checked.
       if (covering === dup && covering.hold && this.shouldVerify(d, meta.trigger)) {

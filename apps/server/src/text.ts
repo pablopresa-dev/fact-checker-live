@@ -245,6 +245,17 @@ export function oppositeQuotes(a: string, b: string): boolean {
     || comparisonChange(normalize(a), normalize(b)) === "opposite";
 }
 
+/** Positions of the content words that occur only in the first claim. */
+function unsharedWords(list: Word[], other: Word[]): number[] {
+  return list.flatMap((w, i) => w.content && !other.some((o) => o.content && sameWord(w.key, o.key)) ? [i] : []);
+}
+
+/** The word before a noun, skipping its article ("con la izquierda", "con Lula"). */
+function beforeNoun(list: Word[], i: number): string {
+  const before = list[i - 1]?.key ?? "";
+  return ARTICLE.test(before) ? list[i - 2]?.key ?? "" : before;
+}
+
 /**
  * Words only one claim has, when they change the fact rather than the wording. Up to `swaps` words swapped in an
  * otherwise equal claim ("el precio del alquiler" for "el precio del gas", "siempre" for "en cuatro ocasiones") change
@@ -254,19 +265,13 @@ export function oppositeQuotes(a: string, b: string): boolean {
  */
 function changedWording(a: string, b: string, swaps: number): boolean {
   const wa = words(a), wb = words(b);
-  const only = (mine: Word[], other: Word[]) =>
-    mine.map((w, i) => ({ w, i })).filter(({ w }) => w.content && !other.some((o) => o.content && sameWord(w.key, o.key)));
-  const ua = only(wa, wb), ub = only(wb, wa);
-  const sa = ua.filter(({ w }) => !w.name).length, sb = ub.filter(({ w }) => !w.name).length;
+  const ua = unsharedWords(wa, wb), ub = unsharedWords(wb, wa);
+  const sa = ua.filter((i) => !wa[i]!.name).length, sb = ub.filter((i) => !wb[i]!.name).length;
   if (sa && sb) return sa <= swaps && sb <= swaps;
   if (ua.length && ub.length) return false;
   const [extra, list, other] = ua.length ? [ua, wa, wb] : [ub, wb, wa];
   const shared = (w: Word | undefined) => !!w?.content && other.some((o) => o.content && sameWord(w.key, o.key));
-  return extra.some(({ w, i }) => {
-    if (shared(list[i - 1])) return true;
-    const before = ARTICLE.test(list[i - 1]?.key ?? "") ? list[i - 2] : list[i - 1];
-    return w.name && PREPOSITION.test(before?.key ?? "");
-  });
+  return extra.some((i) => shared(list[i - 1]) || (list[i]!.name && PREPOSITION.test(beforeNoun(list, i))));
 }
 
 /** Nouns that only introduce the matter: in "la situación de la economía" and "la tasa de paro" it comes after them. */
@@ -325,6 +330,49 @@ export function addsTopic(earlier: string, later: string): boolean {
   const before = words(earlier), list = words(later);
   return list.some((w, i) => w.content && ARTICLE.test(list[i - 1]?.key ?? "") && /^(?:y|e|ni)$/.test(list[i - 2]?.key ?? "")
     && !before.some((o) => o.content && sameWord(w.key, o.key)));
+}
+
+const PLURAL_ARTICLE = /^(?:los|las)$/;
+const COLLECTIVE = /^(?:izquierda|derecha|oposicion|banca|prensa|industria|competencia|gente|juventud|sur|norte)$/;
+const SETTING = /^(?:con|en|bajo|durante|desde)$/;
+
+/** "Las plataformas", "los móviles chinos", "la izquierda". */
+function isGroup(list: Word[], i: number): boolean {
+  return COLLECTIVE.test(list[i]!.key) || PLURAL_ARTICLE.test(list[i - 1]?.key ?? "")
+    || (!!list[i - 1]?.content && PLURAL_ARTICLE.test(list[i - 2]?.key ?? ""));
+}
+
+/**
+ * A name replaces a common noun ("Netflix" for "las plataformas"). Across readings we also require a group
+ * in the same position, since "el presidente" and "Sánchez" can refer to the same person.
+ */
+export function ruleAndCase(a: string, b: string, strict = false): boolean {
+  const read = (list: Word[], other: Word[]) => {
+    const own = new Set(unsharedWords(list, other));
+    // The start and end of a claim also count as shared neighbors.
+    const neighbor = (i: number, step: number) => {
+      for (let j = i + step; list[j]; j += step) {
+        if (list[j]!.content && !own.has(j)) return list[j]!.key;
+      }
+      return "";
+    };
+    return [...own].map((i) => ({
+      name: list[i]!.name, first: i === 0, group: isGroup(list, i), prep: beforeNoun(list, i),
+      left: neighbor(i, -1), right: neighbor(i, 1),
+    }));
+  };
+  const wa = words(a), wb = words(b);
+  const x = read(wa, wb), y = read(wb, wa);
+  const pair = (rule: typeof x, example: typeof x) => {
+    const nouns = rule.filter((w) => !w.name);
+    // An initial capital alone is weak evidence unless the other claim puts its subject first too.
+    const leads = nouns.some((w) => !w.left);
+    const names = example.filter((w) => w.name && (!w.first || leads));
+    if (!strict) return nouns.length > 0 && names.length > 0;
+    return nouns.some((w) => w.group && names.some((n) =>
+      sameWord(w.left, n.left) || sameWord(w.right, n.right) || (SETTING.test(w.prep) && w.prep === n.prep)));
+  };
+  return pair(x, y) || pair(y, x);
 }
 
 /** What each number is a number of: "%", "millones|euros", "|viviendas". Years and lone numbers have nothing. */
@@ -533,9 +581,7 @@ export function isNearRepeat(earlier: string, later: string): boolean {
   };
   const x = read(a), y = read(b);
   if (oppositeDirection(x.list, y.list)) return false;
-  const missing = (mine: Word[], other: Word[]) =>
-    mine.flatMap((w, i) => (w.content && !other.some((o) => o.content && sameWord(w.key, o.key)) ? [i] : []));
-  const onlyEarlier = missing(x.list, y.list), onlyLater = missing(y.list, x.list);
+  const onlyEarlier = unsharedWords(x.list, y.list), onlyLater = unsharedWords(y.list, x.list);
   const shared = y.list.filter((w) => w.content).length - onlyLater.length;
   const bothSay = reportedAuthor(a) !== undefined && reportedAuthor(b) !== undefined;
   if (shared < (bothSay && (x.open || y.open) ? 1 : 2)) return false;
@@ -545,8 +591,7 @@ export function isNearRepeat(earlier: string, later: string): boolean {
   const fillsGap = (list: Word[], at: number[]) => {
     if (!at.length) return true;
     const first = at[0]!;
-    const before = ARTICLE.test(list[first - 1]?.key ?? "") ? list[first - 2] : list[first - 1];
-    return at.length <= 2 && at.at(-1)! - first < 2 && /^(?:a|al|de|del|con|contra|por|para|sobre)$/.test(before?.key ?? "");
+    return at.length <= 2 && at.at(-1)! - first < 2 && /^(?:a|al|de|del|con|contra|por|para|sobre)$/.test(beforeNoun(list, first));
   };
   if (onlyLater.length) return x.open && !onlyLater.some((i) => y.list[i]!.name) && fillsGap(y.list, onlyLater);
   if (!onlyEarlier.length) return true;
@@ -680,6 +725,59 @@ const SPOKEN: Record<string, number> = {
   ...NUMBER_WORDS, un: 1, uno: 1, una: 1, ciento: 100,
   ...Object.fromEntries(HUNDREDS.flatMap((w, i) => [[w + "os", (i + 2) * 100], [w + "as", (i + 2) * 100]])),
 };
+
+/** "Entre todas" marks a total, but "entre todas las ciudades" introduces a comparison. */
+const TOGETHER = /\b(?:entre (?:tod[oa]s(?! (?:l[oa]s|es[oa]s|est[oa]s|nuestr[oa]s|sus)\b)|amb[oa]s|l[oa]s (?:[2-9]|10)\b(?! y))|junt[oa]s|en total|en conjunto|sumad[oa]s|suman|sumaron|sumaban)\b/;
+
+/**
+ * "Los bancos grandes, como Santander y BBVA, ganaron juntos 20.000 millones" gives no individual earnings.
+ * For each repeated total keep the claim that covers most of the sentence, taking the first on ties.
+ */
+export function dropSharedSum<T extends { claim: string }>(found: T[], sentence: string): T[] {
+  if (found.length < 2 || !TOGETHER.test(normalize(sentence))) return found;
+  const said = [...contentTokens(sentence)];
+  const candidates = found.map((item) => ({
+    item, total: spokenNumbers(item.claim).sort().join("|"),
+    coverage: [...contentTokens(item.claim)].filter((w) => said.some((o) => sameWord(w, o))).length,
+  }));
+  const best = new Map<string, typeof candidates[number]>();
+  for (const c of candidates) {
+    const previous = best.get(c.total);
+    if (!previous || c.coverage > previous.coverage) best.set(c.total, c);
+  }
+  return candidates.filter((c) => !c.total || best.get(c.total) === c).map((c) => c.item);
+}
+
+const DETERMINER = /^(?:el|la|los|las|un|una|unos|unas|est[oa]s|es[oa]s|aquell[oa]s|otr[oa]s|much[oa]s|algun[oa]s|tod[oa]s|vari[oa]s|poc[oa]s|nuestr[oa]s|sus|mis|\d+)$/;
+
+/** "Futbolistas como Iniesta" only supports a claim about Iniesta. Keep the group if no case survived. */
+export function dropBareGroup<T extends { claim: string }>(found: T[], sentence: string): T[] {
+  if (found.length < 2) return found;
+  const raw = sentence.split(/\s+/), list = raw.map(normalize);
+  if (!list.includes("como")) return found;
+  const claims = found.map(({ claim }) => new Set(normalize(claim).split(" ")));
+  const bare = list.flatMap((word, i) => {
+    if (word !== "como") return [];
+    let j = i + 1;
+    while (/^(?:en|con|el|la|los|las)$/.test(list[j] ?? "")) j++;
+    const name = list[j];
+    if (!name || !/^\p{Lu}/u.test(raw[j]!) || !claims.some((c) => c.has(name))) return [];
+
+    // Look back up to three words without crossing punctuation or a determiner.
+    const group: string[] = [];
+    for (let k = i - 1; k >= Math.max(0, i - 3) && !/[,.;:?!]$/.test(raw[k]!); k--) {
+      const w = list[k]!;
+      if (DETERMINER.test(w)) return [];
+      if (w.endsWith("s")) group.push(w);
+    }
+    return [{ group, name }];
+  });
+  if (!bare.length) return found;
+  return found.filter(({ claim }, i) => {
+    const [subject = ""] = contentTokens(claim);
+    return !bare.some(({ group, name }) => !claims[i]!.has(name) && group.some((w) => sameWord(subject, w)));
+  });
+}
 
 /**
  * Every amount in a text as a number, in words, digits or both: "mil ciento ochenta y cuatro", "1.184", "3,5 millones".
