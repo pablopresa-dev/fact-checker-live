@@ -193,7 +193,7 @@ test("the browser sends the names with the token, and a change opens a new trans
 });
 
 test("the browser sends the brief again after a reconnection, until a reset", (t) => {
-  interface FakeSocket { onopen(): void; onclose(e: object): void; sent: { type: string }[] }
+  interface FakeSocket { onmessage(e: {data: string}): void; onopen(): void; onclose(e: object): void; sent: { type: string }[] }
   const sockets: FakeSocket[] = [];
   class Socket {
     static OPEN = 1;
@@ -212,9 +212,11 @@ test("the browser sends the brief again after a reconnection, until a reset", (t
     sockets.at(-1)!.onclose({ code: 1006 });
     t.mock.timers.tick(5_000);
     sockets.at(-1)!.onopen();
+    sockets.at(-1)!.onmessage({ data: '{"type":"ready"}' });
     return sockets.at(-1)!.sent.map((m) => m.type);
   };
   sockets[0]!.onopen();
+  sockets[0]!.onmessage({ data: '{"type":"ready"}' });
   link.send({ type: "set_brief", brief: BRIEF });
   assert.deepEqual(reconnect(), ["hello", "set_brief"]);
   link.send({ type: "reset" });

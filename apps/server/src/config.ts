@@ -119,7 +119,7 @@ export const config = {
   maxVerifyPerMin: num("MAX_VERIFY_PER_MIN", 6),
   /** Checks a quiet stretch can save up for a burst. The rate stays MAX_VERIFY_PER_MIN over any long stretch. */
   verifyBurst: num("VERIFY_BURST", 12),
-  maxVerifyPerSession: num("MAX_VERIFY_PER_SESSION", 150),
+  maxVerifyPerSession: num("MAX_VERIFY_PER_SESSION", process.env.NODE_ENV === "production" ? 750 : 150),
   /** Context window (ms of transcript) sent to the detector. */
   contextMs: num("CONTEXT_MS", 60_000),
   /** An interim hypothesis unchanged for this long triggers a speculative detection. */

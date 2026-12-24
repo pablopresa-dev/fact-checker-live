@@ -1,3 +1,5 @@
+import { isPublicUrl } from "./safe-url.ts";
+import { chargeSearch } from "../limits.ts";
 /**
  * Verifies with a model behind an OpenAI-style Responses API and its provider's own web search: OpenAI (with a
  * ChatGPT plan or an API key), Meta's Model API or Amazon Bedrock. Same rules and answer format as the Google
@@ -71,6 +73,7 @@ export async function verifyWithResponses(engine: ResponsesEngine, input: Verify
       store: false,
     };
     if (ep.planFunded) body.stream = true;
+    chargeSearch();
     const res = await fetch(ep.url, {
       method: "POST",
       headers: { Authorization: `Bearer ${ep.token}`, "Content-Type": "application/json" },
@@ -165,6 +168,7 @@ export function readResponse(response: ResponsesBody): { text: string; sources: 
   const sources: Source[] = [];
   const seen = new Set<string>();
   for (const c of [...cited, ...found]) {
+    if (!isPublicUrl(c.url)) continue;
     const host = hostOf(c.url);
     if (!host || seen.has(host)) continue;
     seen.add(host);

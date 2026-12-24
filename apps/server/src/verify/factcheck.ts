@@ -1,3 +1,4 @@
+import { chargeSearch } from "../limits.ts";
 import type { Label, Source } from "@fcl/shared";
 import { config } from "../config.ts";
 import { isSameClaim, stripAccents } from "../text.ts";
@@ -68,6 +69,7 @@ export async function searchFactChecks(input: VerifyInput, signal?: AbortSignal)
   const url = `${API}?${new URLSearchParams({ query: input.claim.slice(0, 300), languageCode: "es", pageSize: "10" })}`;
   const deadline = AbortSignal.timeout(config.factCheckTimeoutMs);
   // The key goes in a header, so it cannot end up in a log together with the address.
+  chargeSearch();
   const res = await fetch(url, {
     headers: { "X-Goog-Api-Key": config.factCheckApiKey },
     redirect: "error",

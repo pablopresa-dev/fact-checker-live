@@ -1,4 +1,4 @@
-import { streamPcm } from "./pcm";
+import { prepareAudio, streamPcm, type AudioInput } from "./pcm";
 
 /**
  * Audio of a video call, taken from what the person shares (a tab, a window or the whole screen). Nothing joins the
@@ -70,19 +70,22 @@ async function askToShare(): Promise<MediaStream> {
 export async function startCallAudio(
   onChunk: (base64: string, rms: number) => void,
   onEnded: () => void,
-): Promise<{ stop(): void }> {
+  report?: (running: boolean) => void,
+): Promise<AudioInput> {
   if (!callAudioSupported()) {
     throw new CallAudioError("unsupported", "Este navegador no puede escuchar la llamada. Usa Chrome o Edge en un ordenador.");
   }
-  const shared = await askToShare();
+  const ctx = prepareAudio();
+  const shared = await askToShare().catch(err => { void ctx.close(); throw err; });
   const release = () => shared.getTracks().forEach((t) => t.stop());
   const [audio] = shared.getAudioTracks();
   if (!audio) {
+    void ctx.close();
     release();
     throw new CallAudioError("no_audio", "Has compartido sin sonido. Pulsa otra vez y activa la opción de compartir también el audio.");
   }
 
-  let pcm: { stop(): void } | undefined;
+  let pcm: AudioInput | undefined;
   let over = false;
   const finish = () => {
     if (over) return false;
@@ -113,13 +116,14 @@ export async function startCallAudio(
       channelCount: 1,
       channelCountMode: "explicit",
       channelInterpretation: "speakers",
-    });
+    }, ctx, report);
     if (over) started.stop();
     else pcm = started;
   } catch (cause) {
+    void ctx.close();
     finish();
     throw new CallAudioError("unsupported", "No se ha podido leer el audio de la llamada.", { cause });
   }
   if (!pcm) throw new CallAudioError("cancelled", "Se ha dejado de compartir la llamada antes de empezar. Pulsa otra vez.");
-  return { stop: () => void finish() };
+  return { stop: () => void finish(), recover: () => pcm?.recover() };
 }

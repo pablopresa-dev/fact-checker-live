@@ -7,7 +7,7 @@ export function gemini(): GoogleGenAI {
   if (!config.apiKey) {
     throw new Error("Falta GEMINI_API_KEY. Cópiala en apps/server/.env (ver .env.example).");
   }
-  client ??= new GoogleGenAI({ apiKey: config.apiKey });
+  client ??= new GoogleGenAI({ apiKey: config.apiKey, httpOptions: { retryOptions: { attempts: 1 } } });
   return client;
 }
 
@@ -29,7 +29,15 @@ export function isOutOfCredit(msg: string): boolean {
   return /"code":\s*402\b|prepayment credits|credits are depleted/i.test(msg);
 }
 
-export const OUT_OF_CREDIT_TEXT = "Se ha agotado el saldo de la API de Gemini. Recárgalo en AI Studio; hasta entonces no puedo detectar ni comprobar datos.";
+export const OUT_OF_CREDIT_TEXT = "Se ha agotado el saldo del servicio. Puedes seguir consultando los resultados anteriores.";
+
+/** Provider messages can contain the request. Log only the stage and a bounded status, never the message. */
+export function logFailure(stage: string, err: unknown) {
+  const status = err && typeof err === "object" && "status" in err ? err.status : undefined;
+  const code = typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600
+    ? status : errorMessage(err).match(/"code":\s*([45]\d\d)\b/)?.[1];
+  console.warn("[service]", stage, code ?? (err instanceof SyntaxError ? "parse" : "failed"));
+}
 
 export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;

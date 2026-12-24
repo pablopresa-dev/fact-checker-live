@@ -96,12 +96,15 @@ export function useFactCheck(mode: Mode) {
           return;
       }
     };
-    const onStatus = (connected: boolean) => {
+    const onStatus = (connected: boolean, resumed?: boolean) => {
       setServer(connected ? "open" : "lost");
-      if (connected) return;
-      // The server forgets the session with the connection: nobody will answer these any more.
-      setDetecting(false);
-      setAsking(false);
+      if (!connected) {
+        setDetecting(false);
+        setAsking(false);
+        return;
+      }
+      if (resumed) return;
+      // A fresh process or an expired session can no longer finish the old checks.
       setClaims((prev) =>
         Object.fromEntries(
           Object.entries(prev).map(([id, c]) => [

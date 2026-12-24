@@ -1,3 +1,4 @@
+import { chargeSearch } from "../limits.ts";
 import { ThinkingLevel, Type, type Schema } from "@google/genai";
 import { config } from "../config.ts";
 import { gemini, parseJsonObject } from "../gemini.ts";
@@ -23,6 +24,7 @@ interface Page {
 
 async function wiki(params: Record<string, string>, signal?: AbortSignal): Promise<any> {
   const url = `${API}?${new URLSearchParams({ format: "json", formatversion: "2", ...params })}`;
+  chargeSearch();
   const res = await fetch(url, { headers: { "User-Agent": UA }, signal });
   if (!res.ok) throw new Error(`Wikipedia respondió ${res.status}`);
   return res.json();
@@ -72,6 +74,7 @@ export async function verifyWithWikipedia(input: VerifyInput, signal?: AbortSign
     return { label: "sin_datos", summary: "No hay nada en Wikipedia sobre esto.", sources: [], verifier: "wikipedia" };
   }
   const docs = pages.map((p, i) => `[${i + 1}] ${p.title}\n${p.text}`).join("\n\n---\n\n");
+  chargeSearch();
   const res = await gemini().models.generateContent({
     model: config.readerModel,
     contents: `Fecha de hoy: ${input.today ?? new Date().toISOString().slice(0, 10)}

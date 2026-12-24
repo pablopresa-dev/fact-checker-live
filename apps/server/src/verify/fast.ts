@@ -1,3 +1,4 @@
+import { chargeSearch } from "../limits.ts";
 import type { SecondCheck, Source, Unconfirmed, VerdictFrom } from "@fcl/shared";
 import { config } from "../config.ts";
 import { gemini } from "../gemini.ts";
@@ -24,6 +25,7 @@ export function fastInstructions(): string {
 /** One call with its own deadline and no retry: when it has nothing to show, the usual check is already on its way. */
 export async function verifyFast(input: VerifyInput, signal: AbortSignal): Promise<VerifyResult> {
   const deadline = AbortSignal.timeout(config.fastTimeoutMs);
+  chargeSearch();
   const res = await gemini().models.generateContent({
     model: config.fastModel,
     contents: verifierRequest(input),

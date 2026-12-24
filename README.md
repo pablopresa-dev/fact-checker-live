@@ -235,10 +235,44 @@ pedir acceso a cualquier web. Si ya hay una sesión en marcha, la extensión sol
 
 ## Beta con invitación en Docker y Cloud Run
 
-Con `ACCESS_CODE` vacío, el servidor queda abierto para uso local. Para la beta, define un código largo y aleatorio
-en el servidor. Se puede escribir al entrar o compartir en un enlace `https://tu-servicio/?code=CODIGO`. La web lo
-guarda en `localStorage` y lo quita de la barra de direcciones. El enlace y la conexión WebSocket pueden dejar el
-código en registros de solicitudes. Limita el acceso a esos registros y cambia el código si se filtra.
+En local se puede dejar `ACCESS_CODE` vacío. Con `NODE_ENV=production` el servidor exige un código largo y
+aleatorio salvo apertura deliberada con `ALLOW_OPEN_ACCESS=true`. Comparte `https://tu-servicio/#code=CODIGO`
+(codificado como parámetro de URL). La web también acepta enlaces antiguos con `?code=`, que pueden quedar en
+los registros del primer acceso. Borra el código de la barra, lo conserva en localStorage y lo envía en la cabecera
+`X-Access-Code` de /api/token y en el primer mensaje de /ws (hello con mode y code, en 5 segundos). En producción
+ninguno acepta el código en la URL. Si hay Origin se exige el del servicio por HTTPS, salvo pruebas locales.
+Sin Origin se sigue comprobando el código.
+
+### Límites de la beta
+
+Valores de producción por proceso. Los nuevos cupos solo se activan en desarrollo si se configuran. El día cambia
+a las 00:00 UTC. Los periodos más cortos son móviles. Un fallo del proveedor también consume su intento.
+
+| Ámbito | Variable | Valor | Máximo diario con estos valores |
+|---|---|---:|---|
+| Búsquedas y lecturas | `DAILY_SEARCH` | 1500 | 1500 llamadas |
+| A fondo | `DAILY_DEEP` | 100 | 100 llamadas |
+| Detección | `DAILY_DETECT` | 30000 | 30 000 llamadas, hasta 4096 tokens de salida por llamada |
+| Transcripción | `DAILY_TOKENS` | 1500 | 1500 solicitudes de acceso de un solo uso |
+| Conexiones por IP | `IP_CONNECTIONS` | 12 simultáneas | Rigen los topes del servicio |
+| Transcripción por IP | `IP_TOKENS_PER_MIN`, `IP_TOKENS_PER_DAY` | 30/min, 800/día | 800 solicitudes |
+| Comprobaciones por IP | `IP_CHECKS_PER_HOUR` | 1500/h | 36 000 operaciones, sujetas a los topes del servicio |
+| Códigos fallidos por IP | `IP_FAILED_CODES_PER_MIN` | 12/min | 17 280 fallos, sin llamadas de pago |
+| Mensajes por conexión | `WS_MESSAGES_PER_SEC` | 60/s, 64 KiB por mensaje | Rigen los topes del servicio |
+| Manuales por sesión | `MAX_MANUAL_PER_SESSION`, `MAX_DEEP_PER_SESSION` | 300, hasta 30 a fondo | Rigen los topes del servicio |
+| Automáticas por sesión | `MAX_VERIFY_PER_MIN`, `VERIFY_BURST`, `MAX_VERIFY_PER_SESSION` | 6/min, reserva 12, total 750 | Rigen los topes del servicio |
+
+Se cuentan las llamadas de la aplicación, incluidas las rápidas, reintentos, búsquedas auxiliares y Wikipedia.
+El proveedor puede hacer varias consultas internas por llamada. Profundizar tiene su propio contador diario.
+Cada detección forzada por canal y cada tarjeta que se comprueba a petición consumen cupo manual. Hasta cinco
+comprobaciones simultáneas por sesión, una sola a fondo. Dos horas a seis automáticas por minuto más la reserva
+caben en 750. La red admite varios usuarios con dos canales y renovaciones frecuentes de la transcripción.
+
+En [Cloud Run directo](https://discuss.google.dev/t/cloud-run-which-client-ip-can-i-safely-use-for-rate-limiting/409611)
+(`K_SERVICE`) se toma solo la última IP de `X-Forwarded-For`. La añade el proxy y el cliente puede inventar
+todo lo anterior. Fuera de Cloud Run se usa el par del socket. Con un [balanceador adicional](https://docs.cloud.google.com/load-balancing/docs/https)
+hay que revisar los saltos de confianza antes de publicar. Solo se usa como clave un resumen con sal aleatoria
+en memoria. Reconectar conserva los cupos de red y servicio.
 
 ```bash
 docker build -t fact-checker-live .
@@ -247,8 +281,25 @@ docker run --rm -p 127.0.0.1:8080:8080 --env-file apps/server/.env fact-checker-
 
 Para Cloud Run, publica la imagen en Artifact Registry y despliega un único servicio en el puerto 8080 con HTTPS
 y acceso público a la pantalla de entrada. Inyecta `GEMINI_API_KEY` y `ACCESS_CODE` desde Secret Manager al ejecutar
-el contenedor. Configura un tiempo de espera suficiente para las sesiones WebSocket. Comprueba que `/api/health`
-devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
+el contenedor. Usa `--timeout=3600 --max-instances=1 --concurrency=80` y una sola revisión con tráfico.
+Cada [WebSocket de Cloud Run](https://docs.cloud.google.com/run/docs/triggering/websockets) ocupa una petición.
+El máximo de una hora evita cortes frecuentes. Las 80 plazas admiten varias conversaciones y solicitudes HTTP
+simultáneas. Antes de ampliar la beta mide la memoria con esa carga. Cada instancia tendría sus propios contadores
+y sesiones. Un reinicio, una revisión nueva o dos instancias solapadas pueden reiniciar o multiplicar el cupo.
+Si necesitas un techo estricto entre reinicios o escalar, usa contadores compartidos y atómicos antes de hacerlo.
+
+La web renueva la conexión a los 55 minutos. Ante un corte breve, vuelve a presentar la invitación y una clave
+aleatoria de reanudación, solo en memoria. Conserva hasta 32 frases finales pendientes de confirmación, en orden.
+La misma instancia mantiene la sesión hasta 60 segundos tras el corte (máximo 32 sesiones en espera), devuelve
+los cambios de tarjetas y descarta las frases ya recibidas. Si la sesión caduca o cambia la instancia, las tarjetas
+siguen a la vista pero se pierde el contexto para reintentarlas. Al cerrar normalmente o reiniciar la conversación
+se descarta su contenido. Un 429 de Google solo afecta a esa comprobación. Si falta permiso se vuelve a probar
+a los cinco minutos.
+
+Al integrar la nueva interfaz, cambia el aviso de desconexión que da por perdidas todas las frases. Texto
+recomendado para el corte breve, «Sin conexión. Volveré a intentarlo y comprobaré las frases pendientes».
+
+Comprueba que `/api/health` devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
 `/ws`. El frontend compilado se sirve desde `apps/web/dist` salvo que definas `STATIC_DIR`.
 
 ## Comprobaciones
@@ -277,8 +328,8 @@ Las pasadas con audio real y su puntuación con Careo están en [eval/careo-repl
   tope de 1.500 al día.
 - **Comprobaciones automáticas**: `MAX_VERIFY_PER_MIN` (6) es la media por minuto. Los ratos tranquilos ahorran hasta
   `VERIFY_BURST` (12) para una ráfaga: un minuto puede llegar a 18 (las 12 ahorradas más las 6 que se recargan en
-  ese minuto) si los anteriores gastaron poco. El tope por sesión sigue en `MAX_VERIFY_PER_SESSION` (150). En un
-  tramo de 10 minutos el máximo pasa de 60 a 72 búsquedas.
+  ese minuto) si los anteriores gastaron poco. El tope por sesión sigue en `MAX_VERIFY_PER_SESSION` (750 en producción, 150 en local). En un
+  tramo de 10 minutos el máximo pasa de 60 a 72 comprobaciones.
 - En el nivel gratuito **Google puede usar el contenido para mejorar sus productos**. En el de pago, no. Son
   conversaciones privadas: tenlo en cuenta.
 
@@ -312,7 +363,7 @@ licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 ## Privacidad
 
 El audio va directo del navegador a Google con un token de un solo uso. La API key se queda en el servidor. La
-transcripción vive en memoria y se pierde al cerrar. No se guarda nada en disco.
+transcripción vive en memoria y se pierde al cerrar normalmente o al caducar el plazo de reconexión. No se guarda nada en disco.
 
 La ficha de la conversación tampoco se guarda en disco, pero sus datos van a Google con cada lectura del detector, y
 los nombres y el vocabulario, también con la transcripción.

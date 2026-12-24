@@ -1,5 +1,6 @@
+import { SearchLimit } from "../limits.ts";
 import { config } from "../config.ts";
-import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
+import { errorMessage, logFailure, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
 import type { Source, VerdictFrom, VerifierEngine } from "@fcl/shared";
 import { cacheable, verdictCache } from "./cache.ts";
 import { factCheckEnabled, searchFactChecks, worthLookingUp, type FactCheckMatch } from "./factcheck.ts";
@@ -16,18 +17,17 @@ export type { LaneTiming } from "./lanes.ts";
 export { suggestQuestion } from "./question.ts";
 export { AutoDeepBudget, preferDeep, verifyDeep, type DeepResult } from "./deep.ts";
 
-/** Set once Google grounding turns out to be unavailable for this key (e.g. free tier). */
-let googleUnavailable: string | undefined;
+/** Only a real permission problem pauses further attempts, and permissions can change. */
+let retryGoogleAt = 0;
 
 /** Errors that mean "this key cannot use Google Search grounding", not "try again later". */
 function isCapabilityError(msg: string): boolean {
-  return /billing|free tier|not available|not supported|google_search|googleSearch|grounding|PERMISSION_DENIED|"code":\s*40[03]|\b40[03]\b/i.test(
-    msg,
-  );
+  if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.limit|\b5\d\d\b/i.test(msg)) return false;
+  return /PERMISSION_DENIED|\b403\b|billing required|not enabled|free tier|not supported/i.test(msg);
 }
 
 export interface VerifyOutcome extends VerifyResult, Joined {
-  /** Set when the verifier switched to the fallback for good, so the UI can say why. */
+  /** Set when the verifier temporarily switched to the fallback, so the UI can say why. */
   switchedReason?: string;
   /** Who gave the verdict, when it was not the engine in `verifier`. */
   from?: VerdictFrom;
@@ -257,30 +257,32 @@ async function checkWithEngine(input: VerifyInput, signal: AbortSignal, opts: Go
   if (config.verifier === "google") return verifyWithGoogle(input, signal, opts);
 
   // auto
-  if (googleUnavailable) return verifyWithWikipedia(input, signal);
+  if (Date.now() < retryGoogleAt) return verifyWithWikipedia(input, signal);
   try {
     return await verifyWithGoogle(input, signal, opts);
   } catch (err) {
-    if (signal.aborted) throw err;
+    if (signal.aborted || err instanceof SearchLimit) throw err;
     const msg = errorMessage(err);
     // A level this model does not have is a setting to fix, not a key without search: falling back for good would
     // quietly turn a measurement of Google into one of Wikipedia.
     if (/thinking/i.test(msg)) throw new Error(`${config.verifierModel} no admite VERIFIER_THINKING=${config.verifierThinking} (${msg.slice(0, 120)}).`);
     // Wikipedia's reader is a Gemini model too: without balance it fails the same way.
     if (isOutOfCredit(msg)) throw new Error(OUT_OF_CREDIT_TEXT);
+    logFailure("google", err);
+    const denied = isCapabilityError(msg);
+    if (denied) retryGoogleAt = Date.now() + 5 * 60_000;
     const fallback = await verifyWithWikipedia(input, signal);
-    if (isCapabilityError(msg)) {
-      googleUnavailable = msg;
+    if (denied) {
       return {
         ...fallback,
-        switchedReason: `La búsqueda de Google no está disponible con esta API key (${msg.slice(0, 160)}). Uso Wikipedia como alternativa gratuita.`,
+        switchedReason: "La búsqueda de Google no está disponible. De momento consultaré Wikipedia.",
       };
     }
-    return { ...fallback, note: `Google falló (${msg.slice(0, 120)}); respuesta de Wikipedia.` };
+    return { ...fallback, note: "No he podido consultar Google. Esta respuesta se basa en Wikipedia." };
   }
 }
 
 export function activeVerifier(): VerifierEngine {
-  if (config.verifier === "auto") return googleUnavailable ? "wikipedia" : "google";
+  if (config.verifier === "auto") return Date.now() < retryGoogleAt ? "wikipedia" : "google";
   return config.verifier;
 }

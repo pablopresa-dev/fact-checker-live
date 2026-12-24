@@ -60,6 +60,8 @@ interface TokenResponse {
   error?: string;
 }
 
+export class TranscriptionLimit extends Error {}
+
 export async function readTokenResponse(res: Response, onAuthError?: () => void): Promise<TokenResponse> {
   const text = await res.text();
   let body: TokenResponse | undefined;
@@ -71,6 +73,11 @@ export async function readTokenResponse(res: Response, onAuthError?: () => void)
   if (res.status === 401) {
     onAuthError?.();
     throw new Error(body?.error ?? "Código de invitación necesario o no válido.");
+  }
+  if (res.status === 429) {
+    throw new TranscriptionLimit(body?.error?.includes("hoy")
+      ? "Se ha alcanzado el límite de transcripción de hoy. Puedes consultar las tarjetas y volver mañana."
+      : "Esta red ha alcanzado el límite de transcripción. Inténtalo más tarde.");
   }
   if (!res.ok) throw new Error(body?.error ?? `El servidor no responde (HTTP ${res.status})`);
   if (!body?.token || !body.model || !body.config) throw new Error("El servidor no devolvió un token válido.");
@@ -179,7 +186,12 @@ export class Transcriber {
       this.scheduleRotate();
     } catch (err) {
       if (this.stopped) return;
-      this.ev.onError(`No se pudo renovar la sesión de transcripción: ${String(err)}`);
+      if (err instanceof TranscriptionLimit) {
+        this.ev.onError(err.message);
+        this.stop();
+        return;
+      }
+      this.ev.onError("Se ha interrumpido la transcripción. Volveré a intentarlo.");
       if (this.active) this.rotateTimer = setTimeout(() => void this.rotate(), 5_000);
       else void this.reconnect();
     } finally {
@@ -236,7 +248,13 @@ export class Transcriber {
       this.ev.onStatus("live");
       this.scheduleRotate();
     } catch (err) {
-      this.ev.onError(String(err));
+      if (this.stopped) return;
+      if (err instanceof TranscriptionLimit) {
+        this.ev.onError(err.message);
+        this.stop();
+        return;
+      }
+      this.ev.onError("Sigo intentando recuperar la transcripción.");
       void this.reconnect();
     }
   }
@@ -270,13 +288,13 @@ export class Transcriber {
       config: body.config,
       callbacks: {
         onmessage: (m: LiveServerMessage) => this.onMessage(m, session),
-        onerror: (e: ErrorEvent) => this.ev.onError(e.message || "Error en la conexión de transcripción"),
+        onerror: () => this.ev.onError("Se ha interrumpido la transcripción."),
         onclose: (e: CloseEvent) => {
           if (!session) return;
           if (this.closing.has(session)) return this.finishDrain(session, true);
           if (this.stopped) return;
           if (session === this.active) {
-            if (e.reason) this.ev.onError(`Transcripción cerrada: ${e.reason}`);
+            if (e.reason) this.ev.onError("Se ha cortado la transcripción. Intento recuperarla.");
             this.active = undefined;
             if (!this.rotating) void this.reconnect();
           }

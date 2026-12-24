@@ -112,6 +112,15 @@ test("static frontend, worklet, cache headers, SPA navigation and raw traversal 
     const res = await get(path);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-cache");
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    const csp = res.headers.get("content-security-policy")!;
+    for (const rule of ["frame-ancestors 'none'", "script-src 'self'", "worker-src 'self'", "font-src 'self'",
+      "frame-src 'self' about:", "wss://generativelanguage.googleapis.com", "style-src 'self' 'unsafe-inline'"]) {
+      assert.ok(csp.includes(rule), rule);
+    }
+    assert.doesNotMatch(csp, /script-src[^;]*unsafe/);
+    assert.match(res.headers.get("permissions-policy")!, /microphone=\(self\).*display-capture=\(self\).*screen-wake-lock=\(self\)/);
     assert.match(res.headers.get("content-type")!, /text\/html/);
     assert.equal(await res.text(), "<main>beta</main>");
   }
