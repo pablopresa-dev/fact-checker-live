@@ -8,7 +8,12 @@ export function storedCode(): string {
 
 export function consumeInvite(): void {
   const url = new URL(window.location.href);
-  const code = url.searchParams.get("code");
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const code = fragment.get("code") ?? url.searchParams.get("code");
+  if (fragment.has("code")) {
+    fragment.delete("code");
+    url.hash = fragment.toString();
+  }
   if (code === null) return;
   url.searchParams.delete("code");
   window.history.replaceState(window.history.state, "", url);
@@ -45,7 +50,7 @@ export class ServerLink {
   send(msg: ClientMsg): void {
     if (msg.type === "set_brief") this.brief = msg.brief;
     else if (msg.type === "reset") this.brief = null;
-    if (this.ws?.readyState === window.WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+    if (this.ws?.readyState === window.WebSocket.OPEN) this.ws.send(JSON.stringify(msg.type === "hello" ? { ...msg, code: storedCode() } : msg));
   }
 
   close(): void {
@@ -64,8 +69,6 @@ export class ServerLink {
     const { location } = window;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const url = new URL(`${proto}://${location.host}/ws`);
-    const code = storedCode();
-    if (code) url.searchParams.set("code", code);
     const ws = new window.WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
@@ -93,6 +96,11 @@ export class ServerLink {
       this.onStatus(false);
       if (event.code === 4401) {
         this.onAuthError();
+        return;
+      }
+      if (event.code === 4429) {
+        this.onMessage({ type: "notice", level: "warn", text: "Se ha alcanzado el límite de esta red. Volveremos a intentarlo en un minuto." });
+        this.retryTimer = setTimeout(() => this.connect(), 60_000);
         return;
       }
       this.retryTimer = setTimeout(() => this.connect(), Math.min(5_000, 300 * 2 ** this.retries++));

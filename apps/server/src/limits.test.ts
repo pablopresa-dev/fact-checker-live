@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { IncomingMessage } from "node:http";
+import { test } from "node:test";
+import type { Claim, ClientMsg, ServerMsg } from "@fcl/shared";
+import { WebSocket } from "ws";
+import { detectClaims } from "./detector.ts";
+import { createAppServer } from "./index.ts";
+import { Budget, DAILY_NOTICE, Limits, networkKey, NETWORK_NOTICE, searchBudget, settings } from "./limits.ts";
+import { validMessage } from "./protocol.ts";
+import { Session } from "./session.ts";
+import { fakeNetwork, geminiBody, json, withConfig } from "./verify/fakes.ts";
+import { verify } from "./verify/index.ts";
+
+const production = settings({ NODE_ENV: "production" });
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("direct Cloud Run trusts only the last address and local servers ignore forwarding", () => {
+  const peer = (xff: string, cloud = true) => networkKey({
+    headers: { "x-forwarded-for": xff }, socket: { remoteAddress: "192.0.2.1" },
+  } as unknown as IncomingMessage, cloud);
+  assert.equal(peer("1.2.3.4, 203.0.113.2"), peer("9.9.9.9, 203.0.113.2"));
+  assert.notEqual(peer("1.2.3.4, 203.0.113.2"), peer("1.2.3.4, 203.0.113.3"));
+  assert.equal(peer("1.2.3.4", false), peer("9.9.9.9", false));
+  assert.equal(peer("9.9.9.9, bad"), peer("", false));
+  assert.doesNotMatch(peer("203.0.113.2"), /203\.0/);
+});
+
+test("session, rolling network and UTC service quotas across reconnects and midnight", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const limits = new Limits({ ...production, tokens: 1, tokensDaily: 2, token: 3, checks: 2,
+    manual: 1, deep: 1, deepSession: 1, detect: 1 });
+  const net = limits.network("a");
+  assert.equal(net.token(), undefined);
+  assert.equal(limits.network("a").token(), NETWORK_NOTICE);
+  t.mock.timers.tick(60000);
+  assert.equal(net.token(), undefined);
+  t.mock.timers.tick(60000);
+  assert.equal(net.token(), NETWORK_NOTICE);
+  assert.equal(limits.network("b").token(), undefined);
+  assert.equal(limits.network("c").token(), DAILY_NOTICE);
+  const one = new Budget(net);
+  assert.equal(one.reserve("verify", true), undefined);
+  assert.match(one.reserve("verify", true)!, /manuales/);
+  assert.equal(one.reserve("verify", false), undefined);
+  assert.equal(new Budget(limits.network("a")).reserve("verify", true), NETWORK_NOTICE);
+  t.mock.timers.tick(3600000);
+  assert.equal(new Budget(net).reserve("deep", true), undefined);
+  assert.equal(new Budget(net).reserve("deep", true), DAILY_NOTICE);
+  assert.equal(one.reserve("detect", false), undefined);
+  assert.equal(one.reserve("detect", false), DAILY_NOTICE);
+  t.mock.timers.tick(86400000);
+  assert.equal(net.token(), undefined);
+  assert.equal(one.reserve("detect", false), undefined);
+  assert.throws(() => settings({ DAILY_SEARCH: "-1" }));
+});
+
+test("all wire fields are checked before dispatch, including the forthcoming wrap_up", () => {
+  for (const v of [null, [], 2, {}, { type: "hello", mode: "bad" }, { type: "hello", mode: "auto", code: [] },
+    { type: "set_brief", brief: { participants: [null] } }, { type: "set_brief", brief: { vocabulary: [123] } },
+    { type: "check_recent", windowMs: Infinity }, { type: "check_claim", claimId: "x".repeat(129) },
+    { type: "text_input", seq: NaN, text: "hi" }, { type: "text_input", seq: 3, text: "x".repeat(12001) },
+    { type: "transcript", seq: 1, kind: "final", text: "a", speechAgoMs: -1 },
+    { type: "wrap_up", want: ["bad"] }, { type: "wrap_up", want: "topics" }]) assert.equal(validMessage(v), false);
+  assert.ok(validMessage({ type: "wrap_up", want: ["topics", "ground"] }));
+  assert.ok(validMessage({ type: "transcript", seq: 1, text: "a", kind: "final", speaker: "yo" }));
+});
+
+test("the close of a conversation spends from the same limits, and a malformed request reaches nobody", async t => {
+  const limits = new Limits({ ...production, detect: 1 });
+  const asked: string[] = [];
+  const sent: ServerMsg[] = [];
+  const session = new Session(msg => sent.push(msg), {
+    detect: async () => [],
+    verify: async () => { throw Error(); },
+    wrapUp: {
+      topics: async claims => { asked.push("topics"); return { temas: claims.map((_, i) => ({ id: `a${i + 1}`, tema: "ciencia" })) }; },
+      ground: async () => { asked.push("ground"); return {}; },
+    },
+  }, { budget: new Budget(limits.network("test")) });
+  t.after(() => session.close());
+  const claims = (session as unknown as { claims: Map<string, Claim> }).claims;
+  const add = (id: string) => claims.set(id, { id, claim: `Dato ${id}.`, quote: "", score: 1, kind: "hecho", status: "done", label: "respaldado", sources: [],
+    trigger: "auto", surface: true, segSeq: 1, speculative: false, timings: {}, createdAt: 1 });
+  const ask = async (msg: unknown) => {
+    if (validMessage(msg)) session.handle(msg as ClientMsg);
+    await tick();
+    await tick();
+    return sent.at(-1);
+  };
+  add("uno");
+  for (const want of [undefined, [], "topics", ["bad"], ["topics", "topics"], ["topics", "ground", "topics"], [{}]]) await ask({ type: "wrap_up", want });
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await ask({ type: "wrap_up", want: ["topics"] }), { type: "wrap_up", status: "done", topics: { uno: "ciencia" } });
+  add("dos");
+  const last = await ask({ type: "wrap_up", want: ["ground"] });
+  assert.deepEqual(last, { type: "wrap_up", status: "error", note: DAILY_NOTICE });
+  assert.deepEqual(asked, ["topics"], "over the daily limit no model is called");
+  assert.equal(limits.take("detect"), false);
+});
+
+test("production requires a code, checks origin and shares failed attempts between WS and token", async t => {
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+  process.env.NODE_ENV = "production";
+  delete process.env.ALLOW_OPEN_ACCESS;
+  assert.throws(() => createAppServer({ accessCode: "" }), /ACCESS_CODE/);
+  process.env.ALLOW_OPEN_ACCESS = "true";
+  createAppServer({ accessCode: "" }).close();
+  const server = createAppServer({ accessCode: "ok", limits: new Limits({ ...production, failures: 1, sockets: 1, messages: 3 }),
+    createToken: async () => ({ token: "fake", config: {}, model: "test" }) });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const host = "127.0.0.1:" + address.port;
+  const token = (headers: Record<string, string>) => fetch("http://" + host + "/api/token", { method: "POST", headers });
+  assert.equal((await token({ Origin: "https://other.com", "X-Access-Code": "ok" })).status, 403);
+  assert.equal((await token({ Origin: "https://" + host, "X-Access-Code": "ok" })).status, 200);
+  const open = async (origin?: string, query = "") => {
+    const ws = new WebSocket("ws://" + host + "/ws" + query, { origin });
+    t.after(() => ws.terminate());
+    await once(ws, "open");
+    return ws;
+  };
+  const closed = async (ws: WebSocket) => (await once(ws, "close", { signal: AbortSignal.timeout(3000) }))[0];
+  assert.equal(await closed(await open("https://evil.com")), 4403);
+  const hello = JSON.stringify({ type: "hello", mode: "manual", code: "ok" });
+  const ws = await open();
+  ws.send(hello);
+  assert.equal(JSON.parse(String((await once(ws, "message"))[0])).type, "ready");
+  assert.equal(await closed(await open()), 4429);
+  ws.send("null"); ws.send("{"); ws.send(hello);
+  assert.equal(await closed(ws), 4429);
+  const big = await open();
+  big.send("x".repeat(65537));
+  assert.equal(await closed(big), 1009);
+  const bad = await open(undefined, "?code=ok");
+  bad.send(JSON.stringify({ type: "hello", mode: "manual" }));
+  assert.equal(await closed(bad), 4401);
+  assert.equal((await token({})).status, 429);
+});
+
+test("a forced check waits for the active detector, repeated clicks coalesce and reset does not restore the budget", async t => {
+  const budget = new Budget(new Limits({ ...production, manual: 1 }).network("test"));
+  const calls: boolean[] = [];
+  let finish!: () => void;
+  const session = new Session(() => {}, {
+    detect: async input => {
+      calls.push(!!input.forced);
+      if (!input.forced) await new Promise<void>(done => { finish = done; });
+      return [];
+    },
+    verify: async () => { throw Error(); },
+  }, { budget });
+  t.after(() => session.close());
+  const ask = () => session.handle({ type: "check_recent", windowMs: 60000 });
+  session.handle({ type: "text_input", text: "El paro es del 12 por ciento.", seq: 1 });
+  ask(); ask();
+  assert.deepEqual(calls, [false]);
+  finish();
+  await tick();
+  assert.deepEqual(calls, [false, true]);
+  session.handle({ type: "reset" });
+  assert.match(budget.reserve("verify", true)!, /manuales/);
+});
+
+test("the detector has an output ceiling and both search lanes and retries share a single cap", async t => {
+  withConfig(t, { verifyFast: true, detectorStyle: "sentences" });
+  const calls = fakeNetwork(t, { gemini: () => json(geminiBody({ text: "{}" })) });
+  await detectClaims({ fresh: "El paro es del doce por ciento. ".repeat(240), context: "" });
+  assert.equal(JSON.parse(calls[0]!.body).generationConfig.maxOutputTokens, 4096);
+  const limits = new Limits({ ...production, search: 1 });
+  const input = { claim: "El paro es del doce por ciento.", quote: "El paro es del doce por ciento." };
+  const check = () => searchBudget.run(() => limits.take("search"), () => verify(input));
+  await check();
+  await assert.rejects(check(), /límite/);
+  assert.equal(calls.length, 2);
+});

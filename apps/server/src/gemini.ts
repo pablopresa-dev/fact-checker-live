@@ -7,7 +7,7 @@ export function gemini(): GoogleGenAI {
   if (!config.apiKey) {
     throw new Error("Falta GEMINI_API_KEY. Cópiala en apps/server/.env (ver .env.example).");
   }
-  client ??= new GoogleGenAI({ apiKey: config.apiKey });
+  client ??= new GoogleGenAI({ apiKey: config.apiKey, httpOptions: { retryOptions: { attempts: 1 } } });
   return client;
 }
 

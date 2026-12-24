@@ -379,6 +379,8 @@ export class WrapUp {
     private readonly send: (msg: ServerMsg) => void,
     private readonly source: () => { claims: Claim[]; brief?: SessionBrief },
     private readonly deps: WrapUpDeps = realDeps,
+    /** Charges one call to the limits of the service, the network and the session. Returns why it cannot be made, if so. */
+    private readonly spend: () => string | undefined = () => undefined,
   ) {}
 
   /** `want` comes from the network. */
@@ -427,6 +429,8 @@ export class WrapUp {
   }
 
   private async call<T>(what: WrapUpWant, ms: number, signal: AbortSignal, ask: (signal: AbortSignal) => Promise<T>): Promise<Part<T>> {
+    const denied = this.spend();
+    if (denied) return { note: denied };
     this.calls[what]++;
     try {
       return { value: await withDeadline(ms, signal, ask) };

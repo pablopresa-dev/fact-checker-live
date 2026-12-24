@@ -1,3 +1,4 @@
+import { chargeSearch } from "../limits.ts";
 /**
  * Verifies through OpenRouter (Chat Completions) with its web plugin, so one key reaches many models. Same rules and
  * answer format as the Google verifier; sources come from the answer's url_citation annotations, never from its text.
@@ -28,6 +29,7 @@ export async function verifyWithOpenRouter(input: VerifyInput, signal?: AbortSig
   const start = EFFORTS.indexOf(acceptedEffort.get(model) ?? config.openrouterReasoning);
   for (let i = Math.max(0, start); i < EFFORTS.length; i++) {
     const effort = EFFORTS[i]!;
+    chargeSearch();
     const res = await fetch(ENDPOINT, {
       method: "POST",
       headers: { Authorization: `Bearer ${config.openrouterApiKey}`, "Content-Type": "application/json", "X-Title": "fact-checker-live" },

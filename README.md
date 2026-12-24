@@ -235,10 +235,44 @@ pedir acceso a cualquier web. Si ya hay una sesión en marcha, la extensión sol
 
 ## Beta con invitación en Docker y Cloud Run
 
-Con `ACCESS_CODE` vacío, el servidor queda abierto para uso local. Para la beta, define un código largo y aleatorio
-en el servidor. Se puede escribir al entrar o compartir en un enlace `https://tu-servicio/?code=CODIGO`. La web lo
-guarda en `localStorage` y lo quita de la barra de direcciones. El enlace y la conexión WebSocket pueden dejar el
-código en registros de solicitudes. Limita el acceso a esos registros y cambia el código si se filtra.
+En local se puede dejar `ACCESS_CODE` vacío. Con `NODE_ENV=production` el servidor exige un código largo y
+aleatorio salvo apertura deliberada con `ALLOW_OPEN_ACCESS=true`. Comparte `https://tu-servicio/#code=CODIGO`
+(codificado como parámetro de URL). La web también acepta enlaces antiguos con `?code=`, que pueden quedar en
+los registros del primer acceso. Borra el código de la barra, lo conserva en localStorage y lo envía en la cabecera
+`X-Access-Code` de /api/token y en el primer mensaje de /ws (hello con mode y code, en 5 segundos). En producción
+ninguno acepta el código en la URL. Si hay Origin se exige el del servicio por HTTPS, salvo pruebas locales.
+Sin Origin se sigue comprobando el código.
+
+### Límites de la beta
+
+Valores de producción por proceso. Los nuevos cupos solo se activan en desarrollo si se configuran. El día cambia
+a las 00:00 UTC. Los periodos más cortos son móviles. Un fallo del proveedor también consume su intento.
+
+| Ámbito | Variable | Valor | Máximo diario con estos valores |
+|---|---|---:|---|
+| Búsquedas y lecturas | `DAILY_SEARCH` | 1500 | 1500 llamadas |
+| A fondo | `DAILY_DEEP` | 100 | 100 llamadas |
+| Detección, temas y punto de encuentro | `DAILY_DETECT` | 30000 | 30 000 llamadas: hasta 4096 tokens de salida las de detección, 6000 las del punto de encuentro y 9000 las de temas |
+| Transcripción | `DAILY_TOKENS` | 1500 | 1500 solicitudes de acceso de un solo uso |
+| Conexiones por IP | `IP_CONNECTIONS` | 12 simultáneas | Rigen los topes del servicio |
+| Transcripción por IP | `IP_TOKENS_PER_MIN`, `IP_TOKENS_PER_DAY` | 30/min, 800/día | 800 solicitudes |
+| Comprobaciones por IP | `IP_CHECKS_PER_HOUR` | 1500/h | 36 000 operaciones, sujetas a los topes del servicio |
+| Códigos fallidos por IP | `IP_FAILED_CODES_PER_MIN` | 12/min | 17 280 fallos, sin llamadas de pago |
+| Mensajes por conexión | `WS_MESSAGES_PER_SEC` | 60/s, 64 KiB por mensaje | Rigen los topes del servicio |
+| Manuales por sesión | `MAX_MANUAL_PER_SESSION`, `MAX_DEEP_PER_SESSION` | 300, hasta 30 a fondo | Rigen los topes del servicio |
+| Automáticas por sesión | `MAX_VERIFY_PER_MIN`, `VERIFY_BURST`, `MAX_VERIFY_PER_SESSION` | 6/min, reserva 12, total 750 | Rigen los topes del servicio |
+
+Se cuentan las llamadas de la aplicación, incluidas las rápidas, reintentos, búsquedas auxiliares y Wikipedia.
+El proveedor puede hacer varias consultas internas por llamada. Profundizar tiene su propio contador diario.
+Cada detección forzada por canal y cada tarjeta que se comprueba a petición consumen cupo manual. Hasta cinco
+comprobaciones simultáneas por sesión, una sola a fondo. Dos horas a seis automáticas por minuto más la reserva
+caben en 750. La red admite varios usuarios con dos canales y renovaciones frecuentes de la transcripción.
+
+En [Cloud Run directo](https://discuss.google.dev/t/cloud-run-which-client-ip-can-i-safely-use-for-rate-limiting/409611)
+(`K_SERVICE`) se toma solo la última IP de `X-Forwarded-For`. La añade el proxy y el cliente puede inventar
+todo lo anterior. Fuera de Cloud Run se usa el par del socket. Con un [balanceador adicional](https://docs.cloud.google.com/load-balancing/docs/https)
+hay que revisar los saltos de confianza antes de publicar. Solo se usa como clave un resumen con sal aleatoria
+en memoria. Reconectar conserva los cupos de red y servicio.
 
 ```bash
 docker build -t fact-checker-live .
@@ -277,8 +311,8 @@ Las pasadas con audio real y su puntuación con Careo están en [eval/careo-repl
   tope de 1.500 al día.
 - **Comprobaciones automáticas**: `MAX_VERIFY_PER_MIN` (6) es la media por minuto. Los ratos tranquilos ahorran hasta
   `VERIFY_BURST` (12) para una ráfaga: un minuto puede llegar a 18 (las 12 ahorradas más las 6 que se recargan en
-  ese minuto) si los anteriores gastaron poco. El tope por sesión sigue en `MAX_VERIFY_PER_SESSION` (150). En un
-  tramo de 10 minutos el máximo pasa de 60 a 72 búsquedas.
+  ese minuto) si los anteriores gastaron poco. El tope por sesión sigue en `MAX_VERIFY_PER_SESSION` (750 en producción, 150 en local). En un
+  tramo de 10 minutos el máximo pasa de 60 a 72 comprobaciones.
 - En el nivel gratuito **Google puede usar el contenido para mejorar sus productos**. En el de pago, no. Son
   conversaciones privadas: tenlo en cuenta.
 

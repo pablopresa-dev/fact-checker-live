@@ -213,7 +213,8 @@ test("espera ready antes de enviar texto y distingue las dos invitaciones de una
     const run = checkText("Privado.", (s) => { state = s; });
     const socket = sockets.at(-1)!;
     socket.onopen!();
-    assert.deepEqual(messages.splice(0), [{ type: "hello", mode: "auto" }]);
+    const [hello, ...more] = messages.splice(0) as (ClientMsg & { mode?: string; code?: string })[];
+    assert.deepEqual([hello!.type, hello!.mode, hello!.code, more.length], ["hello", "auto", invite, 0]);
     socket.onclose!({ code: status });
     await Promise.resolve();
     assert.match(state.problem!, expected);

@@ -259,7 +259,7 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
       responseMimeType: "application/json",
       responseSchema: sentenceSchema(interest),
       temperature: 0,
-      maxOutputTokens: Math.max(3000, 260 * sentences.length),
+      maxOutputTokens: Math.min(4096, Math.max(3000, 260 * sentences.length)),
       thinkingConfig: { thinkingLevel: thinkingLevel() },
       abortSignal: signal,
     },
