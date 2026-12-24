@@ -1,5 +1,6 @@
 import type { Source, SourceLean } from "@fcl/shared";
 import { STANCE_TEXT } from "./model";
+import { safeUrl } from "./report-text";
 
 const LEAN_NAME: Record<SourceLean, string> = {
   oficial: "oficial",
@@ -27,12 +28,17 @@ export function SourcesList({ sources, name = "Fuentes" }: { sources: Source[]; 
   return (
     <ul className="sources" aria-label={name}>
       {sources.map((s, i) => {
+        const url = safeUrl(s.url);
         const kind = s.tag ?? (s.lean && s.lean !== "otro" ? sentence(LEAN_NAME[s.lean]).slice(0, -1) : undefined);
         return (
           <li key={`${s.url}-${i}`}>
-            <a href={s.url} target="_blank" rel="noreferrer noopener">
-              {s.title}
-            </a>
+            {url ? (
+              <a href={url} target="_blank" rel="noreferrer noopener">
+                {s.title}
+              </a>
+            ) : (
+              s.title
+            )}
             {kind ? <small>{kind}</small> : null}
             {s.quote ? (
               <p>

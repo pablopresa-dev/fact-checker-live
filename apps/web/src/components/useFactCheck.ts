@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefVocabulary, type Claim, type ClientMsg, type Mode, type PublicConfig, type ServerMsg, type SessionBrief, type Speaker } from "@fcl/shared";
+import { useCierre } from "../features/encuentro/useCierre";
 import { ServerLink, storedCode } from "../lib/server";
 import type { Notice, ServerStatus, TranscriptLine } from "./model";
 
@@ -49,6 +50,10 @@ export function useFactCheck(mode: Mode) {
     setTimeout(() => setNotices((n) => n.filter((x) => x.id !== id)), level === "error" ? 12_000 : 8_000);
   }, []);
 
+  const all = useMemo(() => Object.values(claims).sort((a, b) => b.createdAt - a.createdAt), [claims]);
+  /** The topics and the common ground, which are only asked for at the end. */
+  const { temas, encuentro, pedir, recibir, cortar, vaciar } = useCierre(all, useCallback((msg: ClientMsg) => link.current?.send(msg), []));
+
   useEffect(() => {
     const onServer = (msg: ServerMsg) => {
       switch (msg.type) {
@@ -94,6 +99,9 @@ export function useFactCheck(mode: Mode) {
         case "brief":
           setBriefInUse(msg.brief);
           return;
+        case "wrap_up":
+          recibir(msg);
+          return;
       }
     };
     const onStatus = (connected: boolean) => {
@@ -102,6 +110,7 @@ export function useFactCheck(mode: Mode) {
       // The server forgets the session with the connection: nobody will answer these any more.
       setDetecting(false);
       setAsking(false);
+      cortar();
       setClaims((prev) =>
         Object.fromEntries(
           Object.entries(prev).map(([id, c]) => [
@@ -126,7 +135,7 @@ export function useFactCheck(mode: Mode) {
     );
     link.current = l;
     return () => l.close();
-  }, [notify]);
+  }, [notify, recibir, cortar]);
 
   const rejectInvite = useRef(() => {});
   rejectInvite.current = () => {
@@ -199,10 +208,10 @@ export function useFactCheck(mode: Mode) {
     setDismissed(new Set());
     setLines([]);
     setAnswer(undefined);
-  }, []);
+    vaciar();
+  }, [vaciar]);
 
   const vocabulary = useMemo(() => briefVocabulary(brief), [brief]);
-  const all = useMemo(() => Object.values(claims).sort((a, b) => b.createdAt - a.createdAt), [claims]);
   /** Most recent verdict first. */
   const verdicts = useMemo(
     () =>
@@ -228,6 +237,7 @@ export function useFactCheck(mode: Mode) {
     canDeepen: (c: Claim) =>
       !!config?.deep && server === "open" && !lost.has(c.id) && c.status === "done" && !c.completing
       && c.deep?.status !== "running" && c.deep?.status !== "done",
+    topics: temas, ground: encuentro, wrapUp: pedir,
     brief, vocabulary, setBrief, span: span.current,
     latencyOf, notify, heard, typed, ask, check, deepen, dismiss, enter, reset,
     rejectInvite: useCallback(() => rejectInvite.current(), []),

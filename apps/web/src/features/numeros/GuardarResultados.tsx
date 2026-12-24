@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { frasesTexto } from "./calculo";
 import type { Guardado } from "./useGuardado";
-import "./numeros.css";
 
 interface Props {
   guardado: Guardado;
@@ -32,21 +31,21 @@ export function GuardarResultados({ guardado, onVer }: Props) {
 
   if (estado === "pregunta") {
     return (
-      <section className="num-caja" aria-labelledby="num-permiso">
+      <section className="sheet keep" aria-labelledby="num-permiso">
         <h2 id="num-permiso">¿Guardar los resultados de esta conversación en este dispositivo?</h2>
         <p>
           Se guardan la fecha, el lugar y cada afirmación con su veredicto y, si los hay, el título, los temas, los nombres y tus
-          pronósticos. Nunca el audio, la transcripción ni las fuentes.
+          pronósticos. Nunca el audio, la transcripción ni las fuentes. Para ponerles tema, el texto de las afirmaciones se envía a Google.
         </p>
-        <label className="num-casilla">
+        <label className="pick">
           <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
-          Guardar siempre
+          <span>Guardar siempre</span>
         </label>
-        <div className="num-botones">
-          <button type="button" className="num-fuerte" onClick={act(() => guardado.guardar(always))}>
+        <div className="row">
+          <button type="button" className="btn" onClick={act(() => guardado.guardar(always))}>
             Guardar
           </button>
-          <button type="button" className="num-boton" onClick={act(guardado.rechazar)}>
+          <button type="button" className="btn" onClick={act(guardado.rechazar)}>
             Ahora no
           </button>
         </div>
@@ -62,28 +61,28 @@ export function GuardarResultados({ guardado, onVer }: Props) {
   }[estado];
 
   return (
-    <section className="num-caja num-hecho" aria-label="Guardar los resultados">
+    <section className="sheet keep kept" aria-label="Guardar los resultados">
       <p ref={status} tabIndex={-1} role="status">
         {text}
       </p>
-      <div className="num-botones">
+      <div className="row">
         {estado === "guardada" && onVer ? (
-          <button type="button" className="num-boton" onClick={onVer}>
+          <button type="button" className="btn" onClick={onVer}>
             Ver en números
           </button>
         ) : null}
         {estado === "guardada" ? (
-          <button type="button" className="num-boton" onClick={act(guardado.quitar)}>
+          <button type="button" className="btn" onClick={act(guardado.quitar)}>
             Borrar esta
           </button>
         ) : null}
         {estado === "guardada" && siempre ? (
-          <button type="button" className="num-boton" onClick={act(guardado.noGuardarSiempre)}>
+          <button type="button" className="btn" onClick={act(guardado.noGuardarSiempre)}>
             No guardar siempre
           </button>
         ) : null}
         {estado === "error" || estado === "rechazada" ? (
-          <button type="button" className="num-boton" onClick={act(() => guardado.guardar(false))}>
+          <button type="button" className="btn" onClick={act(() => guardado.guardar(false))}>
             {estado === "error" ? "Reintentar" : "Guardar"}
           </button>
         ) : null}

@@ -1,4 +1,4 @@
-import { LABEL_TEXT, type Claim, type Label, type Mode, type PassageGap, type QuoteStance, type Speaker, type Unconfirmed } from "@fcl/shared";
+import { LABEL_TEXT, type Claim, type Guess, type Label, type Mode, type PassageGap, type QuoteStance, type Speaker, type Unconfirmed } from "@fcl/shared";
 
 /** Where the conversation happens. In a call there are two separate voices: the user and the rest. */
 export type Place = "persona" | "llamada";
@@ -37,6 +37,12 @@ export const LANGUAGES = {
 export type Language = keyof typeof LANGUAGES;
 
 export const LABELS: Label[] = ["contradicho", "en_parte", "respaldado", "sin_datos"];
+
+/** What a claim can turn out to be, or be guessed to be. The order of every bar and of every question. */
+export const GUESSES: readonly Guess[] = ["respaldado", "en_parte", "contradicho"];
+
+/** For the bars, where a narrow segment has no room for the word. */
+export const LABEL_ICON: Record<Label, string> = { respaldado: "✓", en_parte: "◐", contradicho: "✕", sin_datos: "?" };
 
 export const SPEAKER_NAME: Record<Speaker, string> = { yo: "Tú", llamada: "La llamada" };
 

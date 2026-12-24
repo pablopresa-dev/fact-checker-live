@@ -1,8 +1,0 @@
-/* Solo de la página de muestra. */
-:root { --fondo:#F3F4F2; --hondo:#E7E9E5; --caliente:#DDE0DB; --papel:#FFFFFF; --tinta:#17191C; --suave:#5B6167; --raya:#CDD1CB; --marca:#1F45D1; --no:#B4271C; --medio:#835300; --si:#0A6A43; }
-body { margin: 0; background: var(--fondo); color: var(--tinta); font-family: "Schibsted Grotesk", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
-.muestra-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px max(clamp(20px, 4.6vw, 80px), env(safe-area-inset-left)); background: var(--hondo); font-size: 15px; }
-.muestra-barra p { margin: 0 auto 0 0; }
-.muestra-barra label { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.muestra-barra select { min-width: 0; min-height: 44px; border: 0; border-radius: 10px; background: var(--papel); color: var(--tinta); font: inherit; font-size: 16px; }
-main { max-width: 1440px; padding: clamp(24px, 4vw, 64px) clamp(20px, 4.6vw, 80px) calc(48px + env(safe-area-inset-bottom)); }

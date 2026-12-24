@@ -1,7 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Mode } from "@fcl/shared";
+import { EnNumeros } from "./features/numeros/EnNumeros";
+import { cuentan } from "./features/numeros/datos";
+import { usePersonas } from "./features/numeros/QuienLoDijo";
+import { useGuardado } from "./features/numeros/useGuardado";
+import { usePronosticos } from "./features/pronostico/usePronosticos";
+import { Compartir } from "./features/tarjeta/Compartir";
 import { callAudioSupported } from "./lib/call-audio";
 import { consumeCallStart, consumeInvite } from "./lib/server";
+import { setMicOpen } from "./lib/sounds";
 import { Banner } from "./components/Banner";
 import { BriefButton } from "./components/Brief";
 import { DebugPanel } from "./components/DebugPanel";
@@ -13,6 +20,7 @@ import { Settings } from "./components/Settings";
 import { Summary } from "./components/Summary";
 import { useFactCheck } from "./components/useFactCheck";
 import { useListening } from "./components/useListening";
+import { useSoundFeedback } from "./components/useSoundFeedback";
 
 consumeInvite();
 const CALL_START = consumeCallStart();
@@ -21,7 +29,7 @@ if (CALL_START) localStorage.setItem("place", "llamada");
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 const CALL_SUPPORTED = callAudioSupported();
 
-/** A setting remembered between visits. Nothing that was said is ever stored. */
+/** A setting remembered between visits. The results have their own place, and only with permission: see `useGuardado`. */
 function useChoice<T extends string>(key: string, options: readonly T[], fallback: T) {
   const [value, setValue] = useState<T>(() => options.find((o) => o === localStorage.getItem(key)) ?? fallback);
   useEffect(() => localStorage.setItem(key, value), [key, value]);
@@ -44,6 +52,58 @@ export function App() {
     onError: (message) => fc.notify("error", message),
     onAuthError: fc.rejectInvite,
   });
+
+  const useful = useMemo(() => fc.all.filter(isUseful), [fc.all]);
+  const names = fc.brief?.participants?.map((p) => p.name) ?? [];
+  const personas = usePersonas(names);
+  const pronostico = usePronosticos();
+  const guardado = useGuardado({
+    claims: useful,
+    place,
+    span: fc.span,
+    topics: fc.topics,
+    guesses: pronostico.pronosticos,
+    who: personas.who,
+    title: fc.brief?.topic,
+  });
+
+  // Before the sounds: a verdict that arrives with the microphone open is not heard.
+  useEffect(() => setMicOpen(listening.status !== "paused"), [listening.status]);
+  useSoundFeedback(fc.all);
+
+  /** The topics cost a request: only at the end, only when the results are kept, and once for the same claims. */
+  const { wrapUp } = fc;
+  const keeps = guardado.estado === "guardando" || guardado.estado === "guardada";
+  const untold = useMemo(
+    () =>
+      cuentan(useful)
+        .filter((c) => !fc.topics?.[c.id])
+        .map((c) => c.id)
+        .join(),
+    [useful, fc.topics],
+  );
+  const asked = useRef("");
+  useEffect(() => {
+    if (screen !== "summary" || !keeps || !untold || fc.server !== "open" || asked.current === untold) return;
+    asked.current = untold;
+    wrapUp("topics");
+  }, [screen, keeps, untold, fc.server, wrapUp]);
+
+  /** «En números» goes over the screen it was opened from, which stays as it was. */
+  const [numbers, setNumbers] = useState(false);
+  const cameFrom = useRef<{ y: number; element: Element | null }>(undefined);
+  const openNumbers = useCallback(() => {
+    cameFrom.current = { y: window.scrollY, element: document.activeElement };
+    setNumbers(true);
+  }, []);
+  useEffect(() => {
+    const from = cameFrom.current;
+    if (numbers || !from) return;
+    cameFrom.current = undefined;
+    window.scrollTo(0, from.y);
+    const button = from.element?.isConnected ? from.element : document.getElementById("to-numbers");
+    (button as HTMLElement | null)?.focus({ preventScroll: true });
+  }, [numbers]);
 
   const { end, forget } = listening;
   useEffect(() => {
@@ -95,40 +155,66 @@ export function App() {
     />
   ) : null;
 
+  const shareable = (screen: React.ReactNode) => (
+    <Compartir claims={fc.all} names={names}>
+      {screen}
+    </Compartir>
+  );
+
   if (screen === "session") {
-    return (
+    return shareable(
       <Session
         fc={fc}
         listening={listening}
         place={place}
         settings={settings}
+        personas={personas}
+        guardado={guardado}
+        pronostico={pronostico}
         alerts={alerts}
         debug={debug}
         onEnd={() => {
           end();
           setScreen("summary");
         }}
-      />
+      />,
     );
   }
 
   if (screen === "summary") {
-    return (
-      <Summary
-        claims={fc.all.filter(isUseful)}
-        span={fc.span}
-        place={place}
-        onBack={() => setScreen("session")}
-        onNew={() => {
-          forget();
-          fc.reset();
-          setScreen("home");
-        }}
-      />
+    return shareable(
+      <>
+        <div hidden={numbers}>
+          <Summary
+            claims={useful}
+            span={fc.span}
+            place={place}
+            personas={personas}
+            guardado={guardado}
+            encuentro={fc.ground}
+            connected={fc.server === "open"}
+            alerts={alerts}
+            onGround={() => wrapUp("ground")}
+            onNumbers={openNumbers}
+            onBack={() => setScreen("session")}
+            onNew={() => {
+              forget();
+              fc.reset();
+              personas.limpiar();
+              pronostico.vaciar();
+              asked.current = "";
+              setScreen("home");
+            }}
+          />
+        </div>
+        {numbers ? <EnNumeros onBack={() => setNumbers(false)} /> : null}
+      </>,
     );
   }
 
-  return (
+  if (numbers) return <EnNumeros onBack={() => setNumbers(false)} />;
+
+  return shareable(
     <>
       <Home
         place={place}
@@ -145,11 +231,13 @@ export function App() {
         onFocused={() => setFocusStart(false)}
         onStart={() => void listening.listen(place).then((ok) => ok && setScreen("session"))}
         onCancel={end}
+        verifier={fc.config?.verifier}
+        onNumbers={openNumbers}
       >
         <Settings {...settings} />
         <BriefButton brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />
       </Home>
       {debug}
-    </>
+    </>,
   );
 }

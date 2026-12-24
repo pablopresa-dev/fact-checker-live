@@ -1,38 +1,28 @@
-import { createElement, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Claim } from "@fcl/shared";
-import { isSoundEnabled, playVerdict, setSoundEnabled, unlockAudio } from "../lib/sounds.ts";
+import { playVerdict, unlockAudio } from "../lib/sounds.ts";
 
-/** Keep completed IDs even when a card is dismissed or sound is muted. */
+/** Each verdict sounds once, or never when it arrived in silence. */
 export function createFeedbackTracker() {
   const completed = new Set<string>();
   let mounted = false;
-  return (claims: Claim[], enabled: boolean) => {
+  return (claims: Claim[]) => {
     for (const claim of claims) {
       if (claim.status !== "done" || completed.has(claim.id)) continue;
       completed.add(claim.id);
-      if (mounted && enabled && claim.label) playVerdict(claim.label);
+      if (mounted && claim.label) playVerdict(claim.label);
     }
     mounted = true;
   };
 }
 
-export function useSoundFeedback(claims: Claim[], enabled: boolean) {
+export function useSoundFeedback(claims: Claim[]) {
   const [track] = useState(createFeedbackTracker);
-  useEffect(() => track(claims, enabled), [track, claims, enabled]);
-}
-
-export function SoundToggle({ onChange }: { onChange?: (enabled: boolean) => void } = {}) {
-  const [enabled, setEnabled] = useState(isSoundEnabled);
-  return createElement("button", {
-    type: "button",
-    className: "dock-btn",
-    "aria-label": "Sonidos de la sesión",
-    "aria-pressed": enabled,
-    onClick: () => {
-      setSoundEnabled(!enabled);
-      setEnabled(!enabled);
-      if (!enabled) void unlockAudio();
-      onChange?.(!enabled);
-    },
-  }, enabled ? "Sonido activo" : "Sonido apagado");
+  useEffect(() => track(claims), [track, claims]);
+  useEffect(() => {
+    // Browsers only let a page sound after somebody has touched it. Without the setting it does nothing.
+    const unlock = () => void unlockAudio();
+    window.addEventListener("pointerup", unlock);
+    return () => window.removeEventListener("pointerup", unlock);
+  }, []);
 }

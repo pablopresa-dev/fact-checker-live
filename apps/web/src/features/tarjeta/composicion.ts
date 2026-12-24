@@ -1,4 +1,5 @@
-import { NOMBRE, PIE, enMinuscula, type Contenido, type Veredicto } from "./contenido";
+import { APP_NAME } from "../../name";
+import { PIE, enMinuscula, type Contenido, type Veredicto } from "./contenido";
 
 /** Dónde va cada cosa en la imagen. No toca el canvas: recibe cómo medir y devuelve una lista de trazos. */
 
@@ -104,13 +105,13 @@ function ponParrafo(p: Parrafo, x: number, y: number): Trazo[] {
   }));
 }
 
-const anchoRotulo = (medir: Medir, cuerpo: number) => medir(NOMBRE, 800, cuerpo) + (PUNTOS.margen + PUNTOS.ancho) * cuerpo;
+const anchoRotulo = (medir: Medir, cuerpo: number) => medir(APP_NAME, 800, cuerpo) + (PUNTOS.margen + PUNTOS.ancho) * cuerpo;
 
 /** «De hecho» y sus dos puntos dibujados, no escritos. */
 function ponRotulo(medir: Medir, x: number, y: number, cuerpo: number, puntos: string): Trazo[] {
   return [
-    { t: "texto", texto: NOMBRE, x, y, cuerpo, peso: 800, color: COLOR.tinta },
-    { t: "dos_puntos", x: x + medir(NOMBRE, 800, cuerpo) + PUNTOS.margen * cuerpo, y, cuerpo, color: puntos },
+    { t: "texto", texto: APP_NAME, x, y, cuerpo, peso: 800, color: COLOR.tinta },
+    { t: "dos_puntos", x: x + medir(APP_NAME, 800, cuerpo) + PUNTOS.margen * cuerpo, y, cuerpo, color: puntos },
   ];
 }
 

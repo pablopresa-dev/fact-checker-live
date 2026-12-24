@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { Claim, Mode, SessionBrief, Source } from "@fcl/shared";
+import type { Claim, CommonGround, Mode, PublicConfig, SessionBrief, Source } from "@fcl/shared";
 import { Banner } from "./components/Banner";
 import { BriefButton } from "./components/Brief";
 import { Compact } from "./components/Compact";
@@ -13,13 +13,24 @@ import { Settings } from "./components/Settings";
 import { Summary } from "./components/Summary";
 import type { FactCheck } from "./components/useFactCheck";
 import { Levels, type Listening } from "./components/useListening";
+import { almacenEnMemoria } from "./features/numeros/almacen";
+import { EnNumeros } from "./features/numeros/EnNumeros";
+import { sesionesDeEjemplo } from "./features/numeros/ejemplo";
+import { usePersonas } from "./features/numeros/QuienLoDijo";
+import { useGuardado } from "./features/numeros/useGuardado";
+import { firmaDe } from "./features/encuentro/estado";
+import { usePronosticos } from "./features/pronostico/usePronosticos";
+import { Compartir } from "./features/tarjeta/Compartir";
+import { ComprobarTexto } from "./features/texto/ComprobarTexto";
+import type { Connect } from "./features/texto/comprobacion";
 import { APP_NAME } from "./name";
 import "./styles.css";
 
 /**
  * The real screens with made-up data, to look at them without a server or a microphone. It is not part of the build.
- * ?vista=portada|sesion|historial|estados &modo=persona|llamada &acto=1|2|3 (an example of the cover already solved)
- * &orden=1 (the history in order) &estado=(one of STATES) &barra=0 (without the bar on top).
+ * ?vista=portada|sesion|historial|resumen|numeros|texto|estados &modo=persona|llamada &acto=1|2|3 (an example of the
+ * cover already solved) &orden=1 (the history in order) &datos=ejemplo («En números» with example conversations; without
+ * it, empty) &estado=(one of STATES) &barra=0 (without the bar on top).
  */
 const query = new URLSearchParams(window.location.search);
 const oneOf = <T extends string>(key: string, options: readonly T[], fallback: T) => options.find((o) => o === query.get(key)) ?? fallback;
@@ -29,7 +40,7 @@ const go = (changes: Record<string, string>) => {
   return `?${next}`;
 };
 
-const VIEWS = { portada: "Portada", sesion: "Sesión", historial: "Historial", estados: "Estados" } as const;
+const VIEWS = { portada: "Portada", sesion: "Sesión", historial: "Historial", resumen: "Resumen", numeros: "En números", texto: "Comprobar un texto", estados: "Estados" } as const;
 const PLACES = { persona: "En persona", llamada: "Llamada" } as const;
 const STATES = {
   comprobando: "Comprobando",
@@ -43,7 +54,7 @@ const STATES = {
   permiso: "Permiso denegado",
   cortada: "Se dejó de compartir",
   compacto: "Vista compacta",
-  resumen: "Resumen",
+  resumen: "Resumen, casos especiales",
   invitacion: "Invitación",
   "portada-conectando": "Portada, conectando",
   "portada-error": "Portada, error",
@@ -203,6 +214,21 @@ const byState = (): Claim[] => {
 
 // ---------- a server and a microphone that are not there ----------
 
+/** Made up from the example claims about the price of electricity. */
+const GROUND: CommonGround = {
+  headline: "La luz no es la más cara de Europa: se paga menos que la media.",
+  agreed: [
+    { text: "Un hogar paga aquí un 11\u00a0% menos que la media de la UE.", claimIds: [SAID[4]!.id] },
+    { text: "Hay once países de la UE que la pagan más cara.", claimIds: [SAID[5]!.id] },
+  ],
+  sides: [
+    { name: place === "llamada" ? "La llamada" : "Quien defendía que es la más cara", loose: "No es la más cara: la de Irlanda cuesta más.", claimIds: [SAID[5]!.id] },
+    { name: place === "llamada" ? "Tú" : "Quien defendía que cuesta menos", right: "Se paga menos que la media.", claimIds: [SAID[4]!.id] },
+  ],
+  open: ["Si lo que se paga es mucho o poco para lo que gana cada casa."],
+  question: "¿Qué parte de la factura os parece más difícil de asumir?",
+};
+
 function useSample(first: Claim[], server: ServerStatus = "open"): FactCheck {
   const [claims, setClaims] = useState(first);
   /** Ids in the order of their verdicts, the last one first. */
@@ -210,6 +236,7 @@ function useSample(first: Claim[], server: ServerStatus = "open"): FactCheck {
   const [gone, setGone] = useState<string[]>([]);
   const [brief, setBrief] = useState<SessionBrief | null>(null);
   const [asking, setAsking] = useState(false);
+  const [ground, setGround] = useState<FactCheck["ground"]>({ buscando: false, ground: undefined, firma: undefined, error: undefined });
   const minute = useRef(Math.max(42, ...first.map((c) => new Date(c.createdAt).getMinutes())));
   const change = (id: string, values: Partial<Claim>) => setClaims((list) => list.map((c) => (c.id === id ? { ...c, ...values } : c)));
 
@@ -262,6 +289,12 @@ function useSample(first: Claim[], server: ServerStatus = "open"): FactCheck {
     checking: all.filter((c) => c.status === "checking").length,
     canCheck: (c) => c.status === "candidate" || c.status === "error",
     canDeepen: (c) => c.status === "done" && !c.completing && c.deep?.status !== "running" && c.deep?.status !== "done",
+    topics: undefined, ground,
+    wrapUp: (...want) => {
+      if (!want.includes("ground")) return;
+      setGround((g) => ({ ...g, buscando: true }));
+      void wait(1600).then(() => setGround({ buscando: false, ground: GROUND, firma: firmaDe(all), error: undefined }));
+    },
     brief, vocabulary: [], setBrief, span: { from: at(20), to: at(minute.current) },
     latencyOf: () => undefined, notify: noop, heard: noop, typed: noop,
     ask: () => void ask(), check: (id) => void check(id), deepen: (id) => void deepen(id),
@@ -335,6 +368,7 @@ function HomeView({ at: frozen, first = place, supported = window.innerWidth > 8
       act={frozen}
       focusStart={false}
       onFocused={noop}
+      onNumbers={() => window.location.assign(go({ vista: "numeros" }))}
       onStart={() => {
         setFailure(undefined);
         setStarting(true);
@@ -351,16 +385,97 @@ function HomeView({ at: frozen, first = place, supported = window.innerWidth > 8
   );
 }
 
+const memory = almacenEnMemoria();
+const examples = almacenEnMemoria(sesionesDeEjemplo(Date.now()));
+
+/** What the app keeps next to the claims, here in memory. */
+function useExtras(fc: FactCheck) {
+  const claims = useMemo(() => fc.all.filter(isUseful), [fc.all]);
+  const names = ["Marta", "Dani"];
+  const personas = usePersonas(names);
+  const pronostico = usePronosticos();
+  const guardado = useGuardado({ claims, place, span: fc.span, guesses: pronostico.pronosticos, who: personas.who }, memory);
+  const wrap = (screen: ReactNode) => (
+    <Compartir claims={fc.all} names={names}>
+      {screen}
+    </Compartir>
+  );
+  return { claims, personas, pronostico, guardado, wrap };
+}
+
+function SummaryScreen({ fc }: { fc: FactCheck }) {
+  const { claims, personas, guardado, wrap } = useExtras(fc);
+  return wrap(
+    <Summary
+      claims={claims}
+      span={fc.span}
+      place={place}
+      personas={personas}
+      guardado={guardado}
+      encuentro={fc.ground}
+      connected
+      onGround={() => fc.wrapUp("ground")}
+      onNumbers={() => window.location.assign(go({ vista: "numeros", datos: "ejemplo" }))}
+      onBack={() => window.location.assign(go({ vista: "sesion", modo: place }))}
+      onNew={() => window.location.assign(go({ vista: "portada", modo: place }))}
+    />,
+  );
+}
+
+const SummaryView = () => <SummaryScreen fc={useSample(SAID)} />;
+
+const NumbersView = () => (
+  <EnNumeros almacen={query.get("datos") === "ejemplo" ? examples : memory} onBack={() => window.location.assign(go({ vista: "portada" }))} />
+);
+
+const TEXT = "Papá Noel va de rojo por Coca‑Cola. Solo usamos el 10\u00a0% del cerebro. ¡Feliz Navidad a todos!";
+
+/** A server that answers with the example claims, whatever the text says. */
+const connectSample: Connect = (receive) => {
+  let open = true;
+  const later = (ms: number, msg: Parameters<typeof receive>[0]) => setTimeout(() => open && receive(msg), ms);
+  later(300, { type: "ready", mode: "auto", config: { maxVerifyPerMin: 120 } as PublicConfig });
+  return {
+    close: () => (open = false),
+    send: (msg) => {
+      if (msg.type !== "text_input") return;
+      const found = [SAID[0]!, SAID[7]!][msg.seq - 1];
+      later(50, { type: "detector_state", busy: true });
+      if (found) {
+        const c = { ...found, id: `texto-${msg.seq}`, segSeq: msg.seq, speaker: undefined };
+        later(500, { type: "claim", claim: { ...c, status: "checking", label: undefined } });
+        later(2200, { type: "claim", claim: c });
+      }
+      later(600, { type: "detector_state", busy: false });
+    },
+  };
+};
+const SAMPLE_TEXT = { text: TEXT, connect: connectSample };
+
+const TextView = () => (
+  <Compartir claims={SAID}>
+    <main className="page">
+      <div style={{ paddingTop: 20 }}>
+        <ComprobarTexto ejemplo={SAMPLE_TEXT} />
+      </div>
+    </main>
+  </Compartir>
+);
+
 function SessionScreen({ fc, listening }: { fc: FactCheck; listening: Listening }) {
   const settings = useSettings();
-  return (
+  const { personas, pronostico, guardado, wrap } = useExtras(fc);
+  return wrap(
     <Session
       fc={fc}
       listening={listening}
       place={place}
       settings={settings}
+      personas={personas}
+      pronostico={pronostico}
+      guardado={guardado}
       debug={null}
-      onEnd={() => window.location.assign(go({ vista: "estados", estado: "resumen", modo: place }))}
+      onEnd={() => window.location.assign(go({ vista: "resumen", modo: place }))}
       alerts={
         fc.server === "lost" ? (
           <Banner level="error" role="alert">
@@ -368,7 +483,7 @@ function SessionScreen({ fc, listening }: { fc: FactCheck; listening: Listening 
           </Banner>
         ) : null
       }
-    />
+    />,
   );
 }
 
@@ -380,8 +495,21 @@ function HistoryScreen() {
   const [as, setAs] = useState<HistoryView>(query.get("orden") === "1" ? "orden" : "columnas");
   const fc = useSample(SAID);
   const listening = useSampleListening("live");
+  const { personas, guardado, wrap } = useExtras(fc);
   const back = () => window.location.assign(go({ vista: "sesion", modo: place }));
-  return <History fc={fc} listening={listening} claims={fc.all} place={place} view={as} onView={setAs} onClose={back} />;
+  return wrap(
+    <History
+      fc={fc}
+      listening={listening}
+      claims={fc.all}
+      place={place}
+      personas={personas}
+      guardado={guardado}
+      view={as}
+      onView={setAs}
+      onClose={back}
+    />,
+  );
 }
 
 const PERMISSION =
@@ -404,15 +532,7 @@ function StatesView() {
     case "invitacion":
       return <Invite state={wrong ? "invalid" : "needed"} onEnter={() => setWrong(true)} />;
     case "resumen":
-      return (
-        <Summary
-          claims={fc.all.filter(isUseful)}
-          span={fc.span}
-          place={place}
-          onBack={() => window.location.assign(go({ vista: "sesion", modo: place }))}
-          onNew={() => window.location.assign(go({ vista: "portada", modo: place }))}
-        />
-      );
+      return <SummaryScreen fc={fc} />;
     case "compacto":
       return (
         <main className="page">
@@ -450,7 +570,17 @@ const Bar = () => (
         ))}
       </select>
     ) : null}
-    {view === "portada" ? null : (
+    {view === "numeros" ? (
+      <select
+        aria-label="Datos"
+        value={query.get("datos") === "ejemplo" ? "ejemplo" : ""}
+        onChange={(e) => window.location.assign(go({ vista: "numeros", ...(e.target.value && { datos: e.target.value }) }))}
+      >
+        <option value="">Vacío</option>
+        <option value="ejemplo">Con ejemplo</option>
+      </select>
+    ) : null}
+    {view === "portada" || view === "numeros" || view === "texto" ? null : (
       <select
         aria-label="Dónde"
         value={place}
@@ -467,12 +597,23 @@ const Bar = () => (
   </nav>
 );
 
+const SCREENS: Record<View, () => ReactNode> = {
+  portada: () => <HomeView at={act} />,
+  sesion: SessionView,
+  historial: HistoryScreen,
+  resumen: SummaryView,
+  numeros: NumbersView,
+  texto: TextView,
+  estados: StatesView,
+};
+const Screen = SCREENS[view];
+
 const bar = query.get("barra") !== "0";
 document.title = `${APP_NAME}, vista previa`;
 document.documentElement.style.setProperty("--preview-bar", bar ? "44px" : "0px");
 createRoot(document.getElementById("root")!).render(
   <>
     {bar ? <Bar /> : null}
-    {view === "portada" ? <HomeView at={act} /> : view === "sesion" ? <SessionView /> : view === "historial" ? <HistoryScreen /> : <StatesView />}
+    <Screen />
   </>,
 );

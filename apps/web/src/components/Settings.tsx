@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Mode } from "@fcl/shared";
+import { isSoundEnabled, playVerdict, setSoundEnabled, unlockAudio } from "../lib/sounds";
 import { Dialog } from "./Dialog";
 import { LANGUAGES, MODES, type Language } from "./model";
 
@@ -51,6 +52,25 @@ export function Choice<T extends string>({ name, options, value, onChange, class
 const MODE_OPTIONS = (Object.keys(MODES) as Mode[]).map((m) => [m, MODES[m].name] as const);
 const LANGUAGE_OPTIONS = (Object.keys(LANGUAGES) as Language[]).map((l) => [l, l] as const);
 
+/** Turning it on gives an example, unless the microphone is open. */
+function Sound() {
+  const [on, setOn] = useState(isSoundEnabled);
+  const change = async (value: "no" | "si") => {
+    setSoundEnabled(value === "si");
+    setOn(value === "si");
+    if (value !== "si") return;
+    await unlockAudio();
+    playVerdict("respaldado");
+  };
+  return (
+    <>
+      <span className="field-label">Sonido</span>
+      <Choice name="Sonido" options={[["no", "Apagado"], ["si", "Encendido"]]} value={on ? "si" : "no"} onChange={(v) => void change(v)} />
+      <p className="hint">Un tono corto con cada veredicto. Calla mientras el micrófono está abierto, para no colarse en la conversación.</p>
+    </>
+  );
+}
+
 /** `heard`: the language it is hearing, when it finds out by itself. */
 export function Settings({ heard, mode, onMode, language, onLanguage }: SettingsProps & { heard?: string }) {
   return (
@@ -64,6 +84,7 @@ export function Settings({ heard, mode, onMode, language, onLanguage }: Settings
         {LANGUAGES[language].name}
         {language === "Auto" && heard ? `: ahora oye ${heard}` : ""}
       </p>
+      <Sound />
     </>
   );
 }

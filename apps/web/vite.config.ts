@@ -18,6 +18,8 @@ const manifest = JSON.stringify(
     display: "standalone",
     background_color: "#F3F4F2",
     theme_color: "#F3F4F2",
+    // Android: «Compartir» from another app. The service worker takes it, and it never reaches the server.
+    share_target: { action: "/compartir-texto", method: "POST", enctype: "multipart/form-data", params: { text: "text", url: "url" } },
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml" },
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },

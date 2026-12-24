@@ -1,7 +1,8 @@
 import { LABEL_TEXT, type Claim, type Label, type Source } from "@fcl/shared";
 import { APP_NAME } from "../name";
-import { STANCE_TEXT, UNCONFIRMED_TEXT, beforeText, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
-import { COUNT_WORDS, countsOf, summaryOrder } from "./summary-text";
+import { contar } from "../features/numeros/calculo";
+import { LABELS, STANCE_TEXT, UNCONFIRMED_TEXT, beforeText, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
+import { COUNT_WORDS, summaryOrder } from "./summary-text";
 
 /** The report of a session. Pure: nothing here sends, saves or copies anything. */
 
@@ -141,9 +142,8 @@ function reportBlocks(claims: Claim[], choice: ReportChoice): Block[] {
   const chosen = claims.filter((c) => choice.picked.has(c.id) && c.status !== "skipped");
   const { checked, pending } = splitClaims(chosen);
   const unchecked = chosen.filter((c) => c.status !== "done").length;
-  const counts = countsOf(chosen)
-    .filter((x) => x.count)
-    .map((x) => plural(x.count, COUNT_WORDS[x.label][0], COUNT_WORDS[x.label][1]));
+  const total = contar(chosen.filter((c) => c.status === "done").map((c) => ({ frase: { label: labelOf(c) } })));
+  const counts = LABELS.filter((l) => total[l]).map((l) => plural(total[l], COUNT_WORDS[l][0], COUNT_WORDS[l][1]));
   if (unchecked) counts.push(`${unchecked} sin comprobar`);
 
   const section = (title: string, content: Block[]): Block[] => (content.length ? [{ t: "h2", text: title }, ...content] : []);

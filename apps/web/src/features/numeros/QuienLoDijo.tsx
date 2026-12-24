@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { BRIEF_LIMITS, type Claim } from "@fcl/shared";
 import { SPEAKER_NAME, type Place } from "../../components/model";
-import "./numeros.css";
 
 export interface Personas {
   nombres: string[];
@@ -71,13 +70,13 @@ export function QuienLoDijo({ claim, place, personas }: Props) {
   };
 
   return (
-    <div className="num-quien" role="group" aria-label={`Quién dijo: ${claim.claim}`}>
-      {names.length ? <span className="num-quien-t">Quién lo dijo</span> : null}
+    <div className="said-by" role="group" aria-label={`Quién dijo: ${claim.claim}`}>
+      <span className="who">¿Quién lo ha dicho?</span>
       {names.map((n) => (
         <button
           key={n}
           type="button"
-          className="num-nombre"
+          className="quiet"
           aria-pressed={n === chosen}
           title={n === chosen ? `Quitar a ${n}` : undefined}
           onClick={() => personas.asignar(claim.id, n === chosen ? undefined : n)}
@@ -111,16 +110,16 @@ export function QuienLoDijo({ claim, place, personas }: Props) {
               close();
             }}
           />
-          <button type="submit" className="num-nombre">
+          <button type="submit" className="quiet">
             {name.trim() ? "Añadir" : "Cancelar"}
           </button>
         </form>
       ) : (
-        <button ref={add} type="button" className="num-nombre num-anadir" onClick={() => setWriting(true)}>
+        <button ref={add} type="button" className="quiet add" onClick={() => setWriting(true)}>
           Añadir nombre
         </button>
       )}
-      <span className="num-sr" role="status">
+      <span className="sr-only" role="status">
         {chosen ? `Lo dijo ${chosen}.` : ""}
       </span>
     </div>

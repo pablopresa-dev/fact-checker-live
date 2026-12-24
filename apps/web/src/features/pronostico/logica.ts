@@ -1,8 +1,4 @@
-import { LABEL_TEXT, type Claim, type Label } from "@fcl/shared";
-
-/** Lo que alguien cree antes de ver el dato. */
-export type Guess = Exclude<Label, "sin_datos">;
-export const GUESSES: readonly Guess[] = ["respaldado", "en_parte", "contradicho"];
+import { LABEL_TEXT, type Claim, type Guess } from "@fcl/shared";
 
 /** Por id de afirmación. */
 export type Pronosticos = Partial<Record<string, Guess>>;

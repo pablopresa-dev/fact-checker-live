@@ -4,7 +4,7 @@ import { VACIO, buscando, cortar, pedir, recibir, type EstadoCierre } from "./es
 
 /**
  * The wrap_up conversation with the server, for whoever has the connection: `enviar` puts a message on it, and the
- * other three are told what happens there. See INTEGRAR.md.
+ * other three are told what happens there.
  */
 export function useCierre(claims: Claim[], enviar: (msg: ClientMsg) => void) {
   const [estado, setEstado] = useState(VACIO);

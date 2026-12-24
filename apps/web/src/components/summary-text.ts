@@ -14,7 +14,3 @@ export function summaryOrder(claims: Claim[]): Claim[] {
     .filter((c) => c.status === "done")
     .sort((a, b) => LABELS.indexOf(labelOf(a)) - LABELS.indexOf(labelOf(b)) || a.createdAt - b.createdAt);
 }
-
-export function countsOf(claims: Claim[]) {
-  return LABELS.map((label) => ({ label, count: claims.filter((c) => c.status === "done" && labelOf(c) === label).length }));
-}

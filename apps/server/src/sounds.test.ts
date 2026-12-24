@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Claim } from "@fcl/shared";
-import { createFeedbackTracker } from "../components/useSoundFeedback.ts";
-import { isSoundEnabled, playAction, playVerdict, setSoundEnabled, unlockAudio } from "./sounds.ts";
+import { createFeedbackTracker } from "../../web/src/components/useSoundFeedback.ts";
+import { isSoundEnabled, playVerdict, setMicOpen, setSoundEnabled, unlockAudio } from "../../web/src/lib/sounds.ts";
 
-test("audio lifecycle, cues and one notification per completed claim", async (t) => {
+test("sound is off until asked for, never plays over an open microphone, and gives one notification per completed claim", async (t) => {
   const storage = new Map<string, string>();
   const frequencies: number[] = [];
   let contexts = 0;
@@ -47,11 +47,14 @@ test("audio lifecycle, cues and one notification per completed claim", async (t)
     });
   }
 
-  assert.equal(isSoundEnabled(), true);
+  assert.equal(isSoundEnabled(), false, "off by default");
+  await unlockAudio();
   playVerdict("sin_datos");
   assert.equal(contexts, 0);
-  await playAction("start");
-  assert.deepEqual(frequencies, []);
+  setSoundEnabled(true);
+  await unlockAudio();
+  playVerdict("sin_datos");
+  assert.deepEqual(frequencies, [], "the browser has not let it sound yet");
   blocked = false;
   await unlockAudio();
   assert.equal(contexts, 1);
@@ -64,19 +67,20 @@ test("audio lifecycle, cues and one notification per completed claim", async (t)
   const track = createFeedbackTracker();
   const done = { id: "a", status: "done", label: "contradicho" } as Claim;
   const next = { ...done, id: "b" };
-  track([done, { ...next, status: "checking" }], true);
+  track([done, { ...next, status: "checking" }]);
   assert.deepEqual(frequencies, []);
-  track([done, next], true);
-  track([], true);
-  track([next], true);
-  track([{ ...done, id: "c" }], false);
-  track([{ ...done, id: "c" }], true);
+  track([done, next]);
+  track([]);
+  track([next]);
+  setMicOpen(true);
+  track([{ ...done, id: "c" }]);
+  setMicOpen(false);
+  track([{ ...done, id: "c" }]);
   assert.equal(frequencies.length, 2);
   assert.ok(frequencies[0]! > frequencies[1]!);
   playVerdict("en_parte");
   playVerdict("respaldado");
   playVerdict("sin_datos");
-  for (const action of ["start", "pause", "ask"] as const) await playAction(action);
-  assert.equal(frequencies.length, 11);
-  assert.equal(disconnected, 22);
+  assert.equal(frequencies.length, 8);
+  assert.equal(disconnected, 16);
 });

@@ -1,11 +1,8 @@
-import { TOPIC_TEXT, type Guess } from "@fcl/shared";
-import { plural, type Place } from "../../components/model";
-import type { SavedClaim, SavedSession } from "./datos";
+import { TOPIC_TEXT, type Claim, type Guess, type Label } from "@fcl/shared";
+import { GUESSES, labelOf, plural, type Place } from "../../components/model";
+import { cuentan, type SavedClaim, type SavedSession } from "./datos";
 
 /** The sums of «En números». Pure, and always in the time zone of the device. */
-
-/** The order of every bar. "sin_datos" is told apart: it never takes part in a percentage. */
-export const VEREDICTOS: Guess[] = ["respaldado", "en_parte", "contradicho"];
 
 /** With fewer, a percentage says more than there is: numbers are shown instead. */
 export const MINIMO = 5;
@@ -26,7 +23,8 @@ export interface Frase {
 export const frasesDe = (sesiones: SavedSession[]): Frase[] =>
   sesiones.flatMap((sesion) => sesion.claims.map((frase) => ({ frase, sesion })));
 
-export function contar(frases: Frase[]): Cuenta {
+/** The only place where verdicts are counted: the summary, «En números» and the report come here. */
+export function contar(frases: readonly { frase: { label: Label } }[]): Cuenta {
   const n: Cuenta = { respaldado: 0, en_parte: 0, contradicho: 0, sin_datos: 0, total: 0 };
   for (const { frase } of frases) {
     n[frase.label]++;
@@ -35,14 +33,17 @@ export function contar(frases: Frase[]): Cuenta {
   return n;
 }
 
+/** The count of an open conversation: what «En números» would say of it once saved. */
+export const cuentaDe = (claims: Claim[]): Cuenta => contar(cuentan(claims).map((c) => ({ frase: { label: labelOf(c) } })));
+
 /** Whole percentages that add up to 100: what rounding down leaves goes to the largest remainders. */
 export function porcentajes(cuenta: Cuenta): Record<Guess, number> {
   const out: Record<Guess, number> = { respaldado: 0, en_parte: 0, contradicho: 0 };
   if (!cuenta.total) return out;
-  for (const v of VEREDICTOS) out[v] = Math.floor((cuenta[v] * 100) / cuenta.total);
-  const rest = 100 - VEREDICTOS.reduce((sum, v) => sum + out[v], 0);
+  for (const v of GUESSES) out[v] = Math.floor((cuenta[v] * 100) / cuenta.total);
+  const rest = 100 - GUESSES.reduce((sum, v) => sum + out[v], 0);
   const remainder = (v: Guess) => (cuenta[v] * 100) % cuenta.total;
-  for (const v of [...VEREDICTOS].sort((a, b) => remainder(b) - remainder(a)).slice(0, rest)) out[v]++;
+  for (const v of [...GUESSES].sort((a, b) => remainder(b) - remainder(a)).slice(0, rest)) out[v]++;
   return out;
 }
 
@@ -67,10 +68,10 @@ export function conclusion(n: Cuenta): string {
     if (!n.sin_datos) return "No hay ninguna frase comprobada.";
     return n.sin_datos === 1 ? "No hubo datos para comprobar la única frase." : `No hubo datos para comprobar ninguna de las ${n.sin_datos} frases.`;
   }
-  const only = VEREDICTOS.find((v) => n[v] === n.total);
+  const only = GUESSES.find((v) => n[v] === n.total);
   if (only) return n.total === 1 ? `La única frase comprobada era ${ADJETIVO[only][0]}.` : `Las ${n.total} frases comprobadas eran ${ADJETIVO[only][1]}.`;
   // «Ninguna» closes the sentence, so that the verb always goes with a number.
-  const order = [...VEREDICTOS.filter((v) => n[v]), ...VEREDICTOS.filter((v) => !n[v])];
+  const order = [...GUESSES.filter((v) => n[v]), ...GUESSES.filter((v) => !n[v])];
   const parts = order.map((v, i) => {
     if (!n[v]) return `ninguna ${ADJETIVO[v][0]}`;
     const one = n[v] === 1;

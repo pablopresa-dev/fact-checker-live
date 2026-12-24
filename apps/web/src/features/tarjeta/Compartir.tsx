@@ -1,52 +1,50 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LABEL_TEXT, type Claim } from "@fcl/shared";
+import { Dialog } from "../../components/Dialog";
+import { Choice } from "../../components/Settings";
 import { FORMATOS, type Formato } from "./composicion";
 import { AVISO_NOMBRE, contenidoDe, enPalabras, nombraAAlguien, porQueNo, textoConEnlaces, type Contenido } from "./contenido";
 import { dibujaTarjeta, esperaLetra } from "./dibujo";
-import "./tarjeta.css";
+
+const Abrir = createContext<((claim: Claim) => void) | undefined>(undefined);
 
 interface Props {
-  claim: Claim;
-  /** Nombres de los participantes del contexto previo. Solo sirven para avisar: no salen en la imagen. */
+  /** Todas las afirmaciones: el veredicto puede cambiar con el cuadro abierto. */
+  claims: Claim[];
+  /** Nombres de los participantes de la ficha. Solo sirven para avisar: no salen en la imagen. */
   names?: readonly string[];
+  children: ReactNode;
 }
 
-/** El botón y su cuadro. No enseña nada si el veredicto no es firme. */
-export function CompartirDato({ claim, names = [] }: Props) {
-  const [abierto, setAbierto] = useState(false);
-  if (porQueNo(claim) && !abierto) return null;
+/** El cuadro, uno para toda la aplicación: así no se cierra cuando otra afirmación ocupa el sitio de la que se comparte. */
+export function Compartir({ claims, names = [], children }: Props) {
+  const [abierta, setAbierta] = useState<Claim>();
+  const claim = abierta && (claims.find((c) => c.id === abierta.id) ?? abierta);
+  const contenido = claim && contenidoDe(claim);
   return (
-    <>
-      <button type="button" className="tar-boton tar-abrir" aria-label={`Compartir este dato: ${claim.claim}`} onClick={() => setAbierto(true)}>
-        Compartir este dato
-      </button>
-      {abierto ? <Cuadro claim={claim} names={names} onClose={() => setAbierto(false)} /> : null}
-    </>
+    <Abrir value={setAbierta}>
+      {children}
+      {claim ? (
+        <Dialog title="Compartir este dato" className="share" onClose={() => setAbierta(undefined)}>
+          {contenido ? (
+            <Tarjeta contenido={contenido} texto={textoConEnlaces(claim) ?? ""} avisa={nombraAAlguien(claim, names)} />
+          ) : (
+            <p role="status">El veredicto ya no es firme, así que este dato no se puede compartir por ahora.</p>
+          )}
+        </Dialog>
+      ) : null}
+    </Abrir>
   );
 }
 
-function Cuadro({ claim, names, onClose }: Required<Props> & { onClose: () => void }) {
-  const cuadro = useRef<HTMLDialogElement>(null);
-  const titulo = useId();
-  useEffect(() => {
-    if (!cuadro.current?.open) cuadro.current?.showModal();
-  }, []);
-  // Puede cambiar con el cuadro abierto: llega la segunda comprobación, o alguien profundiza.
-  const contenido = contenidoDe(claim);
+/** No enseña nada si el veredicto no es firme. */
+export function BotonCompartir({ claim }: { claim: Claim }) {
+  const abrir = useContext(Abrir);
+  if (!abrir || porQueNo(claim)) return null;
   return (
-    <dialog ref={cuadro} className="tar-cuadro" aria-labelledby={titulo} onClose={onClose}>
-      <div className="tar-cabecera">
-        <h2 id={titulo}>Compartir este dato</h2>
-        <button type="button" className="tar-cerrar" onClick={() => cuadro.current?.close()}>
-          Cerrar
-        </button>
-      </div>
-      {contenido ? (
-        <Tarjeta contenido={contenido} texto={textoConEnlaces(claim) ?? ""} avisa={nombraAAlguien(claim, names)} />
-      ) : (
-        <p role="status">El veredicto ya no es firme, así que este dato no se puede compartir por ahora.</p>
-      )}
-    </dialog>
+    <button type="button" className="quiet" aria-haspopup="dialog" aria-label={`Compartir: ${claim.claim}`} onClick={() => abrir(claim)}>
+      Compartir
+    </button>
   );
 }
 
@@ -61,10 +59,10 @@ function admiteArchivos(): boolean {
   }
 }
 
+const OPCIONES = (Object.keys(FORMATOS) as Formato[]).map((f) => [f, FORMATOS[f].nombre] as const);
+
 function Tarjeta({ contenido, texto, avisa }: { contenido: Contenido; texto: string; avisa: boolean }) {
   const lienzo = useRef<HTMLCanvasElement>(null);
-  const aviso = useId();
-  const grupo = useId();
   const [formato, setFormato] = useState<Formato>("vertical");
   const [imagen, setImagen] = useState<Imagen>({ estado: "preparando" });
   const [mensaje, setMensaje] = useState("");
@@ -104,6 +102,7 @@ function Tarjeta({ contenido, texto, avisa }: { contenido: Contenido; texto: str
   }, [mensaje, aMano]);
 
   const archivo = imagen.estado === "lista" ? imagen.archivo : undefined;
+  const recortada = imagen.estado === "lista" && imagen.recortada;
   const sinImagen = imagen.estado === "no_cabe" || imagen.estado === "fallo";
 
   const compartir = async () => {
@@ -140,57 +139,41 @@ function Tarjeta({ contenido, texto, avisa }: { contenido: Contenido; texto: str
 
   const { ancho, alto } = FORMATOS[formato];
   return (
-    <div className="tar-cuerpo">
-      <div className="tar-vista">
+    <div className="share-in">
+      <div className="share-view">
         <canvas
           ref={lienzo}
           width={ancho}
           height={alto}
           hidden={sinImagen}
           role="img"
-          aria-label={`Vista previa de la imagen. ${imagen.estado === "lista" && imagen.recortada ? enPalabras({ frase: contenido.frase, label: contenido.label }) : enPalabras(contenido)}`}
+          aria-label={`Vista previa de la imagen. ${enPalabras(recortada ? { frase: contenido.frase, label: contenido.label } : contenido)}`}
         />
         {imagen.estado === "no_cabe" ? <p>La frase es demasiado larga para una imagen. Puedes copiar el texto.</p> : null}
         {imagen.estado === "fallo" ? <p>No se ha podido hacer la imagen. Puedes copiar el texto.</p> : null}
       </div>
-      <div className="tar-mandos">
-        <fieldset className="tar-formato">
-          <legend>Formato</legend>
-          <div>
-            {(Object.keys(FORMATOS) as Formato[]).map((f) => (
-              <label key={f}>
-                <input type="radio" name={grupo} value={f} checked={f === formato} onChange={() => setFormato(f)} />
-                {FORMATOS[f].nombre}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        {imagen.estado === "lista" && imagen.recortada ? <p>El texto es largo: la imagen lleva solo la frase y el veredicto.</p> : null}
-        {avisa ? (
-          <p className="tar-aviso" id={aviso}>
-            {AVISO_NOMBRE}
-          </p>
+      <div className="share-side">
+        <Choice name="Formato" options={OPCIONES} value={formato} onChange={setFormato} />
+        {recortada ? <p>El texto es largo: la imagen lleva solo la frase y el veredicto.</p> : null}
+        {avisa ? <p className="share-warn">{AVISO_NOMBRE}</p> : null}
+        {comparte ? (
+          <button type="button" className="main" disabled={!archivo} onClick={() => void compartir()}>
+            Compartir
+          </button>
         ) : null}
-        <div className="tar-acciones">
-          {comparte ? (
-            <button type="button" className="tar-boton tar-principal" disabled={!archivo} aria-describedby={avisa ? aviso : undefined} onClick={() => void compartir()}>
-              Compartir
-            </button>
-          ) : null}
-          <button type="button" className={`tar-boton ${comparte ? "" : "tar-principal"}`} disabled={!archivo} aria-describedby={avisa ? aviso : undefined} onClick={descargar}>
-            Descargar
-          </button>
-          <button type="button" className="tar-boton" aria-describedby={avisa ? aviso : undefined} onClick={() => void copiar()}>
-            Copiar texto con enlaces
-          </button>
-        </div>
+        <button type="button" className={comparte ? "btn" : "main"} disabled={!archivo} onClick={descargar}>
+          Descargar
+        </button>
+        <button type="button" className="btn" onClick={() => void copiar()}>
+          Copiar texto con enlaces
+        </button>
         <div ref={respuesta}>
-          <p className="tar-mensaje" role="status">
+          <p className="share-said" role="status">
             {mensaje}
           </p>
-          {aMano ? <textarea className="tar-texto" readOnly rows={5} value={texto} aria-label="Texto con enlaces" onFocus={(e) => e.currentTarget.select()} /> : null}
+          {aMano ? <textarea readOnly rows={5} value={texto} aria-label="Texto con enlaces" onFocus={(e) => e.currentTarget.select()} /> : null}
         </div>
-        <p className="tar-nota">La imagen se hace en este dispositivo. No sale de aquí hasta que tú la compartas.</p>
+        <p className="hint">La imagen se hace en este dispositivo. No sale de aquí hasta que tú la compartas.</p>
       </div>
     </div>
   );

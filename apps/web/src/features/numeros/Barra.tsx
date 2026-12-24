@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { LABEL_TEXT, type Guess } from "@fcl/shared";
-import { LABEL_ICON } from "../../components/model";
-import { MINIMO, VEREDICTOS, cifra, type Cuenta } from "./calculo";
+import { GUESSES, LABEL_ICON } from "../../components/model";
+import { MINIMO, cifra, type Cuenta } from "./calculo";
 
 interface Props {
   /** What the bar is about, for screen readers. */
@@ -32,7 +32,7 @@ export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Pro
     return () => observer.disconnect();
   }, []);
 
-  const present = VEREDICTOS.filter((v) => cuenta[v]);
+  const present = GUESSES.filter((v) => cuenta[v]);
   const fits = (v: Guess) => (width * cuenta[v]) / cuenta.total >= (grande ? CABE.grande : CABE.fila);
   const outside = present.filter((v) => !fits(v));
   const figure = (v: Guess) => (grande && cuenta.total >= MINIMO ? `${cuenta[v]} (${cifra(cuenta, v)})` : cifra(cuenta, v));
@@ -42,7 +42,7 @@ export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Pro
     <button
       key={v}
       type="button"
-      className={`${className} num-${v}`}
+      className={`${className} ${v}`}
       style={style}
       aria-label={spoken(v)}
       title={`${LABEL_TEXT[v]}: ${cuenta[v]} de ${cuenta.total}`}

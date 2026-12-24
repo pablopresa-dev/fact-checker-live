@@ -1,13 +1,13 @@
 import { LABEL_TEXT, type Claim, type Label } from "@fcl/shared";
 import { safeUrl } from "../../components/report-text";
+import { APP_NAME } from "../../name";
 
 /**
- * Si la imagen lleva el dato, que sale del texto de los resultados de la búsqueda. Las condiciones de Google limitan a
- * quién se enseña ese texto: con `false`, la imagen se queda con la frase, el veredicto y el nombre de la fuente.
+ * Si lo que se comparte, imagen o texto, lleva el dato, que sale del texto de los resultados de la búsqueda. Las condiciones de Google limitan a
+ * quién se enseña ese texto: con `false`, solo salen la frase, el veredicto y la fuente.
  */
 export const DATO_EN_LA_IMAGEN = true;
 
-export const NOMBRE = "De hecho";
 export const PIE = "Comprobado automáticamente. Mira las fuentes.";
 export const AVISO_NOMBRE = "Nombra a alguien: comprueba que quieres compartirlo.";
 
@@ -66,16 +66,16 @@ export function contenidoDe(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): Con
 
 /** Lo mismo que la imagen, para quien no la ve. */
 export function enPalabras(c: Contenido): string {
-  return [c.frase, `${NOMBRE}: ${enMinuscula(c.label)}`, c.dato, c.fuente, PIE].filter(Boolean).join("\n");
+  return [c.frase, `${APP_NAME}: ${enMinuscula(c.label)}`, c.dato, c.fuente, PIE].filter(Boolean).join("\n");
 }
 
-export function textoConEnlaces(c: Claim): string | undefined {
+export function textoConEnlaces(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): string | undefined {
   if (porQueNo(c)) return undefined;
-  const dato = limpia(c.summary ?? "");
+  const dato = conDato ? limpia(c.summary ?? "") : "";
   const fuentes = fuentesDe(c);
   return [
     limpia(c.claim),
-    `${NOMBRE}: ${enMinuscula(c.label!)}`,
+    `${APP_NAME}: ${enMinuscula(c.label!)}`,
     ...(dato ? [dato] : []),
     "",
     fuentes.length > 1 ? "Fuentes:" : "Fuente:",

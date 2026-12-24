@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { LABEL_TEXT, type Claim } from "@fcl/shared";
+import type { Personas } from "../features/numeros/QuienLoDijo";
+import type { Guardado } from "../features/numeros/useGuardado";
+import type { Pronostico } from "../features/pronostico/usePronosticos";
 import { Banner } from "./Banner";
 import { BriefButton } from "./Brief";
 import { Compact } from "./Compact";
@@ -9,6 +12,7 @@ import { Logo } from "./Logo";
 import { MODES, factOf, isUseful, labelOf, plural, type Place } from "./model";
 import { Settings, SettingsMenu, type SettingsProps } from "./Settings";
 import { Hearing, Level, Voices } from "./Status";
+import { useBackStep } from "./useBackStep";
 import type { FactCheck } from "./useFactCheck";
 import { floatingSupported, useFloatingWindow } from "./useFloatingWindow";
 import type { Listening } from "./useListening";
@@ -19,6 +23,9 @@ interface Props {
   listening: Listening;
   place: Place;
   settings: SettingsProps;
+  personas: Personas;
+  guardado: Guardado;
+  pronostico: Pronostico;
   /** Notices and connection problems, common to every screen. */
   alerts: ReactNode;
   debug: ReactNode;
@@ -43,7 +50,7 @@ function useNewest(fc: FactCheck): Claim | undefined {
   return done.sort((a, b) => known.get(b.id)!.turn - known.get(a.id)!.turn)[0];
 }
 
-export function Session({ fc, listening, place, settings, alerts, debug, onEnd }: Props) {
+export function Session({ fc, listening, place, settings, personas, guardado, pronostico, alerts, debug, onEnd }: Props) {
   const [history, setHistory] = useState(false);
   const [view, setView] = useState<HistoryView>("columnas");
   const [compact, setCompact] = useState(false);
@@ -71,7 +78,11 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = lead?.id;
-    if (before === lead?.id) return;
+    if (before === lead?.id) {
+      // The same card with something new: what had the focus may be gone, but not the card.
+      if (held && document.activeElement === document.body) big.current?.focus({ preventScroll: true });
+      return;
+    }
     if (moved.current) {
       moved.current = false;
       big.current?.focus({ preventScroll: true });
@@ -80,7 +91,8 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
       // A verdict arrived while somebody was on the card: the focus stays with their card, now in the list.
       (document.getElementById(`short-${before}`) ?? big.current)?.focus({ preventScroll: true });
     }
-  }, [lead?.id, held]);
+  }, [lead?.id, lead?.status, held]);
+  useBackStep(true, onEnd);
 
   const toggle = () => (paused ? void listening.listen(place) : listening.pause());
   const reshare = () => void listening.reshare();
@@ -102,6 +114,16 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
     back.current = undefined;
   }, [history]);
 
+  const problems = (
+    <>
+      {alerts}
+      {listening.failure ? (
+        <Banner level="error" role="alert">
+          {listening.failure}
+        </Banner>
+      ) : null}
+    </>
+  );
   const busy = lost || fc.server !== "open" || fc.asking;
   const ask = () => {
     if (busy) return;
@@ -121,7 +143,7 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
       )}
 
       {history ? (
-        <History fc={fc} listening={listening} claims={useful} place={place} view={view} onView={setView} onClose={() => setHistory(false)} />
+        <History fc={fc} listening={listening} claims={useful} place={place} personas={personas} guardado={guardado} view={view} onView={setView} onClose={() => setHistory(false)} />
       ) : null}
 
       <div className="page session" hidden={history}>
@@ -141,15 +163,10 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
         </header>
 
         <div className="alerts">
-          {alerts}
+          {problems}
           {listening.shareLost && !compact ? (
             <Banner role="alert" action={{ label: "Volver a compartir", run: reshare }}>
               <strong>Ya no se comparte la llamada.</strong> {paused ? "" : "Sigo oyéndote a ti. "}Lo ya comprobado no se pierde.
-            </Banner>
-          ) : null}
-          {listening.failure ? (
-            <Banner level="error" role="alert">
-              {listening.failure}
             </Banner>
           ) : null}
         </div>
@@ -181,6 +198,7 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
                     key={`${lead.id}:${lead.status}`}
                     claim={lead}
                     all={fc.all}
+                    pronostico={pronostico}
                     canCheck={fc.canCheck(lead)}
                     onCheck={() => {
                       big.current?.focus({ preventScroll: true });
@@ -272,6 +290,7 @@ export function Session({ fc, listening, place, settings, alerts, debug, onEnd }
               fc={fc}
               listening={listening}
               place={place}
+              alerts={problems}
               onToggle={paused && !listening.sharing() ? () => window.focus() : toggle}
               shareAgain={{ label: "Ir a la página para compartir", run: () => window.focus() }}
             />,

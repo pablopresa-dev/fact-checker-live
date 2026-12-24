@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { LABEL_TEXT, TOPIC_TEXT, type Guess, type Label } from "@fcl/shared";
-import { LABEL_ICON, plural, type Place } from "../../components/model";
+import { Logo } from "../../components/Logo";
+import { GUESSES, LABEL_ICON, plural, type Place } from "../../components/model";
+import { useBackStep } from "../../components/useBackStep";
 import { almacenLocal, ponerSiempre, type Almacen } from "./almacen";
 import { Barra } from "./Barra";
 import {
-  LUGAR_TEXTO, MINIMO, VEREDICTOS, agrupar, cifra, conclusion, contar, filtrar, frasesDe, frasesTexto, nombreDia, nombreSesion, observaciones,
+  LUGAR_TEXTO, MINIMO, agrupar, cifra, conclusion, contar, filtrar, frasesDe, frasesTexto, nombreDia, nombreSesion, observaciones,
   pronosticos, type Cuenta, type Filtro, type Frase, type Por,
 } from "./calculo";
 import type { SavedSession } from "./datos";
 import { sesionesDeEjemplo } from "./ejemplo";
 import { aCsv, aJson, nombreArchivo } from "./exportar";
 import { useSiempre } from "./useGuardado";
-import "./numeros.css";
 
 interface Props {
   onBack: () => void;
-  /** Only the sample page passes another one. */
+  /** Only the preview passes another one. */
   almacen?: Almacen;
 }
 
@@ -50,7 +51,7 @@ function Opciones<T>({ nombre, opciones, valor, onValor }: { nombre: string; opc
   return (
     <div className="num-campo">
       <span id={id}>{nombre}</span>
-      <div className="num-opciones" role="group" aria-labelledby={id}>
+      <div className="choice wrap" role="group" aria-labelledby={id}>
         {opciones.map(([v, text]) => (
           <button key={text} type="button" aria-pressed={v === valor} onClick={() => onValor(v)}>
             {text}
@@ -64,12 +65,12 @@ function Opciones<T>({ nombre, opciones, valor, onValor }: { nombre: string; opc
 /** The same figures for whoever cannot see the bars. */
 function Tabla({ titulo, primera, filas }: { titulo: string; primera: string; filas: { nombre: string; cuenta: Cuenta }[] }) {
   return (
-    <div className="num-sr">
+    <div className="sr-only">
       <table>
         <caption>{titulo}</caption>
         <thead>
           <tr>
-            {[primera, "Frases", ...VEREDICTOS.map((v) => LABEL_TEXT[v]), LABEL_TEXT.sin_datos].map((h) => (
+            {[primera, "Frases", ...GUESSES.map((v) => LABEL_TEXT[v]), LABEL_TEXT.sin_datos].map((h) => (
               <th key={h} scope="col">
                 {h}
               </th>
@@ -81,7 +82,7 @@ function Tabla({ titulo, primera, filas }: { titulo: string; primera: string; fi
             <tr key={i}>
               <th scope="row">{nombre}</th>
               <td>{cuenta.total}</td>
-              {VEREDICTOS.map((v) => (
+              {GUESSES.map((v) => (
                 <td key={v}>{cuenta.total >= MINIMO ? `${cuenta[v]} (${cifra(cuenta, v)})` : cuenta[v]}</td>
               ))}
               <td>{cuenta.sin_datos}</td>
@@ -99,7 +100,7 @@ function Veredicto({ label, frases, now }: { label: Label; frases: Frase[]; now:
   const [all, setAll] = useState(false);
   const shown = all ? frases : frases.slice(0, PRIMERAS);
   return (
-    <section className={`num-grupo num-${label}`}>
+    <section className={`num-grupo ${label}`}>
       <h4>
         <i aria-hidden="true">{LABEL_ICON[label]}</i> {LABEL_TEXT[label]} <span>{frases.length}</span>
       </h4>
@@ -112,7 +113,7 @@ function Veredicto({ label, frases, now }: { label: Label; frases: Frase[]; now:
         ))}
       </ul>
       {shown.length < frases.length ? (
-        <button type="button" className="num-boton" onClick={() => setAll(true)}>
+        <button type="button" className="btn" onClick={() => setAll(true)}>
           Ver {plural(frases.length - shown.length, "frase", "frases")} más
         </button>
       ) : null}
@@ -132,7 +133,7 @@ interface DetalleProps {
 }
 
 function Detalle({ id, nombre, frases, veredicto, now, onTodas, onCerrar, children }: DetalleProps) {
-  const labels: Label[] = veredicto ? [veredicto] : [...VEREDICTOS, "sin_datos"];
+  const labels: Label[] = veredicto ? [veredicto] : [...GUESSES, "sin_datos"];
   return (
     <div id={id} className="num-detalle" role="region" aria-label={`Frases de ${nombre}`}>
       <div className="num-veredictos">
@@ -141,13 +142,13 @@ function Detalle({ id, nombre, frases, veredicto, now, onTodas, onCerrar, childr
           return own.length ? <Veredicto key={label} label={label} frases={own} now={now} /> : null;
         })}
       </div>
-      <div className="num-botones">
+      <div className="row">
         {veredicto && frases.some((f) => f.frase.label !== veredicto) ? (
-          <button type="button" className="num-boton" onClick={onTodas}>
+          <button type="button" className="btn" onClick={onTodas}>
             Ver todos los veredictos
           </button>
         ) : null}
-        <button type="button" className="num-boton" onClick={onCerrar}>
+        <button type="button" className="btn" onClick={onCerrar}>
           Cerrar
         </button>
         {children}
@@ -161,7 +162,7 @@ function Borrar({ boton, pregunta, onBorrar }: { boton: string; pregunta: string
   const [asking, setAsking] = useState(false);
   if (!asking) {
     return (
-      <button type="button" className="num-boton num-peligro" onClick={() => setAsking(true)}>
+      <button type="button" className="btn num-peligro" onClick={() => setAsking(true)}>
         {boton}
       </button>
     );
@@ -169,11 +170,11 @@ function Borrar({ boton, pregunta, onBorrar }: { boton: string; pregunta: string
   return (
     <div className="num-confirma" role="group" aria-label={pregunta}>
       <p role="alert">{pregunta}</p>
-      <div className="num-botones">
-        <button type="button" className="num-boton num-peligro" onClick={onBorrar}>
+      <div className="row">
+        <button type="button" className="btn num-peligro" onClick={onBorrar}>
           Sí, borrar
         </button>
-        <button type="button" className="num-boton" autoFocus onClick={() => setAsking(false)}>
+        <button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>
           Cancelar
         </button>
       </div>
@@ -200,6 +201,7 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
   const [now, setNow] = useState(Date.now);
   const siempre = useSiempre();
   const title = useRef<HTMLHeadingElement>(null);
+  useBackStep(true, onBack);
 
   const leer = useCallback(async () => {
     try {
@@ -211,7 +213,8 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
   }, [almacen]);
 
   useEffect(() => {
-    title.current?.focus();
+    window.scrollTo(0, 0);
+    title.current?.focus({ preventScroll: true });
     void leer();
   }, [leer]);
 
@@ -262,22 +265,27 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
   const nombrePor = POR.find(([key]) => key === por)![1];
 
   return (
-    <main className="num">
-      <header className="num-cab">
-        <h1 ref={title} tabIndex={-1}>
-          En números
+    <main className="page num">
+      <header className="top">
+        <h1>
+          <Logo />
         </h1>
-        <button type="button" className="num-quieto" onClick={onBack}>
-          Volver
-        </button>
+        <div className="top-right">
+          <button type="button" className="quiet" onClick={onBack}>
+            Volver
+          </button>
+        </div>
       </header>
+      <h2 className="num-titulo" ref={title} tabIndex={-1}>
+        En números
+      </h2>
 
       {ejemplo ? (
         <div className="num-ejemplo">
           <p>
             <strong>Ejemplo.</strong> Conversaciones inventadas: no son tuyas ni se guardan.
           </p>
-          <button type="button" className="num-boton" onClick={() => cambiar(undefined)}>
+          <button type="button" className="btn" onClick={() => cambiar(undefined)}>
             Salir del ejemplo
           </button>
         </div>
@@ -291,13 +299,13 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
 
       {!ejemplo && datos.estado === "error" ? (
         <section className="num-vacio">
-          <h2>No se puede leer lo guardado</h2>
+          <h3>No se puede leer lo guardado</h3>
           <p>Este navegador no deja guardar ni leer datos aquí. Suele pasar en ventanas privadas.</p>
-          <div className="num-botones">
-            <button type="button" className="num-fuerte" onClick={() => void leer()}>
+          <div className="row">
+            <button type="button" className="main" onClick={() => void leer()}>
               Reintentar
             </button>
-            <button type="button" className="num-boton" onClick={() => cambiar(sesionesDeEjemplo(Date.now()))}>
+            <button type="button" className="btn" onClick={() => cambiar(sesionesDeEjemplo(Date.now()))}>
               Ver un ejemplo
             </button>
           </div>
@@ -306,12 +314,12 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
 
       {listo && vacio ? (
         <section className="num-vacio">
-          <h2>Aquí verás cuántas frases eran verdaderas, debatibles o falsas</h2>
+          <h3>Aquí verás cuántas frases eran verdaderas, debatibles o falsas</h3>
           <p>
             Por tema, conversación, día, persona y lugar. Para empezar, termina una conversación con algún dato comprobado y pulsa
             «Guardar» en el resumen.
           </p>
-          <button type="button" className="num-fuerte" onClick={() => cambiar(sesionesDeEjemplo(Date.now()))}>
+          <button type="button" className="main" onClick={() => cambiar(sesionesDeEjemplo(Date.now()))}>
             Ver un ejemplo
           </button>
         </section>
@@ -337,7 +345,7 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
           {frases.length ? (
             <button
               type="button"
-              className="num-boton num-todas"
+              className="btn num-todas"
               aria-expanded={!!abiertoTotal && !abiertoTotal.veredicto}
               onClick={() => abrir({})}
             >
@@ -402,8 +410,8 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
           {grupos.length ? (
             <>
               <ul className="num-leyenda" aria-label="Colores de las barras">
-                {VEREDICTOS.map((v) => (
-                  <li key={v} className={`num-${v}`}>
+                {GUESSES.map((v) => (
+                  <li key={v} className={v}>
                     <i aria-hidden="true">{LABEL_ICON[v]}</i> {LABEL_TEXT[v]}
                   </li>
                 ))}
@@ -473,7 +481,7 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
               />
             </>
           ) : (
-            <button type="button" className="num-boton" onClick={() => setFiltro({ dias: null, lugar: null })}>
+            <button type="button" className="btn" onClick={() => setFiltro({ dias: null, lugar: null })}>
               Quitar los filtros
             </button>
           )}
@@ -482,7 +490,7 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
 
       {!ejemplo && datos.estado === "listo" && (!vacio || ilegibles || siempre) ? (
         <section className="num-gestion" aria-labelledby="num-gestion">
-          <h2 id="num-gestion">Lo guardado</h2>
+          <h3 id="num-gestion">Lo guardado</h3>
           <p>
             Está solo en este dispositivo: fecha, lugar y afirmaciones con su veredicto y, si los hay, título, temas, nombres y pronósticos.
           </p>
@@ -492,7 +500,7 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
               aquí. «Borrar todo» también {ilegibles === 1 ? "la" : "las"} quita.
             </p>
           ) : null}
-          <label className="num-casilla">
+          <label className="pick">
             <input
               type="checkbox"
               checked={siempre}
@@ -503,13 +511,13 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
             />
             Guardar siempre las conversaciones nuevas
           </label>
-          <div className="num-botones">
+          <div className="row">
             {vacio ? null : (
               <>
-                <button type="button" className="num-boton" onClick={() => exportar("csv")}>
+                <button type="button" className="btn" onClick={() => exportar("csv")}>
                   Descargar CSV
                 </button>
-                <button type="button" className="num-boton" onClick={() => exportar("json")}>
+                <button type="button" className="btn" onClick={() => exportar("json")}>
                   Descargar JSON
                 </button>
               </>

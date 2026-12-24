@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Claim } from "@fcl/shared";
 import { Banner } from "./Banner";
+import { Copy } from "./Copy";
 import { plural, type Place } from "./model";
 import { DEFAULT_TITLE, claimWarnings, personalData, renderReport, reportName, splitClaims, statusText, type ReportFormat, type Span } from "./report-text";
 
@@ -29,7 +30,6 @@ export function Report({ claims, span, place }: Props) {
   const [format, setFormat] = useState<ReportFormat>("html");
   /** Only what the person changed: by default, what has a verdict goes in and the rest does not. */
   const [changes, setChanges] = useState<Record<string, boolean>>({});
-  const [copied, setCopied] = useState<"yes" | "failed">();
   const frame = useRef<HTMLIFrameElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -45,7 +45,6 @@ export function Report({ claims, span, place }: Props) {
     () => renderReport(format, frozen.claims, { title, notes, picked, voices, heard, date, span: frozen.span }),
     [format, frozen, title, notes, picked, voices, heard, date],
   );
-  useEffect(() => setCopied(undefined), [output]);
 
   const stale = claims.length !== frozen.claims.length || claims.some((c, i) => c !== frozen.claims[i]);
   const warnings = useMemo(
@@ -62,14 +61,6 @@ export function Report({ claims, span, place }: Props) {
     a.download = `${reportName(date)}.${format}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  };
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(output);
-      setCopied("yes");
-    } catch {
-      setCopied("failed");
-    }
   };
 
   const group = (list: Claim[]) => (
@@ -174,18 +165,14 @@ export function Report({ claims, span, place }: Props) {
             Imprimir o guardar en PDF
           </button>
         ) : (
-          <button type="button" className="main" onClick={() => void copy()}>
+          <Copy text={output} done="Informe copiado." className="main">
             Copiar
-          </button>
+          </Copy>
         )}
         <button type="button" className="btn" onClick={download}>
           Descargar (.{format})
         </button>
       </div>
-      <p className="hint" role="status">
-        {copied === "yes" ? <strong>Informe copiado. </strong> : null}
-        {copied === "failed" ? <strong>El navegador no deja copiar: selecciona la vista previa y cópiala tú. </strong> : null}
-      </p>
       <p className="hint">Usar los resultados de Google fuera de esta aplicación tiene sus propias condiciones.</p>
     </section>
   );

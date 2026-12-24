@@ -144,6 +144,10 @@ export function checkText(text: string, update: (state: Progress) => void, conne
       }
       case "notice":
         if (msg.level === "error") return fail("El servidor no ha podido analizar el texto. Vuelve a intentarlo.");
+        // Today's limit: nothing else is going to be checked.
+        if (/límite de hoy/i.test(msg.text)) return fail(msg.text);
+        // It comes with the end of the connection, and here nobody waits to try again.
+        if (/límite de esta red/i.test(msg.text)) return fail("Esta red ha alcanzado su límite. Prueba de nuevo más tarde.");
         if (msg.level === "warn" && /detector/i.test(msg.text)) {
           return fail(/límite/i.test(msg.text) ? "Se ha alcanzado el límite de peticiones. Espera unos segundos y vuelve a intentarlo." : silent);
         }

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Banner } from "./Banner";
 import { Logo } from "./Logo";
 import { factOf, labelOf, whoSaid, type Place } from "./model";
@@ -14,10 +15,12 @@ interface Props {
   onToggle: () => void;
   /** Sharing again is asked from the page, so the floating window sends people there. */
   shareAgain: { label: string; run: () => void };
+  /** What the page says on top, for the floating window, where nobody is looking at the page. */
+  alerts?: ReactNode;
 }
 
 /** A glance while looking at something else. The same view lives in the floating window and in the page. */
-export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
+export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: Props) {
   // "Sin datos" only deserves the glance when somebody asked for it.
   const [latest, ...older] = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos" || c.second);
   const paused = listening.status === "paused";
@@ -30,11 +33,14 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
         <Status fc={fc} listening={listening} voices={place === "llamada"} />
         {place === "llamada" ? <Voices listening={listening} /> : null}
       </div>
-      {listening.shareLost ? (
-        <Banner role="alert" action={shareAgain}>
-          Ya no se comparte la llamada.
-        </Banner>
-      ) : null}
+      <div className="alerts">
+        {alerts}
+        {listening.shareLost ? (
+          <Banner role="alert" action={shareAgain}>
+            Ya no se comparte la llamada.
+          </Banner>
+        ) : null}
+      </div>
 
       <div className="compact-body">
         <section aria-label="Último veredicto" aria-live="polite" aria-atomic="true">

@@ -1,5 +1,10 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { LABEL_TEXT, type Claim, type VerdictFrom } from "@fcl/shared";
+import { Acierto, Pronostico } from "../features/pronostico/Pronostico";
+import type { Pronostico as Pronosticos } from "../features/pronostico/usePronosticos";
+import { BotonCompartir } from "../features/tarjeta/Compartir";
+import { porQueNo } from "../features/tarjeta/contenido";
+import { Copy } from "./Copy";
 import { Joining, Logo } from "./Logo";
 import { GAP_TEXT, UNCONFIRMED_TEXT, deepText, factOf, labelOf, pendingText, rectifiedText, whoSaid } from "./model";
 import { SearchSuggestions, SourcesList, kindsOf } from "./Sources";
@@ -62,24 +67,12 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 
 /** A question to ask at the table. */
 export function Question({ text }: { text: string }) {
-  const [copied, setCopied] = useState<"yes" | "failed">();
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied("yes");
-    } catch {
-      setCopied("failed");
-    }
-  };
   return (
     <Block title="Para aclararlo">
       <p>{text}</p>
-      <div className="question">
-        <button type="button" className="btn" onClick={() => void copy()} aria-label={`Copiar la pregunta: ${text}`}>
-          Copiar
-        </button>
-        <span role="status">{copied === "yes" ? "Copiada" : copied === "failed" ? "El navegador no deja copiar: selecciónala tú." : ""}</span>
-      </div>
+      <Copy text={text} done="Copiada" label={`Copiar la pregunta: ${text}`}>
+        Copiar
+      </Copy>
     </Block>
   );
 }
@@ -103,12 +96,13 @@ function Related({ claim: c }: { claim: Claim }) {
   );
 }
 
-/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. */
+/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. «Compartir» goes next to it. */
 function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "canDeepen" | "onDeepen">) {
   const box = useRef<HTMLDivElement>(null);
   const { deep } = c;
   const again = deep?.status === "error" || deep?.status === "kept";
-  if (c.status !== "done" || (!deep && !canDeepen)) return null;
+  const shared = !porQueNo(c);
+  if (c.status !== "done" || (!deep && !canDeepen && !shared)) return null;
   return (
     <div className="deep" ref={box} tabIndex={-1}>
       <div role="status">
@@ -127,19 +121,24 @@ function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "can
           <p>Las fuentes no lo dejan del todo claro.</p>
         ) : null}
       </div>
-      {canDeepen ? (
-        <button
-          type="button"
-          className="btn"
-          title="Lee páginas completas. Puede tardar hasta 40 segundos."
-          onClick={() => {
-            // The button is about to go: the focus waits for the result here.
-            box.current?.focus({ preventScroll: true });
-            onDeepen();
-          }}
-        >
-          {again ? "Profundizar otra vez" : "Profundizar"}
-        </button>
+      {canDeepen || shared ? (
+        <div className="row">
+          {canDeepen ? (
+            <button
+              type="button"
+              className="btn"
+              title="Lee páginas completas. Puede tardar hasta 40 segundos."
+              onClick={() => {
+                // The button is about to go: the focus waits for the result here.
+                box.current?.focus({ preventScroll: true });
+                onDeepen();
+              }}
+            >
+              {again ? "Profundizar otra vez" : "Profundizar"}
+            </button>
+          ) : null}
+          <BotonCompartir claim={c} />
+        </div>
       ) : null}
     </div>
   );
@@ -208,15 +207,11 @@ const CheckButton = ({ claim: c, canCheck, onCheck }: Pick<ClaimProps, "claim" |
 const SHORT = 240;
 
 /** The one to read from across the table. */
-export function Lead({ onDismiss, ...props }: ClaimProps & { onDismiss: () => void }) {
-  const { claim: c, all } = props;
+export function Lead({ onDismiss, pronostico, ...props }: ClaimProps & { onDismiss: () => void; pronostico: Pronosticos }) {
+  const { claim: c } = props;
   const who = whoSaid(c);
-  const done = c.status === "done";
-  const long = (c.explanation?.length ?? 0) > SHORT;
-  const left = c.sources.length > 0 || c.searchSuggestions || c.question || c.related?.length;
-  const right = c.consensus || c.completing || c.unconfirmed || c.deep || props.canDeepen;
   return (
-    <article className={toneOf(c)}>
+    <article>
       <div className="who-line">
         <p className="who">
           {who ? `${who}, ` : null}
@@ -226,6 +221,20 @@ export function Lead({ onDismiss, ...props }: ClaimProps & { onDismiss: () => vo
           Quitar
         </button>
       </div>
+      <Fact {...props} pronostico={pronostico} />
+    </article>
+  );
+}
+
+/** What was said and what it is, whole. `pronostico`: ask for a guess while it is being checked. */
+export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Pronosticos }) {
+  const { claim: c, all } = props;
+  const done = c.status === "done";
+  const long = (c.explanation?.length ?? 0) > SHORT;
+  const left = c.sources.length > 0 || c.searchSuggestions || c.question || c.related?.length;
+  const right = c.consensus || c.completing || c.unconfirmed || c.deep || props.canDeepen || !porQueNo(c);
+  return (
+    <div className={toneOf(c)}>
       <Cite claim={c} as="h2" />
       <Rectified claim={c} all={all} />
       {c.status === "checking" ? (
@@ -234,6 +243,7 @@ export function Lead({ onDismiss, ...props }: ClaimProps & { onDismiss: () => vo
             <Joining />
             Comprobando…
           </p>
+          {pronostico ? <Pronostico claim={c} pronostico={pronostico} /> : null}
         </div>
       ) : !done ? (
         <div className="sheet">
@@ -249,6 +259,7 @@ export function Lead({ onDismiss, ...props }: ClaimProps & { onDismiss: () => vo
       ) : (
         <div className="sheet arrive">
           <Verdict claim={c} />
+          {pronostico ? <Acierto claim={c} pronostico={pronostico} /> : null}
           <p className="why">{factOf(c)}</p>
           {c.explanation && !long ? <p className="explains">{c.explanation}</p> : null}
           {c.second ? (
@@ -293,7 +304,7 @@ export function Lead({ onDismiss, ...props }: ClaimProps & { onDismiss: () => vo
           </details>
         </div>
       )}
-    </article>
+    </div>
   );
 }
 
@@ -339,10 +350,12 @@ export function EntrySources({ claim: c }: { claim: Claim }) {
 interface EntryMoreProps extends ClaimProps {
   open: boolean;
   onOpen: (open: boolean) => void;
+  /** At the start of the details. */
+  children?: ReactNode;
 }
 
 /** The rest, and what can still be done about it. */
-export function EntryMore({ open, onOpen, ...props }: EntryMoreProps) {
+export function EntryMore({ open, onOpen, children, ...props }: EntryMoreProps) {
   const { claim: c } = props;
   return (
     <>
@@ -350,6 +363,7 @@ export function EntryMore({ open, onOpen, ...props }: EntryMoreProps) {
       <details className="details" open={open} onToggle={(e) => onOpen(e.currentTarget.open)}>
         <summary>Más detalles</summary>
         <div className="details-in">
+          {children}
           {c.consensus ? (
             <Block title="Qué dicen">
               <p>{c.consensus}</p>

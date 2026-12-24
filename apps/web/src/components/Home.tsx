@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Banner } from "./Banner";
 import { Cover } from "./Cover";
+import type { PublicConfig } from "@fcl/shared";
+import { ComprobarTexto } from "../features/texto/ComprobarTexto";
 import { Dialog } from "./Dialog";
 import type { Place } from "./model";
+import { ListenNotice } from "./Notice";
 import { SettingsMenu } from "./Settings";
 
 const PLACES: Record<Place, { name: string; text: string }> = {
@@ -27,6 +30,9 @@ interface Props {
   onFocused: () => void;
   onStart: () => void;
   onCancel: () => void;
+  verifier?: PublicConfig["verifier"];
+  /** Opens «En números». */
+  onNumbers: () => void;
   /** Settings shared by both places. */
   children: ReactNode;
 }
@@ -79,11 +85,19 @@ export function Home(props: Props) {
           type="button"
           className="main"
           disabled={disabled && !starting && !unsupported}
+          aria-describedby="listen-notice"
           // The second press of a double click must not cancel what the first one started.
           onClick={(e) => (starting ? e.detail < 2 && props.onCancel() : press())}
         >
           {starting ? "Cancelar" : unsupported ? "Usar «En persona»" : "Empezar a escuchar"}
         </button>
+        <ListenNotice id="listen-notice" verifier={props.verifier} />
+        <div className="foot-links">
+          <ComprobarTexto />
+          <button type="button" className="quiet" id="to-numbers" onClick={props.onNumbers}>
+            En números
+          </button>
+        </div>
       </footer>
       {steps ? (
         <Dialog title="Antes de empezar" className="wide" onClose={() => setSteps(false)}>
@@ -100,7 +114,7 @@ export function Home(props: Props) {
                   <strong>Activa el audio al compartir</strong> Está en la misma ventana en la que eliges.
                 </li>
                 <li id="remind">
-                  <strong>Avisa a los participantes</strong> de que vas a transcribir la conversación y de que el audio se envía a Google.
+                  <strong>Pide permiso a los participantes</strong> Vas a transcribir la conversación y el audio se envía a Google.
                 </li>
               </ol>
               <p className="hint">Hay un complemento opcional para Chrome y Edge que te avisa al entrar en una reunión.</p>

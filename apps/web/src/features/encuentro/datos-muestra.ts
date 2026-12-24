@@ -1,6 +1,6 @@
 import type { Claim, CommonGround, Label, Source, Speaker } from "@fcl/shared";
 
-/** The three examples of the approved mock-up. Example data for the sample page only: nothing here reaches the app. */
+/** The three examples of the approved mock-up. For the preview and the tests: nothing here reaches the app. */
 
 export type Lugar = "persona" | "llamada";
 

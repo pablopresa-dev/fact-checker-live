@@ -1,4 +1,5 @@
 import type { Claim, ClientMsg, CommonGround, ServerMsg, Topic, WrapUpWant } from "@fcl/shared";
+import { cuentan } from "../numeros/datos";
 
 /** What the browser knows about the close of the conversation. Pure: the hook and the tests share it. Only in memory. */
 
@@ -16,12 +17,12 @@ export interface EstadoCierre {
 
 export const VACIO: EstadoCierre = { pedidos: [] };
 
-export const CORTADO = "Se cortó la conexión antes de terminar. Las afirmaciones comprobadas siguen aquí, pero el servidor ya no las tiene.";
+export const CORTADO = "Se cortó la conexión antes de terminar. Vuelve a intentarlo.";
 const SIN_RESPUESTA = "No se ha podido completar. Vuelve a intentarlo.";
 
 /** Checked, with data for or against, and not taken back by whoever said it. The server counts the same ones. */
 export const conDatos = (claims: Claim[]) =>
-  claims.filter((c) => c.status === "done" && c.label && c.label !== "sin_datos" && !c.correctedBy);
+  cuentan(claims).filter((c) => c.label && c.label !== "sin_datos");
 
 export const MINIMO = 2;
 
@@ -47,10 +48,11 @@ function esDeAqui(ground: CommonGround, claims: Claim[]): boolean {
 }
 
 export function recibir(e: EstadoCierre, msg: Reply, claims: Claim[]): EstadoCierre {
+  // After a cut the server may have forgotten the first ones: their topics stay.
   const [pedido, ...pedidos] = e.pedidos;
   // Nobody is waiting: it belongs to a conversation that is over.
   if (!pedido || msg.status === "running") return e;
-  const estado: EstadoCierre = { ...e, pedidos, ...(msg.topics && { temas: msg.topics }) };
+  const estado: EstadoCierre = { ...e, pedidos, ...(msg.topics && { temas: { ...e.temas, ...msg.topics } }) };
   if (!pedido.want.includes("ground")) return estado;
   if (msg.ground && esDeAqui(msg.ground, claims)) return { ...estado, ground: msg.ground, firma: pedido.firma, error: undefined };
   return { ...estado, error: msg.note ?? SIN_RESPUESTA };

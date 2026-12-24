@@ -1,28 +1,31 @@
 import type { Label } from "@fcl/shared";
 
-type Action = "start" | "pause" | "ask";
 type Pulse = [hz: number, delay: number, duration: number, gain: number];
 
 // Short, rounded notification transients. Times are in seconds.
-const cues: Record<Label | Action, Pulse[]> = {
+const cues: Record<Label, Pulse[]> = {
   contradicho: [[390, 0, .16, .085], [285, .115, .19, .075]],
   en_parte: [[330, 0, .19, .057], [440, .09, .2, .05]],
   respaldado: [[392, 0, .19, .053], [494, .045, .18, .045], [587, .09, .2, .04]],
   sin_datos: [[310, 0, .13, .032]],
-  start: [[410, 0, .074, .032]],
-  pause: [[265, 0, .08, .03]],
-  ask: [[510, 0, .064, .028]],
 };
 
 let context: AudioContext | undefined;
 let enabled: boolean | undefined;
+let micOpen = false;
 
+/** While the microphone is open nothing sounds: it would hear it in the middle of the conversation. */
+export function setMicOpen(open: boolean) {
+  micOpen = open;
+}
+
+/** Off until somebody turns it on. */
 export function isSoundEnabled() {
   if (enabled === undefined) {
     try {
-      enabled = localStorage.getItem("soundEnabled") !== "false";
+      enabled = localStorage.getItem("soundEnabled") === "true";
     } catch {
-      enabled = true;
+      enabled = false;
     }
   }
   return enabled;
@@ -64,17 +67,8 @@ function pulse(ctx: AudioContext, now: number, [hz, delay, duration, volume]: Pu
   oscillator.stop(start + duration);
 }
 
-function play(key: Label | Action) {
-  if (!isSoundEnabled() || context?.state !== "running") return;
-  const now = context.currentTime;
-  for (const spec of cues[key]) pulse(context, now, spec);
-}
-
 export function playVerdict(label: Label) {
-  play(label);
-}
-
-export async function playAction(action: Action) {
-  if (context?.state !== "running") await unlockAudio();
-  play(action);
+  if (micOpen || !isSoundEnabled() || context?.state !== "running") return;
+  const now = context.currentTime;
+  for (const spec of cues[label]) pulse(context, now, spec);
 }

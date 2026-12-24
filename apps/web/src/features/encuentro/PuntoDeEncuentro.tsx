@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LABEL_TEXT, type Claim, type CommonGround, type CommonGroundSide } from "@fcl/shared";
-import { factOf, labelOf, rectifiedText, whoSaid } from "../../components/model";
-import { safeUrl } from "../../components/report-text";
-import { SearchSuggestions } from "../../components/Sources";
+import { Copy } from "../../components/Copy";
+import { Joining } from "../../components/Logo";
+import { factOf, rectifiedText, whoSaid } from "../../components/model";
+import { SearchSuggestions, SourcesList } from "../../components/Sources";
+import { Cite, VerdictWord, toneOf } from "../../components/Verdict";
 import { MINIMO, conDatos, firmaDe } from "./estado";
 import { AVISO, conFiguras, deDonde, palabrasDe, sinDosLados, textoPlano } from "./texto";
-import "./encuentro.css";
 
 export interface EstadoEncuentro {
   buscando: boolean;
@@ -21,53 +22,9 @@ interface Props {
   estado: EstadoEncuentro;
   /** There is a connection to ask through. */
   conectado: boolean;
+  /** Its button is the main one of the screen. */
+  principal?: boolean;
   onBuscar: () => void;
-  /** Back to the conversation, offered when there is too little to work with. */
-  onVolver?: () => void;
-}
-
-function Copiar({ texto, children, hecho, clase }: { texto: string; children: ReactNode; hecho: string; clase: string }) {
-  const [copiado, setCopiado] = useState<"si" | "no">();
-  useEffect(() => setCopiado(undefined), [texto]);
-  const copiar = async () => {
-    try {
-      await navigator.clipboard.writeText(texto);
-      setCopiado("si");
-    } catch {
-      setCopiado("no");
-    }
-  };
-  return (
-    <span className="enc-copiar">
-      <button type="button" className={clase} onClick={() => void copiar()}>
-        {children}
-      </button>
-      <span role="status">{copiado === "si" ? hecho : copiado === "no" ? "El navegador no deja copiar. Selecciona el texto y cópialo tú." : ""}</span>
-    </span>
-  );
-}
-
-function Fuentes({ claim: c }: { claim: Claim }) {
-  const sources = [...c.sources, ...(c.second?.sources ?? [])];
-  if (!sources.length) return null;
-  return (
-    <ul className="enc-fuentes" aria-label="Fuentes">
-      {sources.map((s, i) => {
-        const url = safeUrl(s.url);
-        return (
-          <li key={`${s.url}-${i}`}>
-            {url ? (
-              <a href={url} target="_blank" rel="noreferrer noopener">
-                {s.title}
-              </a>
-            ) : (
-              s.title
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
 }
 
 /** The claims a point comes from. Google's suggestions go next to its results, untouched. */
@@ -76,18 +33,18 @@ function Afirmaciones({ ids, claims, de }: { ids: string[]; claims: Claim[]; de:
   const lista = deDonde(ids, claims);
   if (!lista.length) return null;
   return (
-    <details className="enc-origen" onToggle={(e) => setAbierto(e.currentTarget.open)}>
+    <details className="details" onToggle={(e) => setAbierto(e.currentTarget.open)}>
       <summary>
         {lista.length === 1 ? "Ver la afirmación" : `Ver las ${lista.length} afirmaciones`}
-        <span className="enc-oculto"> de: {de}</span>
+        <span className="sr-only"> de: {de}</span>
       </summary>
       {abierto ? (
-        <ul>
+        <ul className="ground-from">
           {lista.map((c) => (
-            <li key={c.id}>
-              {whoSaid(c) ? <p className="enc-quien">{whoSaid(c)}</p> : null}
-              <p className="enc-dicho">{c.claim}</p>
-              <p className={`enc-veredicto ${labelOf(c)}`}>{LABEL_TEXT[labelOf(c)]}</p>
+            <li key={c.id} className={toneOf(c)}>
+              {whoSaid(c) ? <p className="who">{whoSaid(c)}</p> : null}
+              <Cite claim={c} />
+              <VerdictWord claim={c} />
               {factOf(c) ? <p>{factOf(c)}</p> : null}
               {c.second ? (
                 <p>
@@ -95,7 +52,7 @@ function Afirmaciones({ ids, claims, de }: { ids: string[]; claims: Claim[]; de:
                 </p>
               ) : null}
               {c.correctedBy ? <p>{rectifiedText(c, claims)}</p> : null}
-              <Fuentes claim={c} />
+              <SourcesList sources={[...c.sources, ...(c.second?.sources ?? [])]} />
               {c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
             </li>
           ))}
@@ -134,7 +91,7 @@ function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] })
   return (
     <>
       {g.agreed.length ? (
-        <section className="enc-claro">
+        <section className="ground-clear">
           <h3>Lo que queda claro</h3>
           <ul>
             {g.agreed.map((a) => (
@@ -146,11 +103,11 @@ function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] })
           </ul>
         </section>
       ) : null}
-      <section className="enc-partes">
+      <section>
         <h3>En qué acertaba cada parte</h3>
-        {nota ? <p className="enc-suave">{nota}</p> : null}
+        {nota ? <p className="hint">{nota}</p> : null}
         {g.sides.length ? (
-          <ul className="enc-lados" data-lados={g.sides.length}>
+          <ul className="ground-sides" data-sides={g.sides.length}>
             {g.sides.map((s) => (
               <Lado key={s.name} side={s} claims={claims} />
             ))}
@@ -158,7 +115,7 @@ function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] })
         ) : null}
       </section>
       {g.open.length ? (
-        <section className="enc-abierto">
+        <section className="ground-open">
           <h3>Lo que no resuelven los datos</h3>
           <ul>
             {g.open.map((o) => (
@@ -167,19 +124,19 @@ function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] })
           </ul>
         </section>
       ) : null}
-      <section className="enc-pregunta">
+      <section className="ground-ask">
         <h3>Para seguir hablando</h3>
         <p>{g.question}</p>
-        <Copiar texto={g.question} hecho="Pregunta copiada." clase="enc-boton enc-claro-boton">
+        <Copy text={g.question} done="Pregunta copiada.">
           Copiar la pregunta
-        </Copiar>
+        </Copy>
       </section>
     </>
   );
 }
 
 /** What the checked facts let everybody share, for the summary of the conversation. */
-export function PuntoDeEncuentro({ claims, estado, conectado, onBuscar, onVolver }: Props) {
+export function PuntoDeEncuentro({ claims, estado, conectado, principal = true, onBuscar }: Props) {
   const { buscando, ground, firma, error } = estado;
   const cuerpo = useRef<HTMLDivElement>(null);
   const pedido = useRef(false);
@@ -200,76 +157,68 @@ export function PuntoDeEncuentro({ claims, estado, conectado, onBuscar, onVolver
     cuerpo.current?.querySelector<HTMLElement>("[data-foco]")?.focus({ preventScroll: true });
   }, [buscando]);
 
-  const boton = (texto: string, clase = "enc-boton") => (
+  const boton = (texto: string, clase = principal ? "main" : "btn") => (
     <button type="button" className={clase} onClick={buscar} disabled={!conectado}>
       {texto}
     </button>
   );
-  const sinRed = conectado ? null : <p className="enc-suave">Ahora no hay conexión con el servidor. Podrás buscarlo cuando vuelva.</p>;
+  const sinRed = conectado ? null : <p className="hint">Ahora no hay conexión con el servidor. Podrás buscarlo cuando vuelva.</p>;
 
   return (
-    <section className="enc" aria-labelledby="enc-titulo" aria-busy={buscando}>
-      <h2 id="enc-titulo">Punto de encuentro</h2>
+    <section className="ground" aria-labelledby="ground" aria-busy={buscando}>
+      <h2 id="ground">Punto de encuentro</h2>
       <div ref={cuerpo}>
         {buscando ? (
-          <div className="enc-buscando" role="status" tabIndex={-1} data-foco>
-            <span aria-hidden="true">
-              <i />
-              <i />
-            </span>
-            <p>Buscando en qué podéis coincidir…</p>
-          </div>
+          <p className="watching" role="status" tabIndex={-1} data-foco>
+            <Joining />
+            Buscando en qué podéis coincidir…
+          </p>
         ) : ground ? (
           <>
-            <p className="enc-titular" tabIndex={-1} data-foco>
+            <p className="ground-headline" tabIndex={-1} data-foco>
               {conFiguras(ground).headline}
             </p>
             {error ? (
-              <p className="enc-fallo" role="alert">
+              <p className="warns" role="alert">
                 {error} Se mantiene lo que ya había.
               </p>
             ) : null}
             <Hecho ground={conFiguras(ground)} claims={claims} />
-            <div className="enc-pie">
-              <Copiar texto={textoPlano(ground)} hecho="Copiado." clase="enc-boton enc-suave-boton">
+            <div className="row">
+              <Copy text={textoPlano(ground)} done="Copiado.">
                 Copiar todo
-              </Copiar>
-              {nuevo ? boton("Volver a buscar", "enc-boton enc-suave-boton") : null}
-              {nuevo ? <p className="enc-suave">Hay comprobaciones nuevas desde esta búsqueda.</p> : null}
+              </Copy>
+              {nuevo ? boton("Volver a buscar", "btn") : null}
+              {nuevo ? <p className="hint">Hay comprobaciones nuevas desde esta búsqueda.</p> : null}
               {nuevo ? sinRed : null}
             </div>
-            <p className="enc-aviso">{AVISO}</p>
+            <p className="hint">{AVISO}</p>
           </>
         ) : pocos ? (
-          <div className="enc-antes">
-            <p className="enc-lema">Todavía hay pocos datos para buscarlo.</p>
-            <p className="enc-suave">
+          <div className="ground-before">
+            <p className="ground-lemma">Todavía hay pocos datos para buscarlo.</p>
+            <p className="hint">
               Hacen falta al menos dos afirmaciones comprobadas con datos y {hay ? "de momento hay una" : "de momento no hay ninguna"}. Sigue la
               conversación o comprueba alguna de las que están pendientes.
             </p>
-            {onVolver ? (
-              <button type="button" className="enc-boton" onClick={onVolver}>
-                Volver a la conversación
-              </button>
-            ) : null}
           </div>
         ) : error ? (
-          <div className="enc-antes">
-            <p className="enc-lema" tabIndex={-1} data-foco>
+          <div className="ground-before">
+            <p className="ground-lemma" tabIndex={-1} data-foco>
               No se ha podido buscar.
             </p>
-            <p className="enc-fallo" role="alert">
+            <p className="warns" role="alert">
               {error}
             </p>
             {boton("Volver a intentarlo")}
             {sinRed}
           </div>
         ) : (
-          <div className="enc-antes">
-            <p className="enc-lema">Reúne en qué acertaba cada parte, qué queda claro y con qué pregunta seguir.</p>
+          <div className="ground-before">
+            <p className="ground-lemma">Reúne en qué acertaba cada parte, qué queda claro y con qué pregunta seguir.</p>
             {boton("Buscar el punto de encuentro")}
             {sinRed}
-            <p className="enc-aviso">{AVISO}</p>
+            <p className="hint">{AVISO}</p>
           </div>
         )}
       </div>

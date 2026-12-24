@@ -118,13 +118,21 @@ export function useGuardado(conversacion: Conversacion, almacen: Almacen = almac
   };
 }
 
-/** What the app says about keeping, instead of «No se guarda en ningún sitio». */
+const LO_DEMAS = "Lo demás se borra al empezar otra conversación o cerrar la página.";
+
+/** What is kept and what is not, for every screen that says it. It has to be true with each setting and each answer. */
 export function fraseGuardado({ estado, siempre }: Pick<Guardado, "estado" | "siempre">): string {
-  if (estado === "guardada" || estado === "guardando") {
-    return "En este dispositivo se guardan los resultados. Lo demás se borra al empezar otra sesión o cerrar la página.";
+  switch (estado) {
+    case "guardada":
+    case "guardando":
+      return `Los resultados se guardan en este dispositivo. ${LO_DEMAS}`;
+    case "error":
+      return "Lo que no se haya podido guardar se borra al empezar otra conversación o cerrar la página.";
+    case "rechazada":
+      return "No se guarda, salvo lo que tú descargues: se borra al empezar otra conversación o cerrar la página.";
+    default:
+      return siempre
+        ? `Cuando haya algún dato comprobado, los resultados se guardarán en este dispositivo. ${LO_DEMAS}`
+        : `Solo se guarda lo que tú decidas al terminar. ${LO_DEMAS}`;
   }
-  if (estado === "nada" && siempre) {
-    return "Si se comprueba algún dato, los resultados se guardan en este dispositivo. Lo demás se borra al empezar otra sesión o cerrar la página.";
-  }
-  return "No se guarda en ningún sitio: se borra al empezar otra sesión o cerrar la página.";
 }

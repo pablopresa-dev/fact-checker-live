@@ -139,7 +139,7 @@ function BriefDialog({ brief, place, connected, onSave, onClose }: Props & { onC
           ) : null}
         </div>
         {connected ? null : <p className="hint">Sin conexión con el servidor: espera a que vuelva para guardar.</p>}
-        <p className="hint">Se envía a Google junto con la conversación. No se guarda: se borra al empezar otra sesión o cerrar la página.</p>
+        <p className="hint">Se envía a Google junto con la conversación. Si guardas los resultados, el tema y los nombres que asignes quedan en este dispositivo. Lo demás se borra al empezar otra conversación o cerrar la página.</p>
       </form>
       )}
     </Dialog>

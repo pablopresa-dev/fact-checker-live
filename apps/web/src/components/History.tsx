@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LABEL_TEXT, type Claim, type Label, type Speaker } from "@fcl/shared";
+import { QuienLoDijo, type Personas } from "../features/numeros/QuienLoDijo";
+import { fraseGuardado, type Guardado } from "../features/numeros/useGuardado";
 import { Logo } from "./Logo";
 import { SPEAKER_NAME, labelOf, plural, whoSaid, type Place } from "./model";
 import type { Span } from "./report-text";
 import { Choice } from "./Settings";
 import { Status } from "./Status";
 import type { FactCheck } from "./useFactCheck";
+import { useBackStep } from "./useBackStep";
 import type { Listening } from "./useListening";
 import { Cite, EntryMore, EntrySources, EntryText, Time, VerdictWord, toneOf } from "./Verdict";
 
@@ -27,9 +30,6 @@ const isColumn = (g: Group): g is Column => g !== "sin_datos" && g !== "pendient
 const VOICES = [["todos", "Todas las voces"], ["yo", SPEAKER_NAME.yo], ["llamada", SPEAKER_NAME.llamada]] as const;
 const VIEWS = [["columnas", "Por conclusión"], ["orden", "En orden"]] as const;
 
-/** The conversation itself is never kept, here or on the server. */
-export const NOT_KEPT = "No se guarda: se borra al cerrar la página.";
-
 export function spanText(claims: number, span?: Span): string {
   const count = plural(claims, "dato", "datos");
   if (!span) return `${count}.`;
@@ -41,10 +41,13 @@ interface EntriesProps {
   claims: Claim[];
   all: Claim[];
   fc?: Pick<FactCheck, "canCheck" | "check" | "canDeepen" | "deepen">;
+  /** Who said it, for whoever wants to note it down: under the claim, or with the details. */
+  who?: (claim: Claim) => ReactNode;
+  details?: (claim: Claim) => ReactNode;
 }
 
 /** Which entries have their details open, and what each one can do. The summary, without `fc`, only shows them. */
-function useEntries({ all, fc }: Omit<EntriesProps, "claims">, onAct?: (c: Claim) => void) {
+function useEntries({ all, fc }: Pick<EntriesProps, "all" | "fc">, onAct?: (c: Claim) => void) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   return (claim: Claim) => ({
     claim,
@@ -72,7 +75,7 @@ function useEntries({ all, fc }: Omit<EntriesProps, "claims">, onAct?: (c: Claim
 }
 
 /** One after another, with the time in front. */
-export function Ordered({ claims, ...rest }: EntriesProps) {
+export function Ordered({ claims, who: whoOf, details, ...rest }: EntriesProps) {
   const entry = useEntries(rest);
   return (
     <ol className="ordered">
@@ -84,11 +87,12 @@ export function Ordered({ claims, ...rest }: EntriesProps) {
             <div>
               {who ? <p className="who">{who}</p> : null}
               <Cite claim={c} />
+              {whoOf?.(c)}
             </div>
             <div className="entry-text">
               <VerdictWord claim={c} />
               <EntryText claim={c} all={rest.all} />
-              <EntryMore {...entry(c)} />
+              <EntryMore {...entry(c)}>{details?.(c)}</EntryMore>
             </div>
             <div>
               <EntrySources claim={c} />
@@ -105,13 +109,15 @@ interface Props {
   listening: Listening;
   claims: Claim[];
   place: Place;
+  personas: Personas;
+  guardado: Guardado;
   view: HistoryView;
   onView: (view: HistoryView) => void;
   onClose: () => void;
 }
 
 /** The whole conversation. It keeps listening meanwhile. */
-export function History({ fc, listening, claims, place, view, onView, onClose }: Props) {
+export function History({ fc, listening, claims, place, personas, guardado, view, onView, onClose }: Props) {
   const [voice, setVoice] = useState<Speaker | "todos">("todos");
   const [column, setColumn] = useState<Column>("contradicho");
   const title = useRef<HTMLHeadingElement>(null);
@@ -133,10 +139,12 @@ export function History({ fc, listening, claims, place, view, onView, onClose }:
       watcher.onclose = () => close.current();
       return () => watcher.destroy();
     }
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && close.current();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  useBackStep(true, onClose);
 
   useLayoutEffect(() => {
     const follow = asked.current;
@@ -154,6 +162,8 @@ export function History({ fc, listening, claims, place, view, onView, onClose }:
   const of = (g: Group) => heard.filter((c) => groupOf(c) === g);
   const asides = [["sin_datos", LABEL_TEXT.sin_datos], ["pendiente", "Pendientes"]] as const;
 
+  const quien = (c: Claim) => <QuienLoDijo claim={c} place={place} personas={personas} />;
+
   const item = (c: Claim, className: string) => {
     const who = whoSaid(c);
     return (
@@ -166,7 +176,7 @@ export function History({ fc, listening, claims, place, view, onView, onClose }:
         {c.status === "done" ? null : <VerdictWord claim={c} />}
         <EntryText claim={c} all={claims} />
         <EntrySources claim={c} />
-        <EntryMore {...entry(c)} />
+        <EntryMore {...entry(c)}>{quien(c)}</EntryMore>
       </article>
     );
   };
@@ -190,7 +200,7 @@ export function History({ fc, listening, claims, place, view, onView, onClose }:
           </h2>
           <p>
             <Status fc={fc} listening={listening} />
-            {spanText(heard.length, fc.span)} {NOT_KEPT}
+            {spanText(heard.length, fc.span)} {fraseGuardado(guardado)}
           </p>
         </div>
         <div className="head-right">
@@ -201,7 +211,7 @@ export function History({ fc, listening, claims, place, view, onView, onClose }:
 
       {view === "orden" ? (
         heard.length ? (
-          <Ordered claims={heard} all={claims} fc={fc} />
+          <Ordered claims={heard} all={claims} fc={fc} details={quien} />
         ) : (
           <p className="who">Nada por ahora.</p>
         )
