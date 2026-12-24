@@ -33,9 +33,9 @@ function render(locale: UiLocale, claims: Claim[], ground?: CommonGround) {
 }
 
 const entriesOf = (html: string) => html.split('<details class="details">').slice(1).map((s) => s.split("</details>")[0]!);
-const links = (html: string) => html.match(/perplexity\.ai\/search/g)?.length ?? 0;
+const links = (html: string) => html.match(/google\.com\/search\?udm=50&amp;q=/g)?.length ?? 0;
 
-test("cada dato comprobado tiene exactamente un enlace a Perplexity, con o sin pregunta y profundizado o no", () => {
+test("cada dato comprobado tiene exactamente un enlace a Google, con o sin pregunta y profundizado o no", () => {
   for (const locale of ["es", "en"] as const) {
     const html = render(locale, [
       claim,
@@ -46,11 +46,11 @@ test("cada dato comprobado tiene exactamente un enlace a Perplexity, con o sin p
     ]);
     assert.deepEqual(entriesOf(html).map(links), [1, 1, 1, 1, 1]);
     assert.equal(links(html), 5);
-    assert.match(html, locale === "en" ? />Ask Perplexity<\/a>/ : />Preguntar en Perplexity<\/a>/);
+    assert.match(html, locale === "en" ? />Ask Google<\/a>/ : />Preguntar a Google<\/a>/);
   }
 });
 
-test("si la comprobación falla queda el enlace a Perplexity; mientras se comprueba, no", () => {
+test("si la comprobación falla queda el enlace a Google; mientras se comprueba, no", () => {
   for (const [status, expected] of [["error", 1], ["checking", 0]] as const)
     for (const question of [undefined, "¿Cuándo?"]) {
       const c: Claim = { ...claim, status, label: undefined, question };

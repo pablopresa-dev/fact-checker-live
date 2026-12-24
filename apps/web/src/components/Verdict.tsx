@@ -6,7 +6,7 @@ import type { Pronostico as Pronosticos } from "../features/pronostico/usePronos
 import { BotonCompartir } from "../features/tarjeta/Compartir";
 import { labelText, localeTag, quote, useLocale } from "../lib/i18n";
 import { Joining, Logo } from "./Logo";
-import { closed, deepText, factOf, gapText, labelOf, pendingText, perplexityUrl, rectifiedText, unconfirmedText, whoSaid } from "./model";
+import { closed, deepText, factOf, gapText, googleUrl, labelOf, pendingText, rectifiedText, unconfirmedText, whoSaid } from "./model";
 import { SearchSuggestions, SourcesList, kindsOf } from "./Sources";
 
 const timeByLocale: Record<UiLocale, Intl.DateTimeFormat> = {
@@ -88,14 +88,14 @@ export function Question({ text }: { text: string }) {
 }
 
 /** To go on asking elsewhere, with or without a question of its own. One per claim. */
-function AskPerplexity({ claim: c }: { claim: Claim }) {
+function AskGoogle({ claim: c }: { claim: Claim }) {
   const locale = useLocale();
   const en = locale === "en";
-  const label = en ? "Ask Perplexity" : "Preguntar en Perplexity";
+  const label = en ? "Ask Google" : "Preguntar a Google";
   return (
     <a
       className="btn"
-      href={perplexityUrl(c.claim, c.question, locale)}
+      href={googleUrl(c.claim, c.question, locale)}
       target="_blank"
       rel="noopener noreferrer"
       aria-label={`${label} (${en ? "opens in a new tab" : "se abre en una pestaña nueva"})`}
@@ -126,7 +126,7 @@ function Related({ claim: c }: { claim: Claim }) {
   );
 }
 
-/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. Perplexity and «Compartir» go next to it. */
+/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. Google and «Compartir» go next to it. */
 function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "canDeepen" | "onDeepen">) {
   const locale = useLocale();
   const en = locale === "en";
@@ -167,7 +167,7 @@ function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "can
             {again ? (en ? "Deep check again" : "Profundizar otra vez") : en ? "Deep check" : "Profundizar"}
           </button>
         ) : null}
-        <AskPerplexity claim={c} />
+        <AskGoogle claim={c} />
         <BotonCompartir claim={c} />
       </div>
     </div>
@@ -269,12 +269,12 @@ const CheckButton = ({ claim: c, canCheck, onCheck }: Pick<ClaimProps, "claim" |
   ) : null;
 };
 
-/** What can be done about a claim without a verdict. If the check failed, Perplexity is the way out. */
+/** What can be done about a claim without a verdict. If the check failed, Google is the way out. */
 const PendingActions = (props: Pick<ClaimProps, "claim" | "canCheck" | "onCheck">) =>
   props.claim.status === "error" ? (
     <div className="row">
       <CheckButton {...props} />
-      <AskPerplexity claim={props.claim} />
+      <AskGoogle claim={props.claim} />
     </div>
   ) : (
     <CheckButton {...props} />

@@ -186,8 +186,8 @@ export function closed(text: string): string {
   return !t || /[.!?…]$/.test(t) ? t : `${t.replace(/[,;:]$/, "")}.`;
 }
 
-/** Only the speaker's claim and the question, or a generic one, may leave the page: never the search summary or suggestions. */
-export function perplexityUrl(claim: string, question: string | undefined, locale: UiLocale): string {
+/** Opens Google AI Mode (udm=50). Only the speaker's claim and the question, or a generic one, may leave the page: never the search summary or suggestions. */
+export function googleUrl(claim: string, question: string | undefined, locale: UiLocale): string {
   const asked = question?.trim() || (locale === "en" ? "Is this true? Explain with sources." : "¿Es cierto? Explícalo con fuentes.");
   const budget = 400 - 3; // Two quotation marks and a space.
   const statement = [...closed(claim)];
@@ -198,7 +198,7 @@ export function perplexityUrl(claim: string, question: string | undefined, local
   const excerpt = statement.length > limit ? statement.slice(0, limit - 1).join("") + "…" : statement.join("");
   const quoted = locale === "en" ? `"${excerpt}"` : `«${excerpt}»`;
   const query = `${quoted} ${ask.join("")}`;
-  return `https://www.perplexity.ai/search?q=${encodeURIComponent(query)}`;
+  return `https://www.google.com/search?udm=50&q=${encodeURIComponent(query)}`;
 }
 
 /** A claim without a verdict, in words. */
