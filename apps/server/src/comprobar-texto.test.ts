@@ -1,0 +1,274 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import type { Claim, ClientMsg, ServerMsg } from "@fcl/shared";
+import { inputIssue, lengthOf, onlyLink, sentences } from "../../web/src/features/texto/texto.ts";
+import { checkText, type Connect, type Progress } from "../../web/src/features/texto/comprobacion.ts";
+import { Session } from "./session.ts";
+
+test("frases en español, cifras, siglas, abreviaturas, comillas y enlaces", () => {
+  const parts = [
+    "La Dra. Ruiz y el Sr. Solís cobraron 1.200,50 € en EE. UU. el lunes.",
+    "Llegó J. R. Pérez a las 10 a. m. con el informe de la U.E. sobre el art. 3.",
+    "¿Lo dice la web https://diario.es/a.b?n=1.25&x=2?",
+    "«Sí, p. ej. en la pág. 17.»",
+    "Es de EE. UU.",
+    "Hay que revisar www.ejemplo.es/doc.pdf.",
+    "¡Vale!",
+  ];
+  assert.deepEqual(sentences(parts.join(" ")), parts);
+  assert.deepEqual(sentences(" \nUn titular\r\nOtro sin punto\n\n Fin.  "), ["Un titular", "Otro sin punto", "Fin."]);
+  assert.deepEqual(sentences("  \t\n"), []);
+});
+
+test("enlace solo, vacío y más de 2.000 caracteres no abren una conexión ni se truncan", () => {
+  for (const text of ["https://ejemplo.es/ruta?a=b#c", "www.ejemplo.com", " ejemplo.es/hoy ", "«https://web.es/»."]) {
+    assert.equal(onlyLink(text), true, text);
+    assert.match(inputIssue(text)!, /Pega el texto/);
+  }
+  assert.equal(onlyLink("Según https://web.es/ son 1.000."), false);
+  assert.equal(onlyLink("1.200,50"), false);
+  const full = "𐐀".repeat(2_000);
+  assert.equal(lengthOf(full), 2_000);
+  assert.equal(inputIssue(full), undefined);
+  assert.deepEqual(sentences(full), [full]);
+  for (const value of ["", " \t ", full + " ", "https://web.es"]) {
+    let opens = 0;
+    checkText(value, (s) => assert.equal(s.phase, "failed"), () => { opens++; throw Error(); });
+    assert.equal(opens, 0);
+  }
+});
+
+function row(id: string, patch: Partial<Claim> = {}): Claim {
+  return {
+    id, claim: id, quote: id, kind: "cifra", score: 1, status: "checking", sources: [], trigger: "auto",
+    surface: true, segSeq: 1, speculative: false, timings: {}, createdAt: 1, ...patch,
+  };
+}
+
+function harness(t: TestContext, text = "Un dato.", rate = 6) {
+  const sent: ClientMsg[] = [];
+  let state: Progress;
+  let receive!: Parameters<Connect>[0];
+  let closed = false;
+  const run = checkText(text, (s) => { state = s; }, (onMessage) => {
+    receive = onMessage;
+    return { send: (msg) => sent.push(msg), close: () => { closed = true; } };
+  });
+  t.after(run.cancel);
+  assert.equal(sent.length, 0);
+  receive({ type: "ready", mode: "auto", config: {
+    maxVerifyPerMin: rate, transcribeModel: "", detectorModel: "", verifierModel: "", verifier: "auto", languageCodes: [], deep: false,
+  } });
+  const busy = (busy: boolean) => receive({ type: "detector_state", busy });
+  const claim = (id: string, patch?: Partial<Claim>) => receive({ type: "claim", claim: row(id, patch) });
+  return { ...run, sent, receive, busy, claim, state: () => state, closed: () => closed };
+}
+
+test("respeta el ritmo publicado, cuenta varias comprobaciones por frase y espera al detector", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness(t, "Uno. Dos. Tres.", 12);
+  assert.deepEqual(h.sent, [{ type: "text_input", text: "Uno.", seq: 1 }]);
+  h.busy(true);
+  h.claim("a");
+  h.claim("b");
+  h.busy(false);
+  t.mock.timers.tick(300);
+  t.mock.timers.tick(9_699);
+  assert.equal(h.sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(h.sent[1], { type: "text_input", text: "Dos.", seq: 2 });
+  h.busy(true);
+  t.mock.timers.tick(6_000);
+  assert.equal(h.sent.length, 2);
+  h.busy(false);
+  t.mock.timers.tick(300);
+  t.mock.timers.tick(1);
+  assert.deepEqual(h.sent[2], { type: "text_input", text: "Tres.", seq: 3 });
+  const stopped = harness(t, "Otro.", 0);
+  assert.equal(stopped.sent.length, 0);
+  assert.equal(stopped.state().phase, "failed");
+});
+
+test("cancelar a mitad detiene la cola y descarta la respuesta tardía de otra comprobación", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const old = harness(t, "Una. Otra.");
+  old.busy(true);
+  old.busy(false);
+  t.mock.timers.tick(300);
+  old.cancel();
+  const current = harness(t);
+  current.busy(true);
+  old.claim("anterior", { status: "done", label: "respaldado" });
+  old.receive({ type: "notice", level: "error", text: "Anterior" });
+  t.mock.timers.tick(10_000);
+  assert.equal(old.closed(), true);
+  assert.equal(old.sent.length, 1);
+  assert.equal(old.state().phase, "waiting");
+  assert.equal(old.state().claims.length, 0);
+  assert.equal(current.state().claims.length, 0);
+  assert.equal(current.state().phase, "reading");
+});
+
+test("el silencio y los errores nunca se convierten en un resultado vacío", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const silent = harness(t);
+  t.mock.timers.tick(35_000);
+  assert.equal(silent.state().phase, "failed");
+  assert.equal(silent.closed(), true);
+  const failed = harness(t);
+  failed.busy(true);
+  failed.receive({ type: "notice", level: "warn", text: "El detector no respondió a tiempo." });
+  failed.busy(false);
+  assert.equal(failed.state().phase, "failed");
+  const stalled = harness(t);
+  stalled.busy(true);
+  stalled.claim("a");
+  stalled.busy(false);
+  t.mock.timers.tick(300);
+  t.mock.timers.tick(55_000);
+  assert.equal(stalled.state().phase, "failed");
+  const empty = harness(t);
+  empty.busy(true);
+  empty.busy(false);
+  empty.busy(true); // El servidor repite una detección que agotó su plazo.
+  t.mock.timers.tick(500);
+  assert.equal(empty.state().phase, "reading");
+  empty.busy(false);
+  t.mock.timers.tick(300);
+  assert.equal(empty.state().phase, "finished");
+  assert.equal(empty.state().claims.length, 0);
+});
+
+test("una sola ficha por id, con reserva explícita y segunda comprobación", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness(t);
+  h.busy(true);
+  h.claim("dato", { status: "candidate", hold: "referencia" });
+  h.busy(false);
+  t.mock.timers.tick(300);
+  assert.equal(h.state().phase, "finished");
+  h.checkOne("dato");
+  h.checkOne("dato");
+  assert.deepEqual(h.sent.slice(1), [{ type: "check_claim", claimId: "dato" }]);
+  h.claim("dato", { status: "done", completing: true, label: "respaldado" });
+  assert.equal(h.state().phase, "checking");
+  h.claim("dato", { status: "done", label: "en_parte" });
+  assert.equal(h.state().phase, "finished");
+  assert.equal(h.state().claims.length, 1);
+  assert.equal(h.state().claims[0]?.label, "en_parte");
+  assert.equal(h.closed(), true);
+});
+
+test("sesión real con detector y verificador de prueba, sin micro ni transcripción", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const read: string[] = [];
+  let state!: Progress;
+  const run = checkText("El océano ocupa el 71 %. Es mucha agua.", (s) => { state = s; }, (receive) => {
+    const session = new Session(receive, {
+      detect: async ({ fresh, context }) => {
+        read.push(context + "|" + fresh);
+        return context ? [] : [{ claim: fresh, quote: fresh, kind: "cifra", score: 1 }];
+      },
+      verify: async () => ({ label: "respaldado", summary: "Ejemplo", sources: [], verifier: "google" }),
+    });
+    queueMicrotask(() => session.handle({ type: "hello", mode: "auto" }));
+    return { send: (m) => session.handle(m), close: () => session.close() };
+  });
+  t.after(run.cancel);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(300);
+  t.mock.timers.tick(10_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(300);
+  assert.deepEqual(read, ["|El océano ocupa el 71 %.", "El océano ocupa el 71 %.|Es mucha agua."]);
+  assert.equal(state.phase, "finished");
+  assert.equal(state.claims[0]?.label, "respaldado");
+});
+
+test("espera ready antes de enviar texto y distingue las dos invitaciones de una desconexión", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets: Socket[] = [];
+  const messages: ClientMsg[] = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onclose?: (e: { code: number }) => void;
+    constructor() { sockets.push(this); }
+    send(data: string) { messages.push(JSON.parse(data)); }
+    close() {}
+  }
+  let code = "";
+  const browser = { location: new URL("https://beta.example"), localStorage: { getItem: () => code }, WebSocket: Socket };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: browser });
+  t.after(() => { Reflect.deleteProperty(globalThis, "window"); });
+
+  for (const [invite, status, expected] of [
+    ["", 4401, /Necesitas una invitación/], ["anterior", 4401, /caducado/], ["", 1006, /Sin conexión/],
+  ] as const) {
+    code = invite;
+    let state!: Progress;
+    const run = checkText("Privado.", (s) => { state = s; });
+    const socket = sockets.at(-1)!;
+    socket.onopen!();
+    assert.deepEqual(messages.splice(0), [{ type: "hello", mode: "auto" }]);
+    socket.onclose!({ code: status });
+    await Promise.resolve();
+    assert.match(state.problem!, expected);
+    t.mock.timers.tick(12_000);
+    assert.equal(sockets.at(-1), socket, "no reinicia ni reenvía tras cortar");
+    run.cancel();
+  }
+});
+
+test("Compartir solo intercepta su POST, separa envíos, borra al recoger y caduca al minuto", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const origin = "https://beta.example";
+  const events = new EventTarget();
+  const sw = readFileSync(new URL("../../web/public/sw.js", import.meta.url), "utf8");
+  runInNewContext(sw, {
+    self: { location: { origin }, addEventListener: events.addEventListener.bind(events) },
+    crypto, URL, Response, Date, setTimeout, clearTimeout,
+  });
+
+  function dispatch(method: string, url: string, text: string) {
+    const body = new FormData();
+    body.set("text", text);
+    let response: Response | undefined;
+    events.dispatchEvent(Object.assign(new Event("fetch"), {
+      request: new Request(url, { method, body: method === "POST" ? body : undefined }),
+      waitUntil() {},
+      respondWith(value: Response) { response = value; },
+    }));
+    return response;
+  }
+  function share(text: string) {
+    const response = dispatch("POST", origin + "/compartir-texto", text)!;
+    assert.equal(response.status, 303);
+    const redirect = new URL(response.headers.get("Location")!);
+    assert.equal(redirect.pathname + redirect.search, "/");
+    assert.doesNotMatch(redirect.href, /privado/);
+    return redirect.hash.slice("#texto=".length);
+  }
+  function collect(id: string) {
+    return new Promise<string>((resolve) => {
+      events.dispatchEvent(Object.assign(new Event("message"), {
+        data: { type: "recoger-texto", id }, ports: [{ postMessage: resolve }], waitUntil() {},
+      }));
+    });
+  }
+
+  assert.equal(dispatch("GET", origin + "/compartir-texto", ""), undefined);
+  assert.equal(dispatch("POST", origin + "/api/token", ""), undefined);
+  assert.equal(dispatch("POST", "https://otra.example/compartir-texto", ""), undefined);
+  const first = share("privado A");
+  const second = share("privado B");
+  const expired = share("privado C");
+  assert.equal(await collect(second), "privado B");
+  assert.equal(await collect(second), "");
+  assert.equal(await collect(first), "privado A");
+  t.mock.timers.tick(60_000);
+  assert.equal(await collect(expired), "");
+});
