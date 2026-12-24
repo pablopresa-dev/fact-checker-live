@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { LABEL_TEXT, type Claim, type CommonGround, type CommonGroundSide } from "@fcl/shared";
 import { Copy } from "../../components/Copy";
 import { Joining } from "../../components/Logo";
-import { factOf, rectifiedText, whoSaid } from "../../components/model";
+import { closed, factOf, rectifiedText, whoSaid } from "../../components/model";
 import { SearchSuggestions, SourcesList } from "../../components/Sources";
 import { Cite, VerdictWord, toneOf } from "../../components/Verdict";
 import { MINIMO, conDatos, firmaDe } from "./estado";
@@ -48,7 +48,7 @@ function Afirmaciones({ ids, claims, de }: { ids: string[]; claims: Claim[]; de:
               {factOf(c) ? <p>{factOf(c)}</p> : null}
               {c.second ? (
                 <p>
-                  Una segunda comprobación no coincide: {LABEL_TEXT[c.second.label]}. {c.second.summary}
+                  Una segunda comprobación no coincide: {LABEL_TEXT[c.second.label]}. {closed(c.second.summary)}
                 </p>
               ) : null}
               {c.correctedBy ? <p>{rectifiedText(c, claims)}</p> : null}

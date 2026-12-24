@@ -50,7 +50,7 @@ export const EJEMPLOS = {
       question: "¿Qué parte de la factura os cuesta más asumir?",
     },
     [
-      { quien: "La llamada", loose: "No es la más cara.", claimIds: ["luz-1"] },
+      { quien: "La llamada", loose: "El dato no se sostiene.", claimIds: ["luz-1"] },
       { quien: "Tú", right: "Se paga un 11 % menos que la media.", loose: "No está entre las más baratas.", claimIds: ["luz-2"] },
     ],
   ),
@@ -88,7 +88,7 @@ export const EJEMPLOS = {
       question: "¿Qué otras costumbres de Navidad creéis que son más nuevas de lo que parecen?",
     },
     [
-      { quien: "La llamada", loose: "El color no viene de la marca.", claimIds: ["noel-1"] },
+      { quien: "La llamada", loose: "El dato no se sostiene.", claimIds: ["noel-1"] },
       { quien: "Tú", right: "Vestía así antes de los anuncios.", loose: "No fue siempre así.", claimIds: ["noel-2"] },
     ],
   ),

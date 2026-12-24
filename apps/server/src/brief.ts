@@ -151,11 +151,13 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
   const text = normalize(source);
   const implied = impliedDates(text, today);
 
-  const amounts = spokenNumbers(source);
+  // «10 por ciento» y «10 %» son la misma cifra. «Ciento» no añade un 100.
+  const figures = (s: string) => spokenNumbers(s.replace(/\bpor ciento\b/gi, "%"));
+  const amounts = figures(source);
   const said = (n: number) => n === 1 || amounts.includes(n) || implied.years.includes(n)
     // «Uno sesenta» is 1,60.
     || amounts.some((a, i) => i > 0 && Number(`${amounts[i - 1]}.${a}`) === n);
-  if (!spokenNumbers(claim.replace(/\bcovid[- ]?19\b/gi, "covid")).every(said)) return { claim, invented: "figure" };
+  if (!figures(claim.replace(/\bcovid[- ]?19\b/gi, "covid")).every(said)) return { claim, invented: "figure" };
   const claimWords = normalize(claim).split(" ");
   if (MONTH_NAMES.some((m) => claimWords.includes(m) && !text.split(" ").includes(m) && !implied.months.includes(m))) {
     return { claim, invented: "figure" };
@@ -183,7 +185,7 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
     const parts = run[0].split(" ");
     const next = normalize(claim.slice(run.index + run[0].length)).split(" ")[0]!;
     const opens = (raw: string, i: number) => run.index === 0 && i === 0
-      && (OPENER.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && AFTER_OPENER.test(next)));
+      && (OPENER.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw) || AFTER_OPENER.test(next))));
     const names = parts.filter((raw, i) => {
       const w = normalize(raw);
       return w && !/\d/.test(raw) && !ROMAN.test(raw) && !FUNCTION_WORD.test(w) && !GENERIC.has(w) && !opens(raw, i) && !(spain && w === "espana");

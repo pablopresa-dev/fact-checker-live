@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Claim } from "@fcl/shared";
-import { closed } from "../../web/src/components/model.ts";
+import { closed, factOf } from "../../web/src/components/model.ts";
 import { FORMATOS, componer, enLineas, type Composicion, type Formato, type Medir } from "../../web/src/features/tarjeta/composicion.ts";
 import { PIE, contenidoDe, enPalabras, nombraAAlguien, porQueNo, textoConEnlaces, type Contenido } from "../../web/src/features/tarjeta/contenido.ts";
 
@@ -39,6 +39,18 @@ test("todas las frases se pintan cerradas, y el dato no cambia", () => {
   assert.equal(contenidoDe(c)!.frase, "La siesta es romana.");
   assert.ok(textoConEnlaces(c)!.startsWith("La siesta es romana.\n"));
   assert.equal(c.claim, "La siesta es romana");
+});
+
+test("el dato se cierra igual en pantalla, en la tarjeta y en el texto compartido", () => {
+  for (const final of ["", ".", "?", "!", "…"]) {
+    const summary = `La muralla no se distingue${final} `;
+    const c = claim({ summary });
+    const expected = `La muralla no se distingue${final || "."}`;
+    assert.equal(factOf(c), expected);
+    assert.equal(contenidoDe(c)!.dato, expected);
+    assert.equal(textoConEnlaces(c)!.split("\n")[2], expected);
+    assert.equal(c.summary, summary);
+  }
 });
 
 test("sin el dato quedan la frase, el veredicto y la fuente", () => {

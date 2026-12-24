@@ -121,7 +121,7 @@ function claimBlocks(c: Claim, others: Claim[], { voices, heard }: Pick<ReportCh
     );
     if (c.second) {
       blocks.push(
-        ...p(`${LABEL_TEXT[c.second.label]}. ${c.second.summary}`, "Una segunda comprobación no coincide"),
+        ...p(`${LABEL_TEXT[c.second.label]}. ${closed(c.second.summary)}`, "Una segunda comprobación no coincide"),
         ...sourceBlocks("Fuentes de la segunda comprobación", c.second.sources),
       );
     }

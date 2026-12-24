@@ -65,6 +65,15 @@ test("it has the verdict, the fact, the passage, the disagreement and the pendin
   assert.deepEqual([checked, pending].map((l) => l.map((c) => c.id)), [["a"], ["b", "c", "d"]]);
 });
 
+test("el informe cierra los datos de las dos comprobaciones en todos los formatos", () => {
+  const c = claim("a", { summary: "Son tres", second: { label: "contradicho", summary: "Son cuatro", sources: [] } });
+  for (const f of FORMATS) {
+    const text = renderReport(f, [c], choice(["a"]));
+    assert.match(text, /Son tres\.(?!\.)/);
+    assert.match(text, /Son cuatro\.(?!\.)/);
+  }
+});
+
 test("HTML from outside is shown as text and cannot load or run anything", () => {
   const evil = `"><img src=x onerror=alert(1)><script>alert(1)</script>' & --> `;
   const c = claim("a", { claim: evil, quote: evil, summary: evil, sources: [{ title: evil, url: `https://example.com/"><script>`, quote: evil }] });

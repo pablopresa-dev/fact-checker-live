@@ -126,7 +126,7 @@ export function pendingText(c: Claim): string {
 export function factOf(c: Claim): string | undefined {
   if (c.status === "error") return c.note;
   if (c.status !== "done") return undefined;
-  return c.summary || (labelOf(c) === "sin_datos" ? "No hay fuentes suficientes para confirmarlo ni desmentirlo." : undefined);
+  return closed(c.summary ?? "") || (labelOf(c) === "sin_datos" ? "No hay fuentes suficientes para confirmarlo ni desmentirlo." : undefined);
 }
 
 export function plural(n: number, one: string, many: string): string {

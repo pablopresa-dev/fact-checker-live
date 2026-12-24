@@ -296,6 +296,19 @@ test("a rewrite that names somebody nobody mentioned waits with what was said", 
   assert.deepEqual(h.started, []);
 });
 
+test("«Los humanos» no introduce un nombre y «por ciento» no introduce otra cifra", async (t) => {
+  const quote = "Usamos solo el 10 % del cerebro.";
+  const claim = "Los humanos usan solo el 10 por ciento del cerebro.";
+  const h = conversation(t, [fact(quote, claim)]);
+  await h.say(quote);
+  assert.deepEqual(h.started, [claim]);
+  const check = (text: string) => groundClaim(text, quote, quote, undefined, TODAY).invented;
+  assert.equal(check("Los humanos solo usamos el 10 % del cerebro."), undefined);
+  assert.equal(check("Los humanos usan solo el 20 por ciento del cerebro."), "figure");
+  assert.equal(check("Los médicos de Berlín usan solo el 10 % del cerebro."), "name");
+  assert.equal(groundClaim("Los humanos tenemos 206 huesos.", "Tenemos 206 huesos.", "Tenemos 206 huesos.", undefined, TODAY).invented, undefined);
+});
+
 test("a rewrite with a figure nobody said is checked as it was said, when that stands on its own", async (t) => {
   const h = conversation(t, [fact("el hospital comarcal cerró la planta de pediatría", "El hospital comarcal cerró la planta de pediatría en 2023.", { kind: "hecho" })]);
   await h.say("El hospital comarcal cerró la planta de pediatría.");

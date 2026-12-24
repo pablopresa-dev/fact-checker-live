@@ -91,6 +91,65 @@ test("a sound answer goes through whole, with the real ids and the sides named b
   } satisfies CommonGround);
 });
 
+test("ni el micrófono ni una llamada sin pruebas permiten atribuir un acuerdo", () => {
+  const good = "El tren llega antes y además contamina menos.";
+  const speed = claim("t", { claim: "El tren llega antes." });
+  const emissions = claim("e", { claim: "El tren contamina menos." });
+  for (const claims of [[speed, emissions], [{ ...speed, speaker: "yo" as const }, { ...emissions, speaker: "llamada" as const }]]) {
+    const prompt = String(groundRequest(groundInput(claims)).config?.systemInstruction);
+    assert.doesNotMatch(prompt, /estáis de acuerdo/i);
+    for (const frase of ["Coincidís en esto.", "En esto estáis de acuerdo.", "Pensáis lo mismo.", "Hay consenso.", "Compartís la misma opinión.", "Os habéis puesto de acuerdo."]) {
+      const g = clean({
+        opuestas: [], titulares: [frase, good], claro: [part(frase, "a1"), part(emissions.claim, "a2")],
+        preguntas: ["¿En qué más coincidís?", "¿Qué preferís?"],
+      }, claims)!;
+      assert.equal(g.headline, good, frase);
+      assert.deepEqual(g.agreed.map((a) => a.text), [emissions.claim]);
+      assert.equal(g.question, "¿Qué preferís?");
+    }
+  }
+  const g = clean({ abierto: ["Si estáis de acuerdo."], una: { grupo: ["a1"], acierta: part("Opináis lo mismo.", "a1") } })!;
+  assert.deepEqual(g.open, []);
+  assert.equal(g.sides[0]?.right, "En lo que decía.");
+});
+
+test("cada punto se limita a un hecho y las dos versiones de la misma comparación pueden ir juntas", () => {
+  const claims = [
+    claim("luz", { claim: "España paga la luz más cara de Europa.", label: "contradicho" }),
+    claim("muro", { claim: "La muralla china se ve desde el espacio.", label: "contradicho" }),
+    claim("es", { claim: "En España se trabajan más horas que en Alemania." }),
+    claim("de", { claim: "En Alemania se trabajan más horas que en España.", label: "contradicho" }),
+    BRAIN,
+  ];
+  const luz = "España no paga la luz más cara de Europa.";
+  const muro = "La muralla china no se ve desde el espacio.";
+  const g = clean({ opuestas: [], claro: [
+    part("En España no se paga la luz más cara de Europa y la muralla china no se ve desde el espacio.", "a1", "a2"),
+    part("En España no se paga la luz más cara de Europa y la muralla china no se ve desde el espacio.", "a1"),
+    part(luz, "a1"), part(muro, "a2"), part(claims[2]!.claim, "a3", "a4"), part("Usamos casi todo el cerebro.", "a5"),
+  ] }, claims)!;
+  assert.deepEqual(g.agreed, [
+    { text: luz, claimIds: ["luz"] }, { text: muro, claimIds: ["muro"] }, { text: claims[2]!.claim, claimIds: ["es", "de"] },
+  ]);
+});
+
+test("solo una postura verdadera y contraria permite decir que el dato dice lo contrario", () => {
+  const wrong = claim("de", { claim: "En Alemania se trabajan más horas que en España.", label: "contradicho" });
+  const right = claim("es", { claim: "En España se trabajan más horas que en Alemania." });
+  const side = (other: Claim) => clean({
+    una: { grupo: ["a1"], sobra: part("No se trabaja más allí.", "a1") },
+    otra: { grupo: ["a2"], acierta: part("Aquí la jornada es más larga.", "a2") },
+    claro: [], titulares: ["Aquí la jornada es más larga."],
+  }, [wrong, other])!.sides[0]!;
+  assert.equal(side(right).loose, "El dato dice lo contrario.");
+  assert.equal(side({ ...right, label: "en_parte" }).loose, "El dato no se sostiene.");
+  assert.equal(side({ ...right, label: "contradicho" }).loose, "El dato no se sostiene.");
+  assert.equal(side({ ...right, claim: "En Alemania cada hora rinde más que en España." }).loose, "El dato no se sostiene.");
+  assert.equal(side({ ...right, claim: "En España se trabajan más horas que en Alemania en 2010." }).loose, "El dato no se sostiene.");
+  const partial = clean({ otra: { grupo: ["a2"], acierta: part("Coincidís en esto.", "a2"), sobra: part("No siempre.", "a2") } });
+  assert.equal(partial?.sides[1]?.right, "En parte.", "filtrar una frase no convierte un acierto parcial en un fallo completo");
+});
+
 test("ids that do not exist are dropped, and what is left without claims goes with them", () => {
   const g = clean({ claro: [part("Aquí se trabajan 300 horas más.", "a1", "a99", "a1"), part("Otra cosa.", "a99"), { texto: "Sin nada." }], otra: { grupo: ["y", "a0"], acierta: part("Tenía base.", "y") } })!;
   assert.deepEqual(g.agreed.map((a) => a.claimIds), [["h"]]);

@@ -55,7 +55,7 @@ export const enMinuscula = (label: Label) => `${LABEL_TEXT[label].toLowerCase()}
 export function contenidoDe(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): Contenido | undefined {
   if (porQueNo(c)) return undefined;
   const fuentes = fuentesDe(c);
-  const dato = conDato ? limpia(c.summary ?? "") : "";
+  const dato = conDato ? closed(limpia(c.summary ?? "")) : "";
   const mas = fuentes.length - 1;
   return {
     frase: closed(limpia(c.claim)),
@@ -72,7 +72,7 @@ export function enPalabras(c: Contenido): string {
 
 export function textoConEnlaces(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): string | undefined {
   if (porQueNo(c)) return undefined;
-  const dato = conDato ? limpia(c.summary ?? "") : "";
+  const dato = conDato ? closed(limpia(c.summary ?? "")) : "";
   const fuentes = fuentesDe(c);
   return [
     closed(limpia(c.claim)),

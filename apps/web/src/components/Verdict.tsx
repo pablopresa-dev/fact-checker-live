@@ -81,7 +81,7 @@ function SecondCheck({ claim: c }: { claim: Claim }) {
   if (!c.second) return null;
   return (
     <>
-      <p>{c.second.summary}</p>
+      <p>{closed(c.second.summary)}</p>
       <SourcesList sources={c.second.sources} name="Fuentes de la segunda comprobación" />
     </>
   );

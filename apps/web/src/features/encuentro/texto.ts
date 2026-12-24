@@ -16,7 +16,9 @@ export function conFiguras(g: CommonGround): CommonGround {
 
 /** «Tú» is spoken to; everybody else is spoken about. */
 export const palabrasDe = (side: CommonGroundSide) =>
-  side.name === "Tú" ? { right: "Acertabas", loose: "Te sobraba" } : { right: "Acertaba", loose: "Le sobraba" };
+  side.name === "Tú"
+    ? { right: "Acertabas", loose: side.right ? "Te sobraba" : "No acertabas" }
+    : { right: "Acertaba", loose: side.right ? "Le sobraba" : "No acertaba" };
 
 /** The claims behind a point, in the order it cites them. */
 export function deDonde(ids: string[], claims: Claim[]): Claim[] {

@@ -130,6 +130,7 @@ ${DATA_NOTE}
 Reglas:
 - Usa solo esos datos. No añadas hechos, cifras, fechas, nombres, causas ni valoraciones que no estén ahí, aunque los sepas. Copia las cifras tal cual, con su unidad; no calcules, no redondees y no conviertas.
 - No pongas en boca de nadie nada que no diga su afirmación: ni un matiz, ni un adjetivo, ni una intención.
+- No atribuyas un acuerdo a quienes hablaban, ni siquiera cuando nadie se llevó la contraria. Di el hecho directamente.
 - Respeta el veredicto. Verdadero: se sostiene. Falso: no se sostiene, y nunca es un acierto. Debatible: una parte se sostiene y otra no; di cuál es cada una según el dato. Con Sin datos, o con discutido = true, no se sabe: no lo uses.
 - Donde se pide afirmaciones, van los id de los que sale el texto, todos y solo esos.
 - Escribe como habla alguien sereno en una mesa en España: palabras corrientes en vez de técnicas («cada hora rinde más», no «la productividad por hora es superior»), frases cortas y completas. Nada de lenguaje de informe o de noticia («mientras que», «se sitúa», «registra», «comunitaria», «respecto a», «presenta», «dicho país»). Sin moraleja, sin felicitar, sin ironía y sin exclamaciones. No escribas los id, ni «según los datos», ni «la IA».
@@ -142,12 +143,12 @@ ${call
   - acierta: qué se sostiene de lo que dijo ese lado, en una frase de 12 palabras como mucho, sin cifras y que se entienda sola (nada de «ese año» o «esa línea»). Vacío si no se sostiene nada.
   - sobra: qué no se sostiene, en una frase de 12 palabras como mucho, sin cifras y sin reproche. Vacío si se sostiene todo.
   En acierta, di el hecho directamente («El coche sale más barato si vais cuatro»). En sobra, niega lo que no se sostiene («El tren no es más barato»), sin repetirlo como si fuera cierto. No empieces por «Que…», «Decir que…» ni «Tienes razón en…», y no metas lo que defendía el otro lado.
-- claro: hasta 3 hechos que ya no hace falta discutir, cada uno con su dato correcto y sus cifras, en 25 palabras como mucho. No repitas con otras palabras lo que ya has puesto en acierta o en sobra: aquí va el dato concreto que lo demuestra, u otro distinto.
+- claro: hasta 3 puntos de 25 palabras como mucho. Un solo hecho por punto, en una frase con su dato correcto y sus cifras. Cita una sola afirmación, salvo si varias hablan de ese mismo hecho, por ejemplo una comparación y su contraria. Nunca juntes asuntos distintos para que quepan. Si hay más de tres, elige tres y deja los demás fuera. No repitas acierta ni sobra, da el dato concreto que lo demuestra u otro distinto.
 - abierto: una cosa, o como mucho 2 muy distintas, que cada uno puede seguir viendo a su manera aunque acepte todos los datos, porque dependen de lo que valora o prefiere. Tienen que ser sobre lo mismo que se discutía. Piensa qué elegiría cada lado: si comparaban dos formas de hacer algo, casi siempre hay una. Si solo discutían si un dato era cierto, no hay ninguna: vacío. Empieza por «Si…» o «Qué…», como «Si merece la pena pagar más por llegar antes» o «Qué preferís, ir más cómodos o gastar menos». Una pregunta sobre qué influye, qué pesa o qué depende de qué se contesta con datos: no va aquí. Tampoco van datos que faltan, causas sin explicar ni temas que nadie sacó. Si nadie discutía, vacío.
 - titulares: 3 versiones distintas de la frase que diría en voz alta un amigo sensato para cerrar la conversación, dirigida a los que hablaban. 18 palabras como mucho cada una, con el hecho que de verdad los acerca y sin amontonar temas: quédate con la discusión principal. Di el hecho, no que se ha comprobado: nada de «los datos confirman», «queda claro» o «es correcto». Sin «mucho», «bastante» ni parecidos si no lo dice el dato.
-  - Si los dos lados aciertan en algo: «Tenéis razón los dos: el tren tarda menos y el coche sale más barato si vais cuatro».
+  - Si los dos lados aciertan en algo: «El tren tarda menos y el coche sale más barato si vais cuatro».
   - Si solo se sostiene un lado, el hecho sin señalar a nadie: «El tren no es el más caro: hay tres que cuestan más».
-  - Si nadie se llevaba la contraria: «En esto estáis de acuerdo: el tren llega antes y además contamina menos».
+  - Si nadie se llevaba la contraria: «El tren llega antes y además contamina menos».
 - preguntas: siempre 2 versiones, también si nadie discutía, de una pregunta para seguir hablando de lo mismo. Abierta, que invite a contar lo que cada uno prefiere o ha vivido, sin dar la razón a nadie y sin que la contesten los datos. 16 palabras como mucho. Así suena bien: «¿Vosotros qué preferís, llegar antes o gastar menos?».
 
 Si «personas» trae nombres, son de quienes participan o del asunto: sirven para escribirlos bien. Que alguien esté ahí no dice qué defendió.`;
@@ -246,6 +247,12 @@ const STIFF = /\b(?:mientras|se sit[uú]an?|registran?|comunitari[oa]s?|respecto
 /** What the data lack is not what the conversation leaves open. */
 const ABOUT_DATA = /\b(?:datos?|fuentes?|cifras?|estad[ií]sticas?|causas?|motivos?|influye\p{L}*|pesan?|afecta\p{L}*|depende\p{L}*|no (?:se )?(?:detallan?|especifican?|aclaran?|precisan?|indican?|explican?|sabe))(?!\p{L})|^¿?por qu[eé](?!\p{L})/iu;
 const BOTH_RIGHT = /\b(?:ten[eé]is (?:parte de )?raz[oó]n|(?:los|las) dos (?:ten[eé]is|acert[aá]is|acertabais)|ambos)\b/i;
+// Ni siquiera en una llamada sabemos si los dos defendían el mismo hecho.
+const AGREEMENT = [
+  /\b(?:coincid\w*|consenso|de acuerdo|(?:hay|hubo|teneis|existe|llegasteis a) (?:un )?acuerdo)\b/,
+  /\b(?:pensais|opinais|creeis|decis|piensan|opinan|creen|lo veis) (?:exactamente )?(?:lo mismo|igual)\b/,
+  /\b(?:compartis|comparten|teneis) (?:la |el |una |un )?(?:mism[oa] )?(?:opinion|idea|postura|punto de vista|vision)\b/,
+];
 
 function sentences(text: string): string[] {
   return text.split(/(?<=[.!?…]["»”]?)(?<!(?<!\p{L})\p{Lu}{1,2}\.)\s+/u).filter(Boolean);
@@ -278,10 +285,13 @@ function judge(input: GroundInput) {
   };
 
   /** Nothing invented, nobody pointed at. */
-  const clean = (s: string) =>
-    amounts(s).every((n) => known.has(n)) && percentages(s).every((n) => knownShares.has(n))
-    && !judgesAlone(s) && !looksTechnical(s) && !/https?:|www\.|[<>]/i.test(s) && !pointsAtSomebody(s)
-    && !(s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => unplaced.has(normalize(w)));
+  const clean = (s: string) => {
+    const words = normalize(s);
+    return !AGREEMENT.some((re) => re.test(words))
+      && amounts(s).every((n) => known.has(n)) && percentages(s).every((n) => knownShares.has(n))
+      && !judgesAlone(s) && !looksTechnical(s) && !/https?:|www\.|[<>]/i.test(s) && !pointsAtSomebody(s)
+      && !(s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => unplaced.has(normalize(w)));
+  };
   const deniesTruth = (s: string) => {
     const said = s.replace(/\b(?:es|era|resulta) (?:falso|mentira|incierto) que\b/gi, "no");
     return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6 && oppositeQuotes(c.claim, said) && !speaksForTheOther(c.claim, said));
@@ -324,6 +334,22 @@ function echoes(a: string, b: string, alike = 0.5): boolean {
 const clash = (a: GroundClaim, b: GroundClaim) =>
   jaccard(contentTokens(a.claim), contentTokens(b.claim)) >= 0.6 && oppositeQuotes(a.claim, b.claim);
 
+function sameSubject(text: string, claims: GroundClaim[]): boolean {
+  // Una cifra o una fecha en común no basta para juntar dos asuntos.
+  if (claims.length > 1) {
+    const terms = claims.map((c) => new Set([...contentTokens(c.claim)].filter((w) => !/\d/.test(w))));
+    if (terms.some((a, i) => !a.size || terms.slice(0, i).some((b) => jaccard(a, b) < 0.5))) return false;
+  }
+  // También puede colarse otro asunto tras una «y» sin que el modelo cite su id.
+  const parts = text.split(/\s+(?:y|pero|mientras que)\s+|;\s*/i);
+  if (parts.length === 1) return true;
+  const source = [...contentTokens(claims.map((c) => [c.claim, c.summary].join(" ")).join(" "))];
+  return parts.every((part) => {
+    const words = [...contentTokens(part)];
+    return words.length < 2 || words.some((w) => source.some((s) => sameWord(w, s)));
+  });
+}
+
 const HELD = "En lo que decía.";
 const UNHELD = "El dato no se sostiene.";
 
@@ -346,8 +372,10 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
   const agreed: CommonGround["agreed"] = [];
   for (const item of rows(answer.claro).map(row)) {
     const from = cited(item.afirmaciones);
-    const text = from.length && from.every(usable) ? keep(item.texto, LIMITS.fact, rules.sound) : "";
-    if (!text || agreed.length >= 3 || named(text) || [...said, ...agreed.map((a) => a.text)].some((t) => echoes(t, text))) continue;
+    if (agreed.length >= 3) break;
+    if (!from.length || !from.every(usable)) continue;
+    const text = sentences(keep(item.texto, LIMITS.fact, rules.sound))[0];
+    if (!text || !sameSubject(text, from) || named(text) || [...said, ...agreed.map((a) => a.text)].some((t) => echoes(t, text))) continue;
     // In other words, but the same: without a figure, a point about what the sides already cover adds nothing.
     if (!amounts(text).length && from.every((c) => covered.has(c.id))) continue;
     agreed.push({ text, claimIds: ids(from) });
@@ -387,9 +415,10 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
     const facing = pairs.filter(([a, b]) => (one.includes(a) && other.includes(b)) || (one.includes(b) && other.includes(a)));
     if (!facing.length || one.some((c) => other.includes(c))) return [];
     if (!input.call && groups.some((g) => g.some((a) => g.some((b) => clash(a, b) || pairs.some((p) => a !== b && p.includes(a) && p.includes(b)))))) return [];
+    // The claim that faces the other side, in the shortest wording there is.
+    const positions = groups.map((all) => facing.flat().filter((c) => all.includes(c)).sort((a, b) => a.claim.length - b.claim.length)[0]!);
     const made = groups.map((all, i): CommonGroundSide | undefined => {
-      // The claim that faces the other side, in the shortest wording there is.
-      const position = facing.flat().filter((c) => all.includes(c)).sort((a, b) => a.claim.length - b.claim.length)[0]!;
+      const position = positions[i]!;
       const group = input.call ? all : all.filter((c) => c === position || !speaksForTheOther(position.claim, c.claim));
       const name = input.call ? rules.nameOf(speakers[i]!) : position.claim.replace(/[.…]+$/, "");
       if (name.length > LIMITS.name) return undefined;
@@ -405,12 +434,22 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
       // In person the verdict on the claim that names the side already says this much, whatever became of the text.
       const holds = !input.call && position.label === "respaldado", fails = !input.call && position.label === "contradicho";
       if (!right && !loose && !holds && !fails) return undefined;
+      if (!right && position.label === "contradicho" && (!loose || loose.from.every((c) => c.label === "contradicho"))) {
+        const opposite = positions[1 - i]!;
+        const from = ids([position, ...(loose?.from ?? [])]);
+        const reversed = from.length === 1 && opposite.label === "respaldado" && facing.some((p) => p.includes(position) && p.includes(opposite))
+          && clash(position, opposite) && amounts(position.claim).join() === amounts(opposite.claim).join();
+        return { name, loose: reversed ? "El dato dice lo contrario." : UNHELD, claimIds: from };
+      }
       // The name is already what was said: saying it again adds nothing. Only if the text is about that claim and no other.
       const again = (p: { text: string; from: GroundClaim[] }, alike?: number) => p.from.includes(position) && echoes(name, p.text, alike);
       const unheld = input.call || fails ? UNHELD : "Otro dato no se sostiene.";
+      // Si se pierde el matiz al filtrar el texto, un acierto parcial sigue sin ser un fallo completo.
+      const partial = loose?.from.some((c) => c.label === "en_parte") || (!input.call && position.label === "en_parte");
+      const fallback = holds ? HELD : partial ? "En parte." : undefined;
       return {
         name,
-        ...(right ? { right: holds && again(right, 0) ? HELD : right.text } : holds && { right: HELD }),
+        ...(right ? { right: holds && again(right, 0) ? HELD : right.text } : fallback && { right: fallback }),
         // Under «Le sobraba», a false claim that is not denied reads as if it were true.
         ...(loose
           ? { loose: loose.from.every((c) => c.label === "contradicho") && !DENIES.test(loose.text) || (fails && again(loose)) ? unheld : loose.text }

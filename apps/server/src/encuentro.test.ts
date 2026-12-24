@@ -62,12 +62,23 @@ test("a second search that fails, or is cut, keeps what there was", () => {
 
 test("the copied text has everything on the screen and nothing literal", () => {
   const text = textoPlano(ground());
-  for (const part of ["Titular.", "Lo que queda claro\n- Claro.", "Tú\nAcertabas: Sí.", "La llamada\nLe sobraba: No.", "Lo que no resuelven los datos\n- Abierto.", "¿Y ahora?", AVISO]) {
+  for (const part of ["Titular.", "Lo que queda claro\n- Claro.", "Tú\nAcertabas: Sí.", "La llamada\nNo acertaba: No.", "Lo que no resuelven los datos\n- Abierto.", "¿Y ahora?", AVISO]) {
     assert.ok(text.includes(part), part);
   }
   assert.doesNotMatch(text, /LITERAL|undefined/);
   const bare = textoPlano(ground({ agreed: [], sides: [], open: [] }));
   assert.doesNotMatch(bare, /queda claro|acertaba|no resuelven|undefined/, "a section with nothing in it is left out");
+});
+
+test("la pantalla y Copiar todo distinguen un fallo completo de un acierto parcial", () => {
+  for (const [name, total, parcial] of [["Tú", "No acertabas", "Te sobraba"], ["La llamada", "No acertaba", "Le sobraba"]] as const) {
+    const side = { name, loose: "El dato dice lo contrario.", claimIds: ["b"] };
+    assert.equal(palabrasDe(side).loose, total);
+    assert.ok(textoPlano(ground({ sides: [side] })).includes(`${total}: ${side.loose}`));
+    const mixed = { ...side, right: "En una parte.", loose: "La cantidad era menor." };
+    assert.equal(palabrasDe(mixed).loose, parcial);
+    assert.ok(textoPlano(ground({ sides: [mixed] })).includes(`${parcial}: ${mixed.loose}`));
+  }
 });
 
 test("nobody is told what they did in the wrong person", () => {
