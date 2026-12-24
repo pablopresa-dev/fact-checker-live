@@ -40,7 +40,7 @@ test("what is left out leaves no trace in any format", () => {
   assert.match(all, /Corrige lo dicho antes\./);
 });
 
-test("it has the verdict, the fact, the passage, the disagreement and the pending ones with their question", () => {
+test("it has the verdict, the sources, the disagreement and the pending ones with their question", () => {
   const claims = [
     claim("a", {
       label: "contradicho", summary: "Son tres.",
@@ -55,9 +55,9 @@ test("it has the verdict, the fact, the passage, the disagreement and the pendin
   const out = renderReport("txt", claims, choice(["a", "b", "c", "d", "e"], { span: { from: DATE, to: DATE + 83 * 60_000 }, notes: "Una\n\nDos" }));
   for (const text of [
     "Informe de la conversación", "16 de diciembre de 2026", "Duración aproximada: 1 h 23 min", "Recuento: 1 falso, 1 sin datos, 2 sin comprobar.",
-    "automáticos y pueden fallar", "Falso: Afirmación a", "Dato correcto: Son tres.", "- Página: https://example.com/a",
-    "Lo que dice la fuente: contradice lo que se dijo\n«Son tres»\nPágina: https://example.com/a", "Lo que dice la fuente:\n«Eran tres»",
-    "Una segunda comprobación no coincide: Verdadero. Son cuatro.", "PENDIENTES", "Para aclararlo: ¿Cuándo fue?", "Para aclararlo: ¿Qué ley?",
+    "automáticos y pueden fallar", "Falso: Afirmación a", "Fuentes:\n- Página: https://example.com/a\n- Otra: https://example.com/b",
+    "Una segunda comprobación no coincide: Verdadero.\nFuentes de la segunda comprobación:\n- Segunda: https://example.com/c",
+    "Sin datos: Afirmación b.\nComprobación: No hay fuentes suficientes", "PENDIENTES", "Para aclararlo: ¿Cuándo fue?", "Para aclararlo: ¿Qué ley?",
     "No se pudo comprobar: Afirmación d", "NOTAS\nUna\nDos",
   ]) assert.ok(out.includes(text), text);
   assert.doesNotMatch(out, /Afirmación e|clave interna/);
@@ -65,12 +65,20 @@ test("it has the verdict, the fact, the passage, the disagreement and the pendin
   assert.deepEqual([checked, pending].map((l) => l.map((c) => c.id)), [["a"], ["b", "c", "d"]]);
 });
 
-test("el informe cierra los datos de las dos comprobaciones en todos los formatos", () => {
-  const c = claim("a", { summary: "Son tres", second: { label: "contradicho", summary: "Son cuatro", sources: [] } });
-  for (const f of FORMATS) {
-    const text = renderReport(f, [c], choice(["a"]));
-    assert.match(text, /Son tres\.(?!\.)/);
-    assert.match(text, /Son cuatro\.(?!\.)/);
+test("el informe no lleva el texto de los resultados de la búsqueda en ningún formato", () => {
+  const source = (title: string) => ({ title, url: "https://example.com/a", quote: "BUSCADO pasaje", stance: "contradice" as const });
+  const found = {
+    summary: "BUSCADO dato 612345678", explanation: "BUSCADO", consensus: "BUSCADO", searchSuggestions: "BUSCADO", sources: [source("Página")],
+    second: { label: "sin_datos" as const, summary: "BUSCADO segundo", explanation: "BUSCADO", sources: [source("Segunda")] }, related: [source("Verificador")],
+  };
+  for (const label of ["contradicho", "en_parte", "respaldado", "sin_datos"] as const) {
+    const c = claim("a", { ...found, label });
+    for (const f of FORMATS) {
+      const out = renderReport(f, [c], choice(["a"], { voices: true, heard: true }));
+      assert.doesNotMatch(out, /BUSCADO|Dato correcto|Lo que dice la fuente/, `${f} ${label}`);
+      for (const kept of ["Afirmación a", "literal a", "Página", "Segunda", "Verificador", "https://example.com/a"]) assert.ok(out.includes(kept), `${f} ${kept}`);
+    }
+    assert.deepEqual(claimWarnings(c, [c], { voices: false, heard: false }), [], "no avisa de lo que no entra");
   }
 });
 
@@ -79,7 +87,7 @@ test("HTML from outside is shown as text and cannot load or run anything", () =>
   const c = claim("a", { claim: evil, quote: evil, summary: evil, sources: [{ title: evil, url: `https://example.com/"><script>`, quote: evil }] });
   const out = renderReport("html", [c], choice(["a"], { title: evil, notes: evil, heard: true }));
   assert.doesNotMatch(out, /<(?:img|script|iframe|link|object|svg)/i);
-  assert.equal(out.match(/<a /g)?.length, 2);
+  assert.equal(out.match(/<a /g)?.length, 1);
   assert.match(out, /href="https:\/\/example\.com\/%22%3E%3Cscript%3E"/);
   assert.match(out, /default-src 'none'/);
   assert.match(out, /<title>informe-2026-12-16<\/title>/, "the browser names the PDF after it");

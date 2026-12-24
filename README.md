@@ -401,8 +401,8 @@ Nunca el audio, la transcripción, las citas, las explicaciones, las fuentes ni 
 descargan y se borran en «En números».
 
 «Comprobar un texto» envía al servidor y a Google el texto que pegas o compartes desde Android, por una conexión aparte que
-se cierra al salir. «Compartir» hace la imagen en el dispositivo y no la envía a ningún sitio. La imagen y su texto llevan la
-frase, el veredicto y las fuentes, no el dato que sale de los resultados de la búsqueda.
+se cierra al salir. «Compartir» hace la imagen en el dispositivo y no la envía a ningún sitio. La imagen, su texto y el
+«Informe para compartir» llevan la frase, el veredicto y las fuentes, no el texto que sale de los resultados de la búsqueda.
 
 El sonido está apagado hasta que se enciende en Ajustes; cuando está activo, suena también con el micrófono abierto.
 

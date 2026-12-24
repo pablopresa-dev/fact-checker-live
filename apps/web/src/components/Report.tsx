@@ -173,7 +173,10 @@ export function Report({ claims, span, place }: Props) {
           Descargar (.{format})
         </button>
       </div>
-      <p className="hint">Usar los resultados de Google fuera de esta aplicación tiene sus propias condiciones.</p>
+      <p className="hint">
+        Lleva la frase, el veredicto y las fuentes, no el dato encontrado: ese se queda en la aplicación. Usar los resultados de Google
+        fuera de esta aplicación tiene sus propias condiciones.
+      </p>
     </section>
   );
 }

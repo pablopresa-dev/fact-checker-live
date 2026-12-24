@@ -1,10 +1,14 @@
 import { LABEL_TEXT, type Claim, type Label, type Source } from "@fcl/shared";
 import { APP_NAME } from "../name";
 import { contar } from "../features/numeros/calculo";
-import { LABELS, STANCE_TEXT, UNCONFIRMED_TEXT, beforeText, closed, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
+import { LABELS, UNCONFIRMED_TEXT, beforeText, closed, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
 import { COUNT_WORDS, summaryOrder } from "./summary-text";
 
-/** The report of a session. Pure: nothing here sends, saves or copies anything. */
+/**
+ * The report of a session. Pure: nothing here sends, saves or copies anything. It is made to be given to other people, so,
+ * like the shared card, it has the claim, the verdict and the sources, and never the text of the search results: neither
+ * the facts found nor the passages. Google's terms limit who may be shown that text.
+ */
 
 export interface Span {
   from: number;
@@ -38,8 +42,8 @@ type Block =
   | { t: "h1" | "h2"; text: string }
   | { t: "h3"; text: string; label?: Label }
   | { t: "p"; label?: string; text: string }
-  /** Somebody else's literal words: a page's or a person's. */
-  | { t: "quote"; text: string; link?: Link }
+  /** The literal words of a person. */
+  | { t: "quote"; text: string }
   | { t: "links"; links: Link[] };
 
 export const DEFAULT_TITLE = "Informe de la conversación";
@@ -92,14 +96,6 @@ function sourceBlocks(label: string, sources: Source[]): Block[] {
   return [
     { t: "p", label, text: "" },
     { t: "links", links: sources.map(linkOf) },
-    ...sources.flatMap((s): Block[] => {
-      const quote = clean(s.quote ?? "");
-      if (!quote) return [];
-      return [
-        { t: "p", label: "Lo que dice la fuente", text: s.stance ? STANCE_TEXT[s.stance] : "" },
-        { t: "quote", text: quote, link: linkOf(s) },
-      ];
-    }),
   ];
 }
 
@@ -114,14 +110,15 @@ function claimBlocks(c: Claim, others: Claim[], { voices, heard }: Pick<ReportCh
   if (others.some((x) => x.id === c.corrects)) blocks.push(...p("Corrige lo dicho antes."));
   if (c.status === "done") {
     blocks.push(
-      ...p(factOf(c), label === "contradicho" || label === "en_parte" ? "Dato correcto" : "Comprobación"),
+      // Without its summary, only our own sentence for «sin datos» is left.
+      ...p(factOf({ ...c, summary: undefined }), "Comprobación"),
       ...sourceBlocks("Fuentes", c.sources),
       ...p(c.unconfirmed && UNCONFIRMED_TEXT[c.unconfirmed]),
       ...p(c.completing ? "La segunda comprobación no había terminado." : undefined),
     );
     if (c.second) {
       blocks.push(
-        ...p(`${LABEL_TEXT[c.second.label]}. ${closed(c.second.summary)}`, "Una segunda comprobación no coincide"),
+        ...p(`${LABEL_TEXT[c.second.label]}.`, "Una segunda comprobación no coincide"),
         ...sourceBlocks("Fuentes de la segunda comprobación", c.second.sources),
       );
     }
@@ -184,7 +181,7 @@ function toHtml(blocks: Block[], name: string): string {
       case "p":
         return `<p>${b.label ? `<strong>${esc(b.label)}:</strong> ` : ""}${esc(b.text)}</p>`;
       case "quote":
-        return `<blockquote>«${esc(b.text)}»${b.link ? `<br>${anchor(b.link)}` : ""}</blockquote>`;
+        return `<blockquote>«${esc(b.text)}»</blockquote>`;
       case "links":
         return `<ul>${b.links.map((l) => `<li>${anchor(l)}</li>`).join("")}</ul>`;
       default:
@@ -228,7 +225,7 @@ function toMarkdown(blocks: Block[]): string {
       case "p":
         return b.label ? `**${md(b.label)}:** ${md(b.text)}`.trimEnd() : md(b.text);
       case "quote":
-        return `> «${md(b.text)}»${b.link ? `\n>\n> ${anchor(b.link)}` : ""}`;
+        return `> «${md(b.text)}»`;
       case "links":
         return b.links.map((l) => `- ${anchor(l)}`).join("\n");
       default:
@@ -251,7 +248,7 @@ function toText(blocks: Block[]): string {
       case "p":
         return b.label ? `${b.label}: ${b.text}`.trimEnd() : b.text;
       case "quote":
-        return `«${b.text}»${b.link ? `\n${anchor(b.link)}` : ""}`;
+        return `«${b.text}»`;
       case "links":
         return b.links.map((l) => `- ${anchor(l)}`).join("\n");
     }
@@ -298,7 +295,7 @@ export function personalData(text: string): string[] {
 /** What looks like personal data in what the report would say about a claim, with the options in use. */
 export function claimWarnings(c: Claim, claims: Claim[], options: Pick<ReportChoice, "voices" | "heard">): string[] {
   const texts = claimBlocks(c, claims, options).flatMap((b) =>
-    b.t === "links" ? b.links.map((l) => l.title) : b.t === "quote" ? [b.text, b.link?.title ?? ""] : [b.text],
+    b.t === "links" ? b.links.map((l) => l.title) : [b.text],
   );
   return personalData(texts.join("\n"));
 }
