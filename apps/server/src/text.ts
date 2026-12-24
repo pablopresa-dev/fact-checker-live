@@ -96,11 +96,54 @@ function negative(s: string): boolean {
   return /\b(?:no|nunca|jamas|ni|ningun|ninguna|nadie)\b/.test(normalize(s.replace(/¿no\?\s*$/i, "")));
 }
 
+// El primer término puede ir incluso entre «más» y «que»: «se trabaja más en España que en Alemania».
+const COMPARISON = /\b(?:(mas|menos|mayor|menor|mejor|peor|antes|despues)\b(.*?) que|(?:por (delante|detras)|(antes|despues)) del?|(supera|gana) al?) (.+)$/;
+const INVERSE: Record<string, string> = { mas: "menos", mayor: "menor", mejor: "peor", antes: "despues", delante: "detras" };
+
+function comparison(text: string) {
+  const m = COMPARISON.exec(text);
+  if (!m) return undefined;
+  const [, degree, middle = "", position, time, verb, right] = m;
+  // No descartes términos cortos como «té» o las letras que identifican un tren.
+  const terms = (s: string) => new Set(s.split(" ").filter((w) => w && !ARTICLE.test(w) && !/^(?:de|del|en|al)$/.test(w)));
+  const before = text.slice(0, m.index);
+  const word = (degree ?? position ?? time ?? verb)!;
+  // Solo al cotejar el resto de la frase: «más caro» puede pasar a «menos cara» al cambiar el sujeto.
+  const rest = () => terms(before + middle.replace(/^ (\p{L}{3,})[oa]$/u, "$1") + " " + right);
+  return { word, left: terms(before + middle), right: terms(right!), rest };
+}
+
+/** «A más que B» se contradice al cambiar los términos o el sentido. Cambiar ambos puede decir lo mismo. */
+function comparisonChange(a: string, b: string) {
+  const x = comparison(a);
+  if (!x) return;
+  const y = comparison(b);
+  if (!y) return;
+  // Busca un término que cruce en cada sentido. «Tren» o «en 2025» pueden repetirse a ambos lados.
+  const crosses = (from: typeof x, to: typeof x) =>
+    [...from.right].some((w) => !from.left.has(w) && to.left.has(w) && !to.right.has(w));
+  const turnedAround = crosses(x, y) && crosses(y, x);
+  const inverse = INVERSE[x.word] === y.word || INVERSE[y.word] === x.word;
+  if (turnedAround !== inverse) return "opposite";
+  if (!inverse) return;
+  // Un 20 % más y un 20 % menos usan bases distintas. Exige además que se compare la misma cosa.
+  return !/%|\bpor ciento\b/.test(a + " " + b) && jaccard(x.rest(), y.rest()) === 1 ? "equivalent" : "different";
+}
+
+/** «Aquí más horas que allí» y «allí cada hora rinde más que aquí» hablan a favor de lados distintos. */
+export function speaksForTheOther(position: string, extra: string): boolean {
+  const x = normalize(position), y = normalize(extra);
+  const terms = contentTokens(position);
+  return comparisonChange(x, y) === "opposite" && [...comparison(y)!.right].every((w) => terms.has(w));
+}
+
 /** A repeat hint cannot make a changed fact inherit an earlier verdict. Check both
  * the normalized claims and the words actually heard, since a rewrite may lose a negation. */
 export function conflictingDetails(a: string, b: string): boolean {
   const x = normalize(a), y = normalize(b);
   if (x === y) return false;
+  const change = comparisonChange(x, y);
+  if (change === "opposite" || change === "different") return true;
   if (negative(a) !== negative(b)) {
     // "Nadie ha hecho más que X" can restate "X es el que más ha hecho".
     const superlative = /\b(?:nadie|ningun|ninguna|no ha habido)\b.*\b(?:mas|menos)\b.*\bque\b/;
@@ -196,9 +239,10 @@ function oppositeDirection(a: Word[], b: Word[]): boolean {
   return x.size === 1 && y.size === 1 && [...x][0] !== [...y][0];
 }
 
-/** Even a verbatim detector rewrite may have lost a spoken denial or reversed a trend. */
+/** Even a verbatim detector rewrite may have lost a spoken denial or reversed a trend or comparison. */
 export function oppositeQuotes(a: string, b: string): boolean {
-  return negative(a) !== negative(b) || oppositeDirection(words(a), words(b));
+  return negative(a) !== negative(b) || oppositeDirection(words(a), words(b))
+    || comparisonChange(normalize(a), normalize(b)) === "opposite";
 }
 
 /**
@@ -306,7 +350,8 @@ export function differentFacts(a: string, b: string, swaps = 2): boolean {
   if (conflictingDetails(a, b) || changedUnits(a, b) || oppositeDirection(words(a), words(b))) return true;
   // "Alguien robó dinero" must not pass its verdict to whoever is named next.
   if (otherStatement(a, b) || oppositeStance(a, b) || anonymousSubject(a) !== anonymousSubject(b)) return true;
-  return swaps > 0 && normalize(a) !== normalize(b) && changedWording(a, b, swaps);
+  const x = normalize(a), y = normalize(b);
+  return swaps > 0 && x !== y && comparisonChange(x, y) !== "equivalent" && changedWording(a, b, swaps);
 }
 
 /** A combined claim in its parts: "comprar es un 76 % más caro", "alquilar un 45 %". Commas inside numbers stay. */
@@ -376,9 +421,13 @@ export function coveringClaim<T extends { claim: string; quote: string }>(claim:
   return used[0];
 }
 
+function claimSimilarity(a: string, b: string): number {
+  return comparisonChange(normalize(a), normalize(b)) === "equivalent" ? 1 : jaccard(contentTokens(a), contentTokens(b));
+}
+
 /** Similar wording alone is not sufficient if a fact has changed. */
 export function isSameClaim(a: string, b: string, sameQuote = false): boolean {
-  const j = jaccard(contentTokens(a), contentTokens(b));
+  const j = claimSimilarity(a, b);
   if (j < (sameQuote ? 0.3 : 0.4) || differentFacts(a, b, sameQuote ? 0 : 2)) return false;
   if (j >= 0.6 || sameQuote) return true;
   const na = numbersIn(a);
@@ -531,7 +580,7 @@ export function correctedQuote(quote: string, final: string): boolean {
  * mean the claim is new and must be checked on its own.
  */
 export function couldBeSameClaim(a: string, b: string, sameQuote = false): boolean {
-  return jaccard(contentTokens(a), contentTokens(b)) >= 0.2 && !differentFacts(a, b, sameQuote ? 0 : 1);
+  return claimSimilarity(a, b) >= 0.2 && !differentFacts(a, b, sameQuote ? 0 : 1);
 }
 
 /**
