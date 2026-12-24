@@ -227,7 +227,7 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
                   </h2>
                   <p>
                     {lost
-                      ? "En cuanto vuelva, sigo comprobando lo que se diga."
+                      ? "En cuanto vuelva, compruebo las frases que hayan quedado pendientes."
                       : !paused
                       ? MODES[settings.mode].hint
                       : call && listening.sharing()
