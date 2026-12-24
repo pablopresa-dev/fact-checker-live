@@ -22,6 +22,17 @@ function flag(name: string, fallback: boolean): boolean {
   throw new Error(`${name} must be on or off, got "${v}"`);
 }
 
+/** Exact origins separated by commas. A typo stops the start: otherwise the web would be refused without a reason. */
+export function originList(value: string): string[] {
+  const origins = value.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const origin of origins) {
+    if (!/^https?:/.test(origin) || !URL.canParse(origin) || new URL(origin).origin !== origin) {
+      throw new Error(`ALLOWED_ORIGINS must list exact origins such as https://example.com (no path or final slash), got "${origin}"`);
+    }
+  }
+  return origins;
+}
+
 const THINKING = ["minimal", "low", "medium", "high", "xhigh"] as const;
 export type Thinking = (typeof THINKING)[number];
 
@@ -35,6 +46,8 @@ export const config = {
   apiKey: process.env.GEMINI_API_KEY ?? "",
   accessCode: str("ACCESS_CODE", "").trim(),
   staticDir: str("STATIC_DIR", "").trim(),
+  /** Origins, besides its own, whose pages may use /ws and /api/token. Empty: only its own. */
+  allowedOrigins: originList(str("ALLOWED_ORIGINS", "")),
   port: num("PORT", 8787),
   host: str("HOST", "127.0.0.1"),
   transcribeModel: str("TRANSCRIBE_MODEL", "gemini-transcribe-live-1"),

@@ -6,7 +6,7 @@ import { allowedOrigin } from "./protocol.ts";
 import { sockets } from "./sockets.ts";
 import { config, publicConfig, verifierModelFor } from "./config.ts";
 import { logFailure } from "./gemini.ts";
-import { protect } from "./http-policy.ts";
+import { cors, protect } from "./http-policy.ts";
 import { serveStatic, staticRoot } from "./static.ts";
 import { createLiveToken, InvalidTokenRequest, tokenLanguageCodes, tokenVocabulary } from "./token.ts";
 
@@ -17,6 +17,7 @@ interface AppServerOptions {
   accessCode?: string;
   limits?: Limits;
   staticDir?: string;
+  allowedOrigins?: readonly string[];
   createToken?: typeof createLiveToken;
 }
 
@@ -32,6 +33,7 @@ export function createAppServer(opts: AppServerOptions = {}) {
     throw new Error("Define ACCESS_CODE o habilita ALLOW_OPEN_ACCESS=true de forma explícita.");
   }
   const limits = opts.limits ?? new Limits();
+  const origins = opts.allowedOrigins ?? config.allowedOrigins;
   const createToken = opts.createToken ?? createLiveToken;
   const root = staticRoot(opts.staticDir || config.staticDir || fileURLToPath(new URL("../../web/dist", import.meta.url)));
 
@@ -42,8 +44,9 @@ export function createAppServer(opts: AppServerOptions = {}) {
       if (req.method === "GET" && url.pathname === "/api/health") {
         return json(res, 200, { ok: true, hasKey: !!config.apiKey, inviteRequired: !!accessCode, config: publicConfig() });
       }
+      if (url.pathname === "/api/token" && cors(req, res, origins)) return;
       if (req.method === "POST" && url.pathname === "/api/token") {
-        if (!allowedOrigin(req, production)) return json(res, 403, { error: "Acceso no permitido." });
+        if (!allowedOrigin(req, production, origins)) return json(res, 403, { error: "Acceso no permitido." });
         const net = limits.network(networkKey(req));
         const status = net.authorize(extractAccessCode(req, production ? undefined : url), accessCode);
         if (status === 429) return json(res, 429, { error: NETWORK_NOTICE });
@@ -73,7 +76,7 @@ export function createAppServer(opts: AppServerOptions = {}) {
     }
   });
 
-  const wss = sockets(server, accessCode, limits, production);
+  const wss = sockets(server, accessCode, limits, production, origins);
   return Object.assign(server, {
     shutdown() {
       const force = setTimeout(() => {

@@ -1,4 +1,5 @@
 import type { ClientMsg, ServerMsg, SessionBrief } from "@fcl/shared";
+import { socketUrl } from "./origin";
 
 const ACCESS_KEY = "fcl_access_code";
 
@@ -104,10 +105,7 @@ export class ServerLink {
   }
 
   private connect(): void {
-    const { location } = window;
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const url = new URL(`${proto}://${location.host}/ws`);
-    const ws = new window.WebSocket(url);
+    const ws = new window.WebSocket(socketUrl(window.location));
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return;

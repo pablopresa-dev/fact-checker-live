@@ -49,9 +49,10 @@ export function validMessage(v: unknown): v is WireMessage {
   }
 }
 
-export function allowedOrigin(req: IncomingMessage, production: boolean): boolean {
+/** `others`: exact origins of a web published elsewhere (ALLOWED_ORIGINS), besides the service's own. */
+export function allowedOrigin(req: IncomingMessage, production: boolean, others: readonly string[] = []): boolean {
   const { origin, host } = req.headers;
-  if (origin === undefined) return true;
+  if (origin === undefined || others.includes(origin)) return true;
   if (!host || !URL.canParse(origin)) return false;
   const url = new URL(origin);
   if (url.origin !== origin || !["http:", "https:"].includes(url.protocol)) return false;

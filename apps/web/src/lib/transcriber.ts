@@ -1,4 +1,5 @@
 import type { LiveConnectConfig, LiveServerMessage, Session } from "@google/genai";
+import { tokenUrl } from "./origin";
 import { SpeechEnd, SpeechPauses } from "./pauses";
 import { storedCode } from "./server";
 
@@ -271,7 +272,7 @@ export class Transcriber {
 
   private async open(languageCodes: readonly string[], vocabulary: readonly string[]): Promise<Session> {
     const code = storedCode();
-    const res = await fetch("/api/token", {
+    const res = await fetch(tokenUrl(), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(code && { "X-Access-Code": code }) },
       body: JSON.stringify({ languageCodes, ...(vocabulary.length && { vocabulary }) }),

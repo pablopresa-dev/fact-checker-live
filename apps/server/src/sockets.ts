@@ -6,13 +6,13 @@ import { Connections, type Conversation } from "./continuity.ts";
 import { type Limits, networkKey, NETWORK_NOTICE, WindowCount } from "./limits.ts";
 import { allowedOrigin, validMessage } from "./protocol.ts";
 
-export function sockets(server: Server, accessCode: string, limits: Limits, production: boolean) {
+export function sockets(server: Server, accessCode: string, limits: Limits, production: boolean, origins: readonly string[] = []) {
   const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 64 * 1024 });
   const pool = new Connections();
   server.on("close", () => pool.stop());
   wss.on("connection", (ws, req) => {
     ws.on("error", () => { if (ws.readyState === ws.OPEN) ws.terminate(); });
-    if (!allowedOrigin(req, production)) return ws.close(4403);
+    if (!allowedOrigin(req, production, origins)) return ws.close(4403);
     const net = limits.network(networkKey(req));
     if (net.open >= limits.max.sockets) return ws.close(4429, NETWORK_NOTICE);
     net.open++;

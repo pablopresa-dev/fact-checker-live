@@ -1,4 +1,4 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 export function protect(res: ServerResponse, host?: string) {
   // Some browsers do not include WebSockets in 'self'. Only reflect a syntactically valid authority.
@@ -24,4 +24,25 @@ export function protect(res: ServerResponse, host?: string) {
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Permissions-Policy",
     "camera=(), geolocation=(), microphone=(self), display-capture=(self), picture-in-picture=(self), screen-wake-lock=(self)");
+}
+
+/**
+ * CORS of /api/token for the origins of ALLOWED_ORIGINS. True if it has answered (a preflight). Any other origin gets
+ * no CORS headers, and without a list nothing changes.
+ */
+export function cors(req: IncomingMessage, res: ServerResponse, origins: readonly string[]): boolean {
+  if (!origins.length) return false;
+  const { origin } = req.headers;
+  const known = origin !== undefined && origins.includes(origin);
+  res.setHeader("Vary", "Origin");
+  // Also on errors: the page has to read why it was refused.
+  if (known) res.setHeader("Access-Control-Allow-Origin", origin);
+  if (req.method !== "OPTIONS") return false;
+  if (known) {
+    res.setHeader("Access-Control-Allow-Methods", "POST");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Access-Code");
+    res.setHeader("Access-Control-Max-Age", "7200");
+  }
+  res.writeHead(known ? 204 : 403).end();
+  return true;
 }
