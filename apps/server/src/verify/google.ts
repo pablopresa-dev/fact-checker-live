@@ -1,3 +1,4 @@
+import { chargeSearch } from "../limits.ts";
 import { ThinkingLevel, type GenerateContentParameters, type GenerateContentResponse, type GroundingMetadata } from "@google/genai";
 import type { Label, Source } from "@fcl/shared";
 import { config, type Thinking } from "../config.ts";
@@ -195,6 +196,7 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal,
         abortSignal: signal,
       },
     };
+    chargeSearch();
     if (retry && opts.marks) opts.marks.retried = true;
     // The retry is not streamed: it only runs when the stream was cut or its answer was unusable.
     if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal, input);

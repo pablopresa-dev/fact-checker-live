@@ -1,11 +1,11 @@
 import { createServer, type ServerResponse } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { WebSocketServer } from "ws";
-import type { ClientMsg, ServerMsg } from "@fcl/shared";
-import { extractAccessCode, INVITE_ERROR, isAuthorized } from "./auth.ts";
+import { extractAccessCode, INVITE_ERROR } from "./auth.ts";
+import { Limits, networkKey, NETWORK_NOTICE } from "./limits.ts";
+import { allowedOrigin } from "./protocol.ts";
+import { sockets } from "./sockets.ts";
 import { config, publicConfig, verifierModelFor } from "./config.ts";
 import { errorMessage } from "./gemini.ts";
-import { Session } from "./session.ts";
 import { serveStatic, staticRoot } from "./static.ts";
 import { createLiveToken, InvalidTokenRequest, tokenLanguageCodes, tokenVocabulary } from "./token.ts";
 
@@ -14,6 +14,7 @@ const MAX_TOKEN_BODY = 32 * 1024;
 
 interface AppServerOptions {
   accessCode?: string;
+  limits?: Limits;
   staticDir?: string;
   createToken?: typeof createLiveToken;
 }
@@ -25,6 +26,11 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 
 export function createAppServer(opts: AppServerOptions = {}) {
   const accessCode = (opts.accessCode ?? config.accessCode).trim();
+  const production = process.env.NODE_ENV === "production";
+  if (production && !accessCode && process.env.ALLOW_OPEN_ACCESS !== "true") {
+    throw new Error("Define ACCESS_CODE o habilita ALLOW_OPEN_ACCESS=true de forma explícita.");
+  }
+  const limits = opts.limits ?? new Limits();
   const createToken = opts.createToken ?? createLiveToken;
   const root = staticRoot(opts.staticDir || config.staticDir || fileURLToPath(new URL("../../web/dist", import.meta.url)));
 
@@ -35,7 +41,11 @@ export function createAppServer(opts: AppServerOptions = {}) {
         return json(res, 200, { ok: true, hasKey: !!config.apiKey, inviteRequired: !!accessCode, config: publicConfig() });
       }
       if (req.method === "POST" && url.pathname === "/api/token") {
-        if (!isAuthorized(extractAccessCode(req, url), accessCode)) {
+        if (!allowedOrigin(req, production)) return json(res, 403, { error: "Acceso no permitido." });
+        const net = limits.network(networkKey(req));
+        const status = net.authorize(extractAccessCode(req, production ? undefined : url), accessCode);
+        if (status === 429) return json(res, 429, { error: NETWORK_NOTICE });
+        if (status !== 200) {
           return json(res, 401, { error: INVITE_ERROR });
         }
         let raw = "";
@@ -44,7 +54,10 @@ export function createAppServer(opts: AppServerOptions = {}) {
           raw += chunk;
           if (raw.length > MAX_TOKEN_BODY) return json(res, 413, { error: "Solicitud demasiado grande." });
         }
-        return json(res, 200, await createToken(tokenLanguageCodes(raw), tokenVocabulary(raw)));
+        const languages = tokenLanguageCodes(raw), terms = tokenVocabulary(raw);
+        const error = net.token();
+        if (error) return json(res, 429, { error });
+        return json(res, 200, await createToken(languages, terms));
       }
       if (root && await serveStatic(root, req, res)) return;
       json(res, 404, { error: "not found" });
@@ -58,44 +71,7 @@ export function createAppServer(opts: AppServerOptions = {}) {
     }
   });
 
-  const wss = new WebSocketServer({ server, path: "/ws" });
-  wss.on("connection", (ws, req) => {
-    ws.on("error", () => ws.terminate());
-    const url = new URL(req.url ?? "/", "http://localhost");
-    if (!isAuthorized(extractAccessCode(req, url), accessCode)) {
-      ws.close(4401, INVITE_ERROR);
-      return;
-    }
-    const send = (msg: ServerMsg) => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
-    };
-    const session = new Session(send, undefined, {
-      today: process.env.SESSION_TODAY,
-      onTimes: (times) => {
-        if (config.verifyTimings) console.log(`[claim] ${JSON.stringify(times)}`);
-      },
-    });
-    const heartbeat = setInterval(() => {
-      if (ws.readyState === ws.OPEN) ws.ping();
-    }, 30_000);
-    ws.on("message", (data) => {
-      let msg: ClientMsg;
-      try {
-        msg = JSON.parse(String(data)) as ClientMsg;
-      } catch {
-        return;
-      }
-      try {
-        session.handle(msg);
-      } catch (err) {
-        send({ type: "notice", level: "error", text: errorMessage(err) });
-      }
-    });
-    ws.on("close", () => {
-      clearInterval(heartbeat);
-      session.close();
-    });
-  });
+  sockets(server, accessCode, limits, production);
   return server;
 }
 

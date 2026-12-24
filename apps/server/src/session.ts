@@ -1,3 +1,4 @@
+import { type Budget, DAILY_NOTICE, SearchLimit, searchBudget } from "./limits.ts";
 import { randomUUID } from "node:crypto";
 import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, VerdictLane } from "@fcl/shared";
 import { cleanBrief, groundClaim, guessedParticipant } from "./brief.ts";
@@ -117,6 +118,7 @@ export interface ClaimTimes extends StageTimings {
 }
 
 export interface SessionOptions {
+  budget?: Budget;
   /**
    * The day the conversation took place (YYYY-MM-DD), for the detector and the verifier. Offline replays pass the
    * broadcast date; a live session leaves it out and uses the current date at each call.
@@ -226,6 +228,16 @@ export class Session {
   /** Claims first heard as an echo. Their words are the call's, whatever the microphone made of them. */
   private readonly echoed = new WeakSet<Claim>();
   private detecting = false;
+  private pendingRecent?: number;
+  private deepRunning = false;
+  private lastLimit?: { text: string; at: number };
+
+  private limited(text: string): void {
+    const now = Date.now();
+    if (this.lastLimit?.text === text && now - this.lastLimit.at < 5000) return;
+    this.lastLimit = { text, at: now };
+    this.send({ type: "notice", level: "warn", text });
+  }
   private detectTurn = 0;
   private detectorCooldownUntil = 0;
   private outOfCreditNoticed = false;
@@ -272,6 +284,11 @@ export class Session {
   private async detect(input: DetectInput, signal: AbortSignal): Promise<DetectedClaim[]> {
     const today = this.today();
     const { brief } = this;
+    const denied = this.options.budget?.reserve("detect", !!input.forced);
+    if (denied) {
+      this.limited(denied);
+      throw new SearchLimit(denied);
+    }
     const found = await this.deps.detect({ ...input, today, ...(brief && { brief }) }, signal);
     const heard = [input.context, input.fresh, input.following].filter(Boolean).join(" ");
     return found.map((d) => {
@@ -309,7 +326,8 @@ export class Session {
         this.onFinal(this.track(undefined), msg.seq, msg.text);
         return;
       case "check_recent":
-        void this.checkRecent(msg.windowMs);
+        this.pendingRecent = msg.windowMs;
+        if (!this.detecting) this.nextDetection();
         return;
       case "check_claim":
         this.checkClaim(msg.claimId);
@@ -325,6 +343,7 @@ export class Session {
         this.send({ type: "brief", brief: this.brief ?? null });
         return;
       case "reset":
+        this.pendingRecent = undefined;
         this.segments = [];
         if (this.brief) this.send({ type: "brief", brief: null });
         this.brief = undefined;
@@ -588,7 +607,10 @@ export class Session {
     }
 
     const work = this.nextWork();
-    if (!work) return;
+    if (!work) {
+      if (this.pendingRecent !== undefined) this.nextDetection();
+      return;
+    }
     const { track, fresh, interim, scannedUpTo, freshText, alreadyScanned, interimPrefix } = work;
     // Only mark the detector busy when a call will actually reach the finally block.
     this.detecting = true;
@@ -652,7 +674,9 @@ export class Session {
       // A final that arrived meanwhile took this interim text as scanned; it was not, so read the final whole.
       for (const s of this.segments) if (s.speaker === speaker && (finalsBefore === undefined || s.seq > finalsBefore)) s.scanned = 0;
       const msg = errorMessage(err);
-      if (err instanceof Timeout) {
+      if (err instanceof SearchLimit) {
+        track.lastScannedSeq = scannedUpTo;
+      } else if (err instanceof Timeout) {
         // The call never answered. Try the same text once more, then move on so the session keeps listening.
         if (++track.timeouts === 1) track.wanted = true;
         else {
@@ -677,7 +701,21 @@ export class Session {
       track.speculativeInFlight = "";
       this.send({ type: "detector_state", busy: false });
     }
-    if ([...this.tracks.values()].some((t) => t.wanted)) void this.runDetect();
+    this.nextDetection();
+  }
+
+  /** Coalesce repeated clicks. Read the cards produced by the current scan before paying for another. */
+  private nextDetection(): void {
+    if (this.closed) return;
+    if (this.pendingRecent !== undefined) {
+      const windowMs = this.pendingRecent;
+      this.pendingRecent = undefined;
+      this.detecting = true;
+      void this.checkRecent(windowMs).finally(() => {
+        this.detecting = false;
+        this.nextDetection();
+      });
+    } else if ([...this.tracks.values()].some(t => t.wanted)) void this.runDetect();
   }
 
   private activeClaims(): Claim[] {
@@ -808,7 +846,7 @@ export class Session {
     if (claim.hold === "ironia") this.jokes.add(claim);
     claim.hold = undefined;
     if (claim.trigger === "button") {
-      // Someone is waiting for it: no budget applies.
+      // Manual checks have their own allowance and share the same worker slots.
       this.verifyBacklog = this.verifyBacklog.filter((c) => c !== claim);
       this.startVerify(claim);
       return;
@@ -869,8 +907,15 @@ export class Session {
     this.verifyTokensAt = now;
   }
 
-  /** An automatic check spends one from the budget, whatever its lanes. What a person asks for spends none. */
+  /** The refillable allowance is for automatic checks only. */
   private startVerify(claim: Claim): void {
+    const denied = this.options.budget?.reserve("verify", claim.trigger === "button");
+    if (denied) {
+      claim.note = denied;
+      this.emit(claim);
+      this.limited(denied);
+      return;
+    }
     if (claim.trigger === "auto") {
       this.refillVerifyTokens(Date.now());
       this.verifyTokens -= 1;
@@ -948,7 +993,13 @@ export class Session {
     let agreed: boolean | undefined;
     try {
       const input = this.verifyInput(claim);
-      const r = await withDeadline(VERIFY_TIMEOUT_MS, ctl.signal, (signal) => this.deps.verify(input, signal, { onFirst }));
+      const run = () => withDeadline(VERIFY_TIMEOUT_MS, ctl.signal, (signal) => this.deps.verify(input, signal, { onFirst }));
+      const budget = this.options.budget;
+      const r = await (budget ? searchBudget.run(() => {
+        if (budget.net.service.take("search")) return true;
+        this.limited(DAILY_NOTICE);
+        return false;
+      }, run) : run());
       if (stale()) return;
       if (!claim.completing) firstVerdict(laneOf(r));
       show(r);
@@ -1000,7 +1051,21 @@ export class Session {
     const claim = this.claims.get(claimId);
     if (!claim || !publicConfig().deep || claim.status !== "done" || claim.completing || this.checks.has(claim)) return;
     if (claim.deep?.status === "done") return;
+    if (this.deepRunning || this.verifying >= MAX_PARALLEL_VERIFY) {
+      this.limited("Hay otra comprobación en marcha. Espera a que termine y vuelve a intentarlo.");
+      return;
+    }
+    const denied = this.options.budget?.reserve("deep", true);
+    if (denied) return this.limited(denied);
+    this.deepRunning = true;
+    this.verifying++;
     const ctl = this.beginCheck(claim);
+    const release = () => {
+      this.deepRunning = false;
+      this.verifying--;
+      this.pumpVerify();
+    };
+    ctl.signal.addEventListener("abort", release, { once: true });
     const stale = () => this.closed || ctl.signal.aborted || this.claims.get(claim.id) !== claim;
     this.dismissed.delete(claim);
     claim.deep = { status: "running" };
@@ -1033,6 +1098,7 @@ export class Session {
       claim.deep = { status: "error", note: `${why} Se mantiene el veredicto.` };
     } finally {
       if (this.checks.get(claim) === ctl) this.checks.delete(claim);
+      if (!ctl.signal.aborted) release();
     }
     claim.surface = true;
     this.emit(claim);
@@ -1135,6 +1201,7 @@ export class Session {
         })),
       );
       const detectMs = Date.now() - t0;
+      if (this.closed || said.some(({ track }) => this.tracks.get(track.speaker) !== track)) return;
       const made = found
         .flat()
         .filter(({ d, text }) => !this.withdrawnIn(found.flat().filter((x) => x.text === text).map((x) => x.d), text).has(d))
@@ -1157,7 +1224,9 @@ export class Session {
         message: made.length ? undefined : "En el último minuto solo he oído opiniones, nada que se pueda comprobar.",
       });
     } catch (err) {
-      this.send({ type: "notice", level: "error", text: `Detector: ${errorMessage(err).slice(0, 200)}` });
+      if (this.closed) return;
+      if (err instanceof SearchLimit) this.send({ type: "focus", claimIds: [], message: err.message });
+      else this.send({ type: "notice", level: "error", text: "No he podido revisar el último minuto." });
     }
   }
 

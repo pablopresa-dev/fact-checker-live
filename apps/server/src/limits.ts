@@ -1,0 +1,147 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHmac, randomBytes } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
+import { isAuthorized } from "./auth.ts";
+
+const MINUTE = 60_000;
+const DAY = 1440 * MINUTE;
+export const DAILY_NOTICE = "Se ha alcanzado el límite de hoy. Puedes seguir consultando las tarjetas y volver mañana.";
+export const NETWORK_NOTICE = "Esta red ha alcanzado su límite. Prueba de nuevo más tarde.";
+const SESSION_NOTICE = "Se ha alcanzado el límite de comprobaciones manuales de esta conversación.";
+
+export function settings(env = process.env) {
+  function limit(key: string, fallback: number) {
+    const value = env[key]?.trim();
+    if (!value) return env.NODE_ENV === "production" ? fallback : Infinity;
+    const n = Number(value);
+    if (!Number.isSafeInteger(n) || n < 0) throw new Error(`Invalid limit: ${key}`);
+    return n;
+  }
+  return {
+    search: limit("DAILY_SEARCH", 1500), deep: limit("DAILY_DEEP", 100),
+    detect: limit("DAILY_DETECT", 30000), token: limit("DAILY_TOKENS", 1500),
+    sockets: limit("IP_CONNECTIONS", 12), tokens: limit("IP_TOKENS_PER_MIN", 30),
+    tokensDaily: limit("IP_TOKENS_PER_DAY", 800), checks: limit("IP_CHECKS_PER_HOUR", 1500),
+    failures: limit("IP_FAILED_CODES_PER_MIN", 12), messages: limit("WS_MESSAGES_PER_SEC", 60),
+    manual: limit("MAX_MANUAL_PER_SESSION", 300), deepSession: limit("MAX_DEEP_PER_SESSION", 30),
+  };
+}
+
+type Daily = "search" | "deep" | "detect" | "token";
+
+export class WindowCount {
+  private times: number[] = [];
+  constructor(private readonly span: number, private readonly max: number) {}
+  full() {
+    const since = Date.now() - this.span;
+    while (this.times.length && this.times[0]! <= since) this.times.shift();
+    return this.times.length >= this.max;
+  }
+  add() {
+    if (Number.isFinite(this.max)) this.times.push(Date.now());
+  }
+}
+
+const salt = randomBytes(32);
+export function networkKey(req: IncomingMessage, cloudRun = !!process.env.K_SERVICE) {
+  // Direct run.app appends the peer on the right. A caller can supply any prefix.
+  const last = cloudRun && req.headers["x-forwarded-for"]?.toString().split(",").at(-1)?.trim();
+  const ip = last && isIP(last) ? last : req.socket.remoteAddress ?? "unknown";
+  return createHmac("sha256", salt).update(ip).digest("hex");
+}
+
+export class Limits {
+  private day = -1;
+  private totals = { search: 0, deep: 0, detect: 0, token: 0 };
+  private networks = new Map<string, Network>();
+  private sweep = 0;
+  constructor(readonly max = settings()) {}
+
+  today() {
+    const day = Math.floor(Date.now() / DAY);
+    if (this.day !== day) {
+      this.day = day;
+      this.totals = { search: 0, deep: 0, detect: 0, token: 0 };
+    }
+    return day;
+  }
+
+  take(kind: Daily) {
+    this.today();
+    if (this.totals[kind] >= this.max[kind]) return false;
+    this.totals[kind]++;
+    return true;
+  }
+
+  network(key: string) {
+    const now = Date.now();
+    if (now >= this.sweep) {
+      for (const [id, net] of this.networks) {
+        if (!net.open && net.last < now - DAY) this.networks.delete(id);
+      }
+      this.sweep = now + MINUTE;
+    }
+    // Fail closed under a flood of distinct peers without evicting active budgets.
+    if (!this.networks.has(key) && this.networks.size >= 20000) key = "overflow";
+    let net = this.networks.get(key);
+    if (!net) this.networks.set(key, net = new Network(this));
+    net.last = now;
+    return net;
+  }
+}
+
+export class Network {
+  open = 0;
+  last = Date.now();
+  private day = -1;
+  private issued = 0;
+  private failures: WindowCount;
+  private tokens: WindowCount;
+  readonly checks: WindowCount;
+  constructor(readonly service: Limits) {
+    this.failures = new WindowCount(MINUTE, service.max.failures);
+    this.tokens = new WindowCount(MINUTE, service.max.tokens);
+    this.checks = new WindowCount(60 * MINUTE, service.max.checks);
+  }
+  authorize(code: string, expected: string) {
+    if (expected && this.failures.full()) return 429;
+    if (isAuthorized(code, expected)) return 200;
+    this.failures.add();
+    return 401;
+  }
+  token() {
+    const day = this.service.today();
+    if (day !== this.day) { this.day = day; this.issued = 0; }
+    if (this.tokens.full() || this.issued >= this.service.max.tokensDaily) return NETWORK_NOTICE;
+    if (!this.service.take("token")) return DAILY_NOTICE;
+    this.tokens.add();
+    this.issued++;
+  }
+}
+
+export class Budget {
+  private manual = 0;
+  private deep = 0;
+  constructor(readonly net: Network) {}
+
+  reserve(kind: "detect" | "verify" | "deep", manual: boolean): string | undefined {
+    const { service, checks } = this.net;
+    if (manual && this.manual >= service.max.manual) return SESSION_NOTICE;
+    if (kind === "deep" && this.deep >= service.max.deepSession) return "Ya has agotado las comprobaciones a fondo de esta conversación.";
+    const check = manual || kind !== "detect";
+    if (check && checks.full()) return NETWORK_NOTICE;
+    if (kind !== "verify" && !service.take(kind)) return DAILY_NOTICE;
+    if (check) checks.add();
+    if (manual) this.manual++;
+    if (kind === "deep") this.deep++;
+  }
+}
+
+// A card can trigger several independent requests, including retries, fast and fallback.
+// Charge at the provider boundary, even when a lane absorbs the error.
+export const searchBudget = new AsyncLocalStorage<() => boolean>();
+export class SearchLimit extends Error {}
+export function chargeSearch() {
+  if (searchBudget.getStore()?.() === false) throw new SearchLimit(DAILY_NOTICE);
+}

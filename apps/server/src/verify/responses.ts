@@ -1,3 +1,4 @@
+import { chargeSearch } from "../limits.ts";
 /**
  * Verifies with a model behind an OpenAI-style Responses API and its provider's own web search: OpenAI (with a
  * ChatGPT plan or an API key), Meta's Model API or Amazon Bedrock. Same rules and answer format as the Google
@@ -71,6 +72,7 @@ export async function verifyWithResponses(engine: ResponsesEngine, input: Verify
       store: false,
     };
     if (ep.planFunded) body.stream = true;
+    chargeSearch();
     const res = await fetch(ep.url, {
       method: "POST",
       headers: { Authorization: `Bearer ${ep.token}`, "Content-Type": "application/json" },

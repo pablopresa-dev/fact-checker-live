@@ -1,3 +1,4 @@
+import { SearchLimit } from "../limits.ts";
 import { config } from "../config.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "../gemini.ts";
 import type { Source, VerdictFrom, VerifierEngine } from "@fcl/shared";
@@ -261,7 +262,7 @@ async function checkWithEngine(input: VerifyInput, signal: AbortSignal, opts: Go
   try {
     return await verifyWithGoogle(input, signal, opts);
   } catch (err) {
-    if (signal.aborted) throw err;
+    if (signal.aborted || err instanceof SearchLimit) throw err;
     const msg = errorMessage(err);
     // A level this model does not have is a setting to fix, not a key without search: falling back for good would
     // quietly turn a measurement of Google into one of Wikipedia.
