@@ -261,7 +261,7 @@ dialog .actions .btn { margin-top: 0; }
 .sheet .why { max-width: 34em; margin-top: .75em; font-size: clamp(20px, 1.6vw, 27px); }
 .explains { color: var(--soft); line-height: 1.5; text-wrap: pretty; }
 .sheet .explains { max-width: 44em; margin-top: .7em; font-size: clamp(17px, 1.15vw, 19px); }
-.sheet > .btn { margin-top: 18px; }
+.sheet > .btn, .sheet > .verdict ~ .row { margin-top: 18px; }
 .arrive > * { animation: arrive .36s cubic-bezier(.2, .8, .2, 1) backwards; }
 .arrive > :nth-child(2) { animation-delay: 90ms; }
 .arrive > :nth-child(3) { animation-delay: 180ms; }
@@ -347,7 +347,7 @@ dialog .actions .btn { margin-top: 0; }
 .aside .entry + .entry { margin-top: 20px; }
 .aside .cite { font-size: 19px; }
 .aside .who { justify-content: flex-start; }
-.entry > .btn, .entry-more > .btn { margin-top: 10px; }
+.entry > .btn, .entry > .row, .entry-more > .btn, .entry-more > .row { margin-top: 10px; }
 .ordered > li { display: grid; grid-template-columns: 3.4em minmax(0, 1.05fr) minmax(0, 1.5fr) minmax(0, .8fr); gap: 6px clamp(18px, 2.4vw, 44px); padding: clamp(18px, 2.8svh, 26px) 0; border-top: 1px solid var(--line); }
 /* The sources have their own column; the details go under the verdict, whatever the height of the rest. */
 .ordered > li { grid-template-rows: auto 1fr; }
@@ -394,10 +394,7 @@ dialog .actions .btn { margin-top: 0; }
 .ground-sides .details { margin-top: 8px; }
 .ground-open li { max-width: 40em; margin-top: 10px; font-size: 18px; }
 .ground .ground-ask { padding: clamp(22px, 2.8vw, 44px); border-radius: clamp(22px, 1.9vw, 32px); background: var(--brand); color: var(--paper); }
-.ground-ask > p { max-width: 24em; margin: 8px 0 20px; font-size: clamp(23px, 2.4vw, 40px); font-weight: 800; line-height: 1.14; text-wrap: balance; }
-.ground-ask .btn { background: var(--paper); color: var(--ink); }
-.ground-ask .btn:hover { background: var(--deep); }
-.ground-ask :focus-visible { outline-color: var(--paper); }
+.ground-ask > p { max-width: 24em; margin: 8px 0 0; font-size: clamp(23px, 2.4vw, 40px); font-weight: 800; line-height: 1.14; text-wrap: balance; }
 .ground section + .row { margin-top: 22px; }
 .ground-from > li { max-width: 44em; padding: 14px 0; border-top: 1px solid var(--line); }
 .ground-from .verdict { margin-top: 4px; font-size: 19px; }

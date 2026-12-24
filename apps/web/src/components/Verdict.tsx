@@ -4,7 +4,6 @@ import { Acierto, Pronostico } from "../features/pronostico/Pronostico";
 import { sePuedeDecir } from "../features/pronostico/logica";
 import type { Pronostico as Pronosticos } from "../features/pronostico/usePronosticos";
 import { BotonCompartir } from "../features/tarjeta/Compartir";
-import { porQueNo } from "../features/tarjeta/contenido";
 import { labelText, localeTag, quote, useLocale } from "../lib/i18n";
 import { Joining, Logo } from "./Logo";
 import { closed, deepText, factOf, gapText, labelOf, pendingText, perplexityUrl, rectifiedText, unconfirmedText, whoSaid } from "./model";
@@ -79,25 +78,30 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** A question to ask at the table. */
-export function Question({ claim, text }: { claim: string; text: string }) {
+export function Question({ text }: { text: string }) {
+  const en = useLocale() === "en";
+  return (
+    <Block title={en ? "To clarify" : "Para aclararlo"}>
+      <p>{text}</p>
+    </Block>
+  );
+}
+
+/** To go on asking elsewhere, with or without a question of its own. One per claim. */
+function AskPerplexity({ claim: c }: { claim: Claim }) {
   const locale = useLocale();
   const en = locale === "en";
   const label = en ? "Ask Perplexity" : "Preguntar en Perplexity";
   return (
-    <Block title={en ? "To clarify" : "Para aclararlo"}>
-      <p>{text}</p>
-      <div className="row">
-        <a
-          className="btn"
-          href={perplexityUrl(claim, text, locale)}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`${label} (${en ? "opens in a new tab" : "se abre en una pestaña nueva"})`}
-        >
-          {label}
-        </a>
-      </div>
-    </Block>
+    <a
+      className="btn"
+      href={perplexityUrl(c.claim, c.question, locale)}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${label} (${en ? "opens in a new tab" : "se abre en una pestaña nueva"})`}
+    >
+      {label}
+    </a>
   );
 }
 
@@ -122,15 +126,14 @@ function Related({ claim: c }: { claim: Claim }) {
   );
 }
 
-/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. «Compartir» goes next to it. */
+/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. Perplexity and «Compartir» go next to it. */
 function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "canDeepen" | "onDeepen">) {
   const locale = useLocale();
   const en = locale === "en";
   const box = useRef<HTMLDivElement>(null);
   const { deep } = c;
   const again = deep?.status === "error" || deep?.status === "kept";
-  const shared = !porQueNo(c);
-  if (c.status !== "done" || (!deep && !canDeepen && !shared)) return null;
+  if (c.status !== "done") return null;
   return (
     <div className="deep" ref={box} tabIndex={-1}>
       <div role="status">
@@ -149,25 +152,24 @@ function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "can
           <p>{en ? "The sources don't make it completely clear." : "Las fuentes no lo dejan del todo claro."}</p>
         ) : null}
       </div>
-      {canDeepen || shared ? (
-        <div className="row">
-          {canDeepen ? (
-            <button
-              type="button"
-              className="btn"
-              title={en ? "Reads full pages. May take up to 40 seconds." : "Lee páginas completas. Puede tardar hasta 40 segundos."}
-              onClick={() => {
-                // The button is about to go: the focus waits for the result here.
-                box.current?.focus({ preventScroll: true });
-                onDeepen();
-              }}
-            >
-              {again ? (en ? "Deep check again" : "Profundizar otra vez") : en ? "Deep check" : "Profundizar"}
-            </button>
-          ) : null}
-          <BotonCompartir claim={c} />
-        </div>
-      ) : null}
+      <div className="row">
+        {canDeepen ? (
+          <button
+            type="button"
+            className="btn"
+            title={en ? "Reads full pages. May take up to 40 seconds." : "Lee páginas completas. Puede tardar hasta 40 segundos."}
+            onClick={() => {
+              // The button is about to go: the focus waits for the result here.
+              box.current?.focus({ preventScroll: true });
+              onDeepen();
+            }}
+          >
+            {again ? (en ? "Deep check again" : "Profundizar otra vez") : en ? "Deep check" : "Profundizar"}
+          </button>
+        ) : null}
+        <AskPerplexity claim={c} />
+        <BotonCompartir claim={c} />
+      </div>
     </div>
   );
 }
@@ -267,6 +269,17 @@ const CheckButton = ({ claim: c, canCheck, onCheck }: Pick<ClaimProps, "claim" |
   ) : null;
 };
 
+/** What can be done about a claim without a verdict. If the check failed, Perplexity is the way out. */
+const PendingActions = (props: Pick<ClaimProps, "claim" | "canCheck" | "onCheck">) =>
+  props.claim.status === "error" ? (
+    <div className="row">
+      <CheckButton {...props} />
+      <AskPerplexity claim={props.claim} />
+    </div>
+  ) : (
+    <CheckButton {...props} />
+  );
+
 /** An explanation longer than this waits in «Más detalles». */
 const SHORT = 240;
 
@@ -305,7 +318,6 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
   const done = c.status === "done";
   const long = (c.explanation?.length ?? 0) > SHORT;
   const left = c.sources.length > 0 || c.searchSuggestions || c.question || c.related?.length;
-  const right = c.consensus || c.completing || c.unconfirmed || c.deep || props.canDeepen || !porQueNo(c);
   return (
     <div className={toneOf(c)}>
       <Cite claim={c} as="h2" />
@@ -325,10 +337,10 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
         <div className="sheet">
           <Verdict claim={c} />
           {c.note && c.note !== pendingText(c, locale) ? <p className="why">{c.note}</p> : null}
-          <CheckButton {...props} />
+          <PendingActions {...props} />
           {c.question ? (
             <div className="more">
-              <Question claim={c.claim} text={c.question} />
+              <Question text={c.question} />
             </div>
           ) : null}
         </div>
@@ -344,33 +356,29 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
               <SecondCheck claim={c} />
             </section>
           ) : null}
-          {left || right ? (
-            <div className="more">
-              {left ? (
-                <div>
-                  {c.sources.length ? (
-                    <Block title={en ? "Sources" : "Fuentes"}>
-                      <SourcesList sources={c.sources} />
-                    </Block>
-                  ) : null}
-                  {c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
-                  {c.question ? <Question claim={c.claim} text={c.question} /> : null}
-                  <Related claim={c} />
-                </div>
+          <div className="more">
+            {left ? (
+              <div>
+                {c.sources.length ? (
+                  <Block title={en ? "Sources" : "Fuentes"}>
+                    <SourcesList sources={c.sources} />
+                  </Block>
+                ) : null}
+                {c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
+                {c.question ? <Question text={c.question} /> : null}
+                <Related claim={c} />
+              </div>
+            ) : null}
+            <div>
+              {c.consensus ? (
+                <Block title={en ? "What they say" : "Qué dicen"}>
+                  <p>{c.consensus}</p>
+                </Block>
               ) : null}
-              {right ? (
-                <div>
-                  {c.consensus ? (
-                    <Block title={en ? "What they say" : "Qué dicen"}>
-                      <p>{c.consensus}</p>
-                    </Block>
-                  ) : null}
-                  <Completing claim={c} />
-                  <Deep {...props} />
-                </div>
-              ) : null}
+              <Completing claim={c} />
+              <Deep {...props} />
             </div>
-          ) : null}
+          </div>
           <details className="details">
             <summary>{en ? "More details" : "Más detalles"}</summary>
             <div className="details-in">
@@ -441,7 +449,7 @@ export function EntryMore({ open, onOpen, children, ...props }: EntryMoreProps) 
   const { claim: c } = props;
   return (
     <>
-      <CheckButton {...props} />
+      <PendingActions {...props} />
       <details className="details" open={open} onToggle={(e) => onOpen(e.currentTarget.open)}>
         <summary>{en ? "More details" : "Más detalles"}</summary>
         <div className="details-in">
@@ -456,7 +464,7 @@ export function EntryMore({ open, onOpen, children, ...props }: EntryMoreProps) 
               <SecondCheck claim={c} />
             </Block>
           ) : null}
-          {c.question ? <Question claim={c.claim} text={c.question} /> : null}
+          {c.question ? <Question text={c.question} /> : null}
           <Related claim={c} />
           <Completing claim={c} />
           <Deep {...props} />

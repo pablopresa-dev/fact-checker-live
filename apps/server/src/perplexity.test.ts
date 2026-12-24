@@ -18,6 +18,23 @@ test("en inglés usa comillas dobles y respeta la puntuación", () => {
   assert.equal(url.searchParams.get("q"), '"It doubled." Since when?');
 });
 
+test("sin pregunta usa una genérica en cada idioma", () => {
+  for (const question of [undefined, "", "  "]) {
+    const es = new URL(perplexityUrl("Subió un 10 %", question, "es"));
+    assert.equal(es.searchParams.get("q"), "«Subió un 10 %.» ¿Es cierto? Explícalo con fuentes.");
+    const en = new URL(perplexityUrl("It doubled", question, "en"));
+    assert.equal(en.searchParams.get("q"), '"It doubled." Is this true? Explain with sources.');
+  }
+});
+
+test("sin pregunta también recorta la afirmación a 400 caracteres", () => {
+  for (const [locale, end] of [["es", "…» ¿Es cierto? Explícalo con fuentes."], ["en", '…" Is this true? Explain with sources.']] as const) {
+    const query = new URL(perplexityUrl("🌍".repeat(500), undefined, locale)).searchParams.get("q")!;
+    assert.equal([...query].length, 400);
+    assert.ok(query.endsWith(end));
+  }
+});
+
 test("recorta a 400 caracteres sin partir emojis ni perder la pregunta", () => {
   const url = new URL(perplexityUrl("🌍".repeat(500), "¿Cuándo?", "es"));
   const query = url.searchParams.get("q")!;

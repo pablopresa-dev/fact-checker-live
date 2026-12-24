@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { Claim, CommonGround, CommonGroundSide } from "@fcl/shared";
-import { Copy } from "../../components/Copy";
 import { Joining } from "../../components/Logo";
 import { closed, factOf, rectifiedText, whoSaid } from "../../components/model";
 import { SearchSuggestions, SourcesList } from "../../components/Sources";
 import { Cite, VerdictWord, toneOf } from "../../components/Verdict";
 import { labelText, useLocale } from "../../lib/i18n";
 import { MINIMO, conDatos, firmaDe } from "./estado";
+import { CompartirTexto } from "./CompartirTexto";
 import { avisoEncuentro, conFiguras, deDonde, palabrasDe, textoPlano } from "./texto";
 
 export interface EstadoEncuentro {
@@ -141,9 +141,6 @@ function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] })
       <section className="ground-ask">
         <h3>{en ? "To keep talking" : "Para seguir hablando"}</h3>
         <p>{g.question}</p>
-        <Copy text={g.question} done={en ? "Question copied." : "Pregunta copiada."}>
-          {en ? "Copy question" : "Copiar la pregunta"}
-        </Copy>
       </section>
     </>
   );
@@ -208,9 +205,7 @@ export function PuntoDeEncuentro({ claims, estado, conectado, principal = true, 
             ) : null}
             <Hecho ground={conFiguras(ground)} claims={claims} />
             <div className="row">
-              <Copy text={textoPlano(ground, locale)} done={en ? "Copied." : "Copiado."}>
-                {en ? "Copy all" : "Copiar todo"}
-              </Copy>
+              <CompartirTexto texto={textoPlano(ground, locale)} />
               {nuevo ? boton(en ? "Search again" : "Volver a buscar", "btn") : null}
               {nuevo ? (
                 <p className="hint">
