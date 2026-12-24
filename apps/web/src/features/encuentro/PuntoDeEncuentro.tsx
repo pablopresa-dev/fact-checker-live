@@ -6,7 +6,7 @@ import { factOf, rectifiedText, whoSaid } from "../../components/model";
 import { SearchSuggestions, SourcesList } from "../../components/Sources";
 import { Cite, VerdictWord, toneOf } from "../../components/Verdict";
 import { MINIMO, conDatos, firmaDe } from "./estado";
-import { AVISO, conFiguras, deDonde, palabrasDe, sinDosLados, textoPlano } from "./texto";
+import { AVISO, conFiguras, deDonde, palabrasDe, textoPlano } from "./texto";
 
 export interface EstadoEncuentro {
   buscando: boolean;
@@ -87,7 +87,6 @@ function Lado({ side, claims }: { side: CommonGroundSide; claims: Claim[] }) {
 }
 
 function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] }) {
-  const nota = sinDosLados(g.sides);
   return (
     <>
       {g.agreed.length ? (
@@ -103,17 +102,16 @@ function Hecho({ ground: g, claims }: { ground: CommonGround; claims: Claim[] })
           </ul>
         </section>
       ) : null}
-      <section>
-        <h3>En qué acertaba cada parte</h3>
-        {nota ? <p className="hint">{nota}</p> : null}
-        {g.sides.length ? (
+      {g.sides.length ? (
+        <section>
+          <h3>En qué acertaba cada parte</h3>
           <ul className="ground-sides" data-sides={g.sides.length}>
             {g.sides.map((s) => (
               <Lado key={s.name} side={s} claims={claims} />
             ))}
           </ul>
-        ) : null}
-      </section>
+        </section>
+      ) : null}
       {g.open.length ? (
         <section className="ground-open">
           <h3>Lo que no resuelven los datos</h3>

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Claim, CommonGround } from "@fcl/shared";
 import { CORTADO, VACIO, buscando, conDatos, cortar, firmaDe, pedir, recibir } from "../../web/src/features/encuentro/estado.ts";
-import { AVISO, deDonde, palabrasDe, sinDosLados, textoPlano } from "../../web/src/features/encuentro/texto.ts";
+import { AVISO, deDonde, palabrasDe, textoPlano } from "../../web/src/features/encuentro/texto.ts";
 import { EJEMPLOS, afirmaciones, type Clave } from "../../web/src/features/encuentro/datos-muestra.ts";
 import { cleanGround, groundInput } from "./wrap-up.ts";
 
@@ -67,14 +67,11 @@ test("the copied text has everything on the screen and nothing literal", () => {
   }
   assert.doesNotMatch(text, /LITERAL|undefined/);
   const bare = textoPlano(ground({ agreed: [], sides: [], open: [] }));
-  assert.match(bare, /no se distinguen posturas enfrentadas/);
-  assert.doesNotMatch(bare, /queda claro|no resuelven|undefined/);
+  assert.doesNotMatch(bare, /queda claro|acertaba|no resuelven|undefined/, "a section with nothing in it is left out");
 });
 
-test("without two sides it says so, and nobody is told what they did in the wrong person", () => {
-  assert.equal(sinDosLados(ground().sides), undefined);
-  assert.match(sinDosLados(ground().sides.slice(0, 1))!, /una postura/);
-  assert.equal(palabrasDe({ name: "Quien defendía eso", claimIds: ["a"] }).right, "Acertaba");
+test("nobody is told what they did in the wrong person", () => {
+  assert.equal(palabrasDe({ name: "La luz es cara", claimIds: ["a"] }).right, "Acertaba");
   assert.deepEqual(deDonde(["b", "no", "a"], claims).map((c) => c.id), ["b", "a"]);
 });
 
@@ -83,16 +80,23 @@ test("the closes of the sample page are ones the server would let through whole"
     const expected: CommonGround = EJEMPLOS[clave][lugar];
     const input = groundInput(afirmaciones(clave, lugar));
     const short = (ids: string[]) => ids.map((id) => `a${input.claims.findIndex((c) => c.id === id) + 1}`);
+    const labels = (ids: string[], wrong: boolean) => ids.filter((id) => {
+      const { label } = input.claims.find((c) => c.id === id)!;
+      return label === "en_parte" || (label === "contradicho") === wrong;
+    });
+    const sides = Object.fromEntries(expected.sides.map((s, i) => [lugar === "persona" ? ["una", "otra"][i] : s.name === "Tú" ? "yo" : "llamada", {
+      grupo: short(s.claimIds),
+      acierta: { texto: s.right ?? "", afirmaciones: s.right ? short(labels(s.claimIds, false)) : [] },
+      sobra: { texto: s.loose ?? "", afirmaciones: s.loose ? short(labels(s.claimIds, true)) : [] },
+    }]));
+    const [a, b] = expected.sides.map((s) => short(s.claimIds)[0]);
     const raw = {
-      titular: expected.headline,
-      claro: expected.agreed.map((a) => ({ texto: a.text, afirmaciones: short(a.claimIds) })),
-      partes: expected.sides.map((s) => ({
-        quien: s.name === "Tú" ? "yo" : s.name === "La llamada" ? "llamada" : "postura", nombre: s.name,
-        acierta: { texto: s.right ?? "", afirmaciones: s.right ? short(s.claimIds) : [] }, sobra: { texto: s.loose ?? "", afirmaciones: s.loose ? short(s.claimIds) : [] },
-      })),
-      sin_resolver: expected.open,
-      pregunta: expected.question,
+      opuestas: [{ a, b }], ...sides,
+      claro: expected.agreed.map((x) => ({ texto: x.text, afirmaciones: short(x.claimIds) })),
+      abierto: expected.open, titulares: [expected.headline], preguntas: [expected.question],
     };
-    assert.deepEqual(cleanGround(raw, input), expected, `${clave} ${lugar}`);
+    const got = cleanGround(raw, input)!;
+    const byName = (g: CommonGround) => ({ ...g, sides: [...g.sides].sort((x, y) => x.name.localeCompare(y.name)) });
+    assert.deepEqual(byName(got), byName(expected), `${clave} ${lugar}`);
   }
 });

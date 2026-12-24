@@ -222,8 +222,8 @@ const GROUND: CommonGround = {
     { text: "Hay once países de la UE que la pagan más cara.", claimIds: [SAID[5]!.id] },
   ],
   sides: [
-    { name: place === "llamada" ? "La llamada" : "Quien defendía que es la más cara", loose: "No es la más cara: la de Irlanda cuesta más.", claimIds: [SAID[5]!.id] },
-    { name: place === "llamada" ? "Tú" : "Quien defendía que cuesta menos", right: "Se paga menos que la media.", claimIds: [SAID[4]!.id] },
+    { name: place === "llamada" ? "La llamada" : "Pagamos la luz más cara de Europa", loose: "No es la más cara: la de Irlanda cuesta más.", claimIds: [SAID[5]!.id] },
+    { name: place === "llamada" ? "Tú" : "Aquí la luz cuesta menos que la media de Europa", right: "Se paga menos que la media.", claimIds: [SAID[4]!.id] },
   ],
   open: ["Si lo que se paga es mucho o poco para lo que gana cada casa."],
   question: "¿Qué parte de la factura os parece más difícil de asumir?",

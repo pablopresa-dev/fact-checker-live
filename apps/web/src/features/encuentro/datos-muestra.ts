@@ -29,10 +29,11 @@ interface Ejemplo {
   llamada: CommonGround;
 }
 
-/** The same close in both places: only the names of the sides change. */
-function ejemplo(nombre: string, claims: Claim[], ground: Omit<CommonGround, "sides">, lados: (Omit<CommonGround["sides"][number], "name"> & { postura: string; quien: string })[]): Ejemplo {
-  const con = (clave: "postura" | "quien"): CommonGround => ({ ...ground, sides: lados.map(({ postura, quien, ...l }) => ({ name: clave === "postura" ? postura : quien, ...l })) });
-  return { nombre, claims, persona: con("postura"), llamada: con("quien") };
+/** The same close in both places. In person a side is called by what was said, as the server does. */
+function ejemplo(nombre: string, claims: Claim[], ground: Omit<CommonGround, "sides">, lados: (Omit<CommonGround["sides"][number], "name"> & { quien: string })[]): Ejemplo {
+  const con = (nombreDe: (l: (typeof lados)[number]) => string): CommonGround =>
+    ({ ...ground, sides: lados.map((l) => ({ name: nombreDe(l), ...(l.right && { right: l.right }), ...(l.loose && { loose: l.loose }), claimIds: l.claimIds })) });
+  return { nombre, claims, persona: con((l) => claims.find((c) => c.id === l.claimIds[0])!.claim.replace(/\.$/, "")), llamada: con((l) => l.quien) };
 }
 
 export const EJEMPLOS = {
@@ -43,37 +44,35 @@ export const EJEMPLOS = {
       claim("luz-2", "yo", "en_parte", "La luz de aquí es de las más baratas de Europa.", "Está a mitad de tabla: un 11 % menos que la media de la UE.", ["luz"]),
     ],
     {
-      headline: "La luz no es ni la más cara ni de las más baratas: estamos a mitad de tabla.",
-      agreed: [
-        { text: "Pagamos un 11 % menos que la media de la UE.", claimIds: ["luz-2"] },
-        { text: "Hay once países de la UE que la pagan más cara.", claimIds: ["luz-1"] },
-      ],
-      open: ["Si lo que se paga es mucho o poco para lo que gana cada casa."],
-      question: "¿Qué parte de la factura os parece más difícil de asumir?",
+      headline: "Ni la más cara ni de las más baratas: con la luz estamos a mitad de tabla.",
+      agreed: [{ text: "Hay once países de la UE que la pagan más cara.", claimIds: ["luz-1"] }],
+      open: ["Qué preferís, una tarifa fija o una que cambie cada hora."],
+      question: "¿Qué parte de la factura os cuesta más asumir?",
     },
     [
-      { postura: "Quien defendía que es la más cara", quien: "La llamada", loose: "No es la más cara: once países de la UE pagan más.", claimIds: ["luz-1"] },
-      { postura: "Quien defendía que es de las más baratas", quien: "Tú", right: "Se paga menos que la media: un 11 % menos.", loose: "Estar a mitad de tabla no es estar entre las más baratas.", claimIds: ["luz-2"] },
+      { quien: "La llamada", loose: "No es la más cara.", claimIds: ["luz-1"] },
+      { quien: "Tú", right: "Se paga un 11 % menos que la media.", loose: "No está entre las más baratas.", claimIds: ["luz-2"] },
     ],
   ),
   alemania: ejemplo(
     "Trabajar aquí y en Alemania",
     [
-      claim("ale-1", "yo", "respaldado", "Aquí echamos más horas que en Alemania.", "Son 300 horas más por trabajador al año.", ["ocde"]),
-      claim("ale-2", "llamada", "en_parte", "En Alemania sí que trabajan, no como aquí.", "Aquí echamos 300 horas más al año, pero cada hora alemana rinde un 28 % más.", ["ocde", "prod"]),
+      claim("ale-1", "llamada", "contradicho", "En Alemania se trabajan más horas que aquí.", "Aquí son 300 horas más por trabajador al año.", ["ocde"]),
+      claim("ale-2", "yo", "respaldado", "Aquí echamos más horas que en Alemania.", "Son 300 horas más por trabajador al año.", ["ocde"]),
+      claim("ale-3", "llamada", "respaldado", "En Alemania cada hora rinde más.", "Cada hora alemana rinde un 28 % más.", ["prod"]),
     ],
     {
-      headline: "Aquí echamos más horas y en Alemania cada hora rinde más: las dos cosas son ciertas.",
+      headline: "Tenéis razón los dos: aquí se echan más horas y allí cada hora rinde más.",
       agreed: [
-        { text: "Aquí se trabajan 300 horas más por trabajador al año.", claimIds: ["ale-1", "ale-2"] },
-        { text: "Cada hora de trabajo en Alemania rinde un 28 % más.", claimIds: ["ale-2"] },
+        { text: "La diferencia es de 300 horas por trabajador al año.", claimIds: ["ale-1", "ale-2"] },
+        { text: "Una hora de trabajo alemana rinde un 28 % más.", claimIds: ["ale-3"] },
       ],
-      open: ["Por qué rinde menos cada hora aquí.", "Si es mejor trabajar menos horas o cobrar más por ellas."],
+      open: ["Si es mejor trabajar menos horas y que rindan más."],
       question: "¿Qué cambiaríais en vuestro trabajo para que cada hora cundiera más?",
     },
     [
-      { postura: "Quien defendía que aquí se echan más horas", quien: "Tú", right: "Son 300 horas más por trabajador al año.", claimIds: ["ale-1"] },
-      { postura: "Quien defendía que en Alemania sí que trabajan", quien: "La llamada", right: "Cada hora alemana rinde un 28 % más.", loose: "En horas trabajadas es al revés: aquí se echan más.", claimIds: ["ale-2"] },
+      { quien: "La llamada", right: "Allí el tiempo de trabajo cunde más.", loose: "No se echan más horas que aquí.", claimIds: ["ale-1", "ale-3"] },
+      { quien: "Tú", right: "Aquí la jornada es más larga.", claimIds: ["ale-2"] },
     ],
   ),
   rojo: ejemplo(
@@ -84,13 +83,13 @@ export const EJEMPLOS = {
     ],
     {
       headline: "Papá Noel ya iba de rojo antes de Coca‑Cola, aunque no desde siempre.",
-      agreed: [{ text: "Ya salía de rojo en la portada de la revista Puck en 1905.", claimIds: ["noel-1"] }],
-      open: ["Cuánto pesa la publicidad en cómo lo imaginamos hoy."],
+      agreed: [{ text: "En 1905 ya salía de rojo en la portada de la revista Puck.", claimIds: ["noel-1"] }],
+      open: [],
       question: "¿Qué otras costumbres de Navidad creéis que son más nuevas de lo que parecen?",
     },
     [
-      { postura: "Quien defendía que fue cosa de Coca‑Cola", quien: "La llamada", loose: "El rojo es anterior: ya estaba en una portada de 1905.", claimIds: ["noel-1"] },
-      { postura: "Quien defendía que ha sido así toda la vida", quien: "Tú", right: "Iba de rojo antes de Coca‑Cola.", loose: "No fue siempre así.", claimIds: ["noel-2"] },
+      { quien: "La llamada", loose: "El color no viene de la marca.", claimIds: ["noel-1"] },
+      { quien: "Tú", right: "Vestía así antes de los anuncios.", loose: "No fue siempre así.", claimIds: ["noel-2"] },
     ],
   ),
 } satisfies Record<string, Ejemplo>;
