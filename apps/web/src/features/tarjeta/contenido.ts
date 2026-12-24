@@ -1,6 +1,7 @@
-import { LABEL_TEXT, type Claim, type Label } from "@fcl/shared";
+import type { Claim, Label, UiLocale } from "@fcl/shared";
 import { closed } from "../../components/model";
 import { safeUrl } from "../../components/report-text";
+import { labelText } from "../../lib/i18n";
 import { APP_NAME } from "../../name";
 
 /**
@@ -10,7 +11,17 @@ import { APP_NAME } from "../../name";
 export const DATO_EN_LA_IMAGEN = false;
 
 export const PIE = "Comprobado automáticamente. Mira las fuentes.";
+const PIE_EN = "Checked automatically. Check the sources.";
 export const AVISO_NOMBRE = "Nombra a alguien: comprueba que quieres compartirlo.";
+const AVISO_NOMBRE_EN = "Mentions someone: make sure you want to share this.";
+
+export function pieDe(locale: UiLocale = "es"): string {
+  return locale === "en" ? PIE_EN : PIE;
+}
+
+export function avisoNombreDe(locale: UiLocale = "es"): string {
+  return locale === "en" ? AVISO_NOMBRE_EN : AVISO_NOMBRE;
+}
 
 export type Veredicto = Exclude<Label, "sin_datos">;
 
@@ -50,9 +61,9 @@ export function porQueNo(c: Claim): Motivo | undefined {
 }
 
 /** «falso.»: lo que va detrás de los dos puntos. */
-export const enMinuscula = (label: Label) => `${LABEL_TEXT[label].toLowerCase()}.`;
+export const enMinuscula = (label: Label, locale: UiLocale = "es") => `${labelText(label, locale).toLowerCase()}.`;
 
-export function contenidoDe(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): Contenido | undefined {
+export function contenidoDe(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN, locale: UiLocale = "es"): Contenido | undefined {
   if (porQueNo(c)) return undefined;
   const fuentes = fuentesDe(c);
   const dato = conDato ? closed(limpia(c.summary ?? "")) : "";
@@ -61,28 +72,31 @@ export function contenidoDe(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): Con
     frase: closed(limpia(c.claim)),
     label: c.label as Veredicto,
     ...(dato && { dato }),
-    fuente: `Fuente: ${fuentes[0]!.nombre}${mas ? ` y ${mas} más` : ""}`,
+    fuente:
+      locale === "en"
+        ? `Source: ${fuentes[0]!.nombre}${mas ? ` and ${mas} more` : ""}`
+        : `Fuente: ${fuentes[0]!.nombre}${mas ? ` y ${mas} más` : ""}`,
   };
 }
 
 /** Lo mismo que la imagen, para quien no la ve. */
-export function enPalabras(c: Contenido): string {
-  return [c.frase, `${APP_NAME}: ${enMinuscula(c.label)}`, c.dato, c.fuente, PIE].filter(Boolean).join("\n");
+export function enPalabras(c: Contenido, locale: UiLocale = "es"): string {
+  return [c.frase, `${APP_NAME}: ${enMinuscula(c.label, locale)}`, c.dato, c.fuente, pieDe(locale)].filter(Boolean).join("\n");
 }
 
-export function textoConEnlaces(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): string | undefined {
+export function textoConEnlaces(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN, locale: UiLocale = "es"): string | undefined {
   if (porQueNo(c)) return undefined;
   const dato = conDato ? closed(limpia(c.summary ?? "")) : "";
   const fuentes = fuentesDe(c);
   return [
     closed(limpia(c.claim)),
-    `${APP_NAME}: ${enMinuscula(c.label!)}`,
+    `${APP_NAME}: ${enMinuscula(c.label!, locale)}`,
     ...(dato ? [dato] : []),
     "",
-    fuentes.length > 1 ? "Fuentes:" : "Fuente:",
+    locale === "en" ? (fuentes.length > 1 ? "Sources:" : "Source:") : fuentes.length > 1 ? "Fuentes:" : "Fuente:",
     ...fuentes.map((f) => (f.nombre === f.url ? f.url : `${f.nombre}: ${f.url}`)),
     "",
-    PIE,
+    pieDe(locale),
   ].join("\n");
 }
 

@@ -1,4 +1,4 @@
-import type { Claim, CommonGround, Label, Source, Speaker } from "@fcl/shared";
+import type { Claim, CommonGround, Label, Source, Speaker, UiLocale } from "@fcl/shared";
 
 /** The three examples of the approved mock-up. For the preview and the tests: nothing here reaches the app. */
 
@@ -96,9 +96,88 @@ export const EJEMPLOS = {
 
 export type Clave = keyof typeof EJEMPLOS;
 
+const F_EN: Record<string, Source> = {
+  snopes: { title: "Snopes, the origin of Santa's suit", url: "https://www.snopes.com/fact-check/coca-cola-santa-claus-origin/" },
+  coca: { title: "Coca\u2011Cola, Sundblom's Santa", url: "https://www.coca-colacompany.com/about-us/history/haddon-sundblom-and-the-coca-cola-santas" },
+  wiki: { title: "Wikipedia, Santa Claus", url: "https://en.wikipedia.org/wiki/Santa_Claus" },
+  ocde: { title: "OECD, hours worked", url: "https://data.oecd.org/emp/hours-worked.htm" },
+  prod: { title: "Eurostat, output per hour", url: "https://ec.europa.eu/eurostat/databrowser/view/tesem160/default/table" },
+  luz: { title: "Eurostat, electricity prices", url: "https://ec.europa.eu/eurostat/statistics-explained/index.php/Electricity_price_statistics" },
+};
+
+const SUGERENCIAS_EN = `<style>.c{display:flex;gap:8px;padding:10px;border-radius:8px;background:#1f1f1f;font:14px/20px sans-serif;overflow:auto;white-space:nowrap}.c a{padding:5px 14px;border:1px solid #3c4043;border-radius:16px;color:#fff;text-decoration:none}</style><div class="c"><a href="https://example.com/?q=1">example suggested search</a><a href="https://example.com/?q=2">another example</a></div>`;
+
+const claimEn = (id: string, who: Speaker, label: Label, text: string, summary: string, fuentes: string[]): Claim => ({
+  id, claim: text, quote: text, score: 1, kind: "hecho", speaker: who, status: "done", label, summary, sources: fuentes.map((f) => F_EN[f]!),
+  ...(fuentes.length && { searchSuggestions: SUGERENCIAS_EN }), verifier: "google", trigger: "auto", surface: true, segSeq: 1, speculative: false, timings: {},
+  createdAt: Date.UTC(2026, 11, 24, 20, 30),
+});
+
+const EJEMPLOS_EN: Record<Clave, Ejemplo> = {
+  luz: ejemplo(
+    "The price of electricity",
+    [
+      claimEn("luz-1", "llamada", "contradicho", "Spain pays the highest electricity in Europe.", "Eleven EU countries pay more.", ["luz"]),
+      claimEn("luz-2", "yo", "en_parte", "Spain has some of the cheapest electricity in Europe.", "It's right in the middle: 11% less than the EU average.", ["luz"]),
+    ],
+    {
+      headline: "Neither the highest nor among the cheapest: Spain is right in the middle on electricity.",
+      agreed: [{ text: "Eleven EU countries pay more for household electricity.", claimIds: ["luz-1"] }],
+      open: ["Whether you prefer a fixed rate or one that changes every hour."],
+      question: "Which part of the bill is hardest for you to absorb?",
+    },
+    [
+      { quien: "The call", loose: "The claim doesn't hold up.", claimIds: ["luz-1"] },
+      { quien: "You", right: "Spain pays 11% less than the average.", loose: "It's not among the cheapest.", claimIds: ["luz-2"] },
+    ],
+  ),
+  alemania: ejemplo(
+    "Working in Spain and Germany",
+    [
+      claimEn("ale-1", "llamada", "contradicho", "Germany works more hours than Spain.", "Spain works 300 more hours per worker a year.", ["ocde"]),
+      claimEn("ale-2", "yo", "respaldado", "Spain works more hours than Germany.", "That's 300 more hours per worker a year.", ["ocde"]),
+      claimEn("ale-3", "llamada", "respaldado", "Each German hour produces more.", "Each German hour produces 28% more.", ["prod"]),
+    ],
+    {
+      headline: "You're both right: Spain works more hours and each German hour produces more.",
+      agreed: [
+        { text: "The gap is 300 hours per worker a year.", claimIds: ["ale-1", "ale-2"] },
+        { text: "One German working hour produces 28% more.", claimIds: ["ale-3"] },
+      ],
+      open: ["Whether it's better to work fewer hours with higher output."],
+      question: "What would you change at work so each hour went further?",
+    },
+    [
+      { quien: "The call", right: "Working time produces more there.", loose: "They don't work more hours than Spain.", claimIds: ["ale-1", "ale-3"] },
+      { quien: "You", right: "The work year is longer in Spain.", claimIds: ["ale-2"] },
+    ],
+  ),
+  rojo: ejemplo(
+    "Santa's red suit",
+    [
+      claimEn("noel-1", "llamada", "contradicho", "Santa wears red because of Coca\u2011Cola.", "He already appeared in red on the cover of Puck in 1905.", ["snopes", "coca", "wiki"]),
+      claimEn("noel-2", "yo", "en_parte", "Santa has always worn red.", "He wore red before Coca\u2011Cola, though not always.", ["wiki"]),
+    ],
+    {
+      headline: "Santa wore red before Coca\u2011Cola, though not from the very beginning.",
+      agreed: [{ text: "In 1905 he already appeared in red on the cover of Puck.", claimIds: ["noel-1"] }],
+      open: [],
+      question: "What other Christmas traditions do you think are newer than they seem?",
+    },
+    [
+      { quien: "The call", loose: "The claim doesn't hold up.", claimIds: ["noel-1"] },
+      { quien: "You", right: "He dressed like that before the ads.", loose: "It wasn't always that way.", claimIds: ["noel-2"] },
+    ],
+  ),
+};
+
+export function ejemplosFor(locale: UiLocale = "es"): Record<Clave, Ejemplo> {
+  return locale === "en" ? EJEMPLOS_EN : EJEMPLOS;
+}
+
 /** In person the claims do not say who, because the app does not know. */
-export function afirmaciones(clave: Clave, lugar: Lugar): Claim[] {
-  const { claims } = EJEMPLOS[clave];
+export function afirmaciones(clave: Clave, lugar: Lugar, locale: UiLocale = "es"): Claim[] {
+  const { claims } = ejemplosFor(locale)[clave];
   return lugar === "llamada" ? claims : claims.map(({ speaker: _, ...c }) => c);
 }
 

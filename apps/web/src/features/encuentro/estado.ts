@@ -1,4 +1,4 @@
-import type { Claim, ClientMsg, CommonGround, ServerMsg, Topic, WrapUpWant } from "@fcl/shared";
+import type { Claim, ClientMsg, CommonGround, ServerMsg, Topic, UiLocale, WrapUpWant } from "@fcl/shared";
 import { cuentan } from "../numeros/datos";
 
 /** What the browser knows about the close of the conversation. Pure: the hook and the tests share it. Only in memory. */
@@ -19,6 +19,8 @@ export const VACIO: EstadoCierre = { pedidos: [] };
 
 export const CORTADO = "Se cortó la conexión antes de terminar. Vuelve a intentarlo.";
 const SIN_RESPUESTA = "No se ha podido completar. Vuelve a intentarlo.";
+const CORTADO_EN = "Connection dropped before finishing. Try again.";
+const SIN_RESPUESTA_EN = "Couldn't complete this. Try again.";
 
 /** Checked, with data for or against, and not taken back by whoever said it. The server counts the same ones. */
 export const conDatos = (claims: Claim[]) =>
@@ -47,7 +49,7 @@ function esDeAqui(ground: CommonGround, claims: Claim[]): boolean {
   return [...ground.agreed, ...ground.sides].every((x) => x.claimIds.every((id) => ids.has(id)));
 }
 
-export function recibir(e: EstadoCierre, msg: Reply, claims: Claim[]): EstadoCierre {
+export function recibir(e: EstadoCierre, msg: Reply, claims: Claim[], locale: UiLocale = "es"): EstadoCierre {
   // After a cut the server may have forgotten the first ones: their topics stay.
   const [pedido, ...pedidos] = e.pedidos;
   // Nobody is waiting: it belongs to a conversation that is over.
@@ -55,11 +57,11 @@ export function recibir(e: EstadoCierre, msg: Reply, claims: Claim[]): EstadoCie
   const estado: EstadoCierre = { ...e, pedidos, ...(msg.topics && { temas: { ...e.temas, ...msg.topics } }) };
   if (!pedido.want.includes("ground")) return estado;
   if (msg.ground && esDeAqui(msg.ground, claims)) return { ...estado, ground: msg.ground, firma: pedido.firma, error: undefined };
-  return { ...estado, error: msg.note ?? SIN_RESPUESTA };
+  return { ...estado, error: msg.note ?? (locale === "en" ? SIN_RESPUESTA_EN : SIN_RESPUESTA) };
 }
 
 /** The connection is gone: what was asked through it will not be answered. What was found stays. */
-export function cortar(e: EstadoCierre): EstadoCierre {
+export function cortar(e: EstadoCierre, locale: UiLocale = "es"): EstadoCierre {
   if (!e.pedidos.length) return e;
-  return { ...e, pedidos: [], ...(buscando(e, "ground") && { error: CORTADO }) };
+  return { ...e, pedidos: [], ...(buscando(e, "ground") && { error: locale === "en" ? CORTADO_EN : CORTADO }) };
 }

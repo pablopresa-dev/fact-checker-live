@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { UiLocale } from "@fcl/shared";
 import { alCambiarSiempre, almacenLocal, leerSiempre, ponerSiempre, type Almacen } from "./almacen";
 import { construirSesion, type Conversacion } from "./datos";
 
@@ -25,13 +26,17 @@ export interface Guardado {
  * Saves the conversation in this device, only with permission: for this one, or «Guardar siempre». While there is
  * permission it follows the changes, always over the same record.
  */
-export function useGuardado(conversacion: Conversacion, almacen: Almacen = almacenLocal): Guardado {
+export function useGuardado(conversacion: Conversacion, almacen: Almacen = almacenLocal, locale: UiLocale = "es"): Guardado {
   const { claims, place, span, topics, guesses, who, title } = conversacion;
   const from = span?.from;
   const to = span?.to;
   const session = useMemo(
-    () => construirSesion({ claims, place, topics, guesses, who, title, ...(from !== undefined && to !== undefined && { span: { from, to } }) }),
-    [claims, place, from, to, topics, guesses, who, title],
+    () =>
+      construirSesion(
+        { claims, place, topics, guesses, who, title, ...(from !== undefined && to !== undefined && { span: { from, to } }) },
+        locale,
+      ),
+    [claims, place, from, to, topics, guesses, who, title, locale],
   );
   const id = session?.id;
   const siempre = useSiempre();
@@ -119,9 +124,25 @@ export function useGuardado(conversacion: Conversacion, almacen: Almacen = almac
 }
 
 const LO_DEMAS = "Lo demás se borra al empezar otra conversación o cerrar la página.";
+const THE_REST = "Everything else is deleted when you start another conversation or close the page.";
 
 /** What is kept and what is not, for every screen that says it. It has to be true with each setting and each answer. */
-export function fraseGuardado({ estado, siempre }: Pick<Guardado, "estado" | "siempre">): string {
+export function fraseGuardado({ estado, siempre }: Pick<Guardado, "estado" | "siempre">, locale: UiLocale = "es"): string {
+  if (locale === "en") {
+    switch (estado) {
+      case "guardada":
+      case "guardando":
+        return `Results are saved on this device. ${THE_REST}`;
+      case "error":
+        return "Anything that couldn't be saved is deleted when you start another conversation or close the page.";
+      case "rechazada":
+        return "Nothing is saved unless you download it: it's deleted when you start another conversation or close the page.";
+      default:
+        return siempre
+          ? `Once there are checked claims, results will be saved on this device. ${THE_REST}`
+          : `Only what you choose to save at the end is kept. ${THE_REST}`;
+    }
+  }
   switch (estado) {
     case "guardada":
     case "guardando":

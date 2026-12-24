@@ -1,5 +1,6 @@
-import { LABEL_TEXT, TOPIC_TEXT } from "@fcl/shared";
-import { LUGAR_TEXTO, diaDe, frasesDe, horaDe } from "./calculo";
+import type { UiLocale } from "@fcl/shared";
+import { labelText, topicText } from "../../lib/i18n";
+import { diaDe, frasesDe, horaDe, lugarTexto } from "./calculo";
 import { VERSION, type SavedSession } from "./datos";
 
 /** The files with everything saved. Pure: the screen is the one that downloads them. */
@@ -10,27 +11,32 @@ function celda(text: string): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-const COLUMNAS = ["Conversación", "Título", "Día", "Hora", "Lugar", "Persona", "Tema", "Afirmación", "Veredicto", "Pronóstico"];
+const COLUMNAS: Record<UiLocale, string[]> = {
+  es: ["Conversación", "Título", "Día", "Hora", "Lugar", "Persona", "Tema", "Afirmación", "Veredicto", "Pronóstico"],
+  en: ["Conversation", "Title", "Date", "Time", "Place", "Person", "Topic", "Claim", "Verdict", "Guess"],
+};
 
-/** With semicolons and a byte order mark: what a spreadsheet in Spanish opens in columns and with its accents. */
-export function aCsv(sesiones: SavedSession[]): string {
+/** With semicolons in Spanish and commas in English, plus a byte order mark for spreadsheet apps. */
+export function aCsv(sesiones: SavedSession[], locale: UiLocale = "es"): string {
+  const sep = locale === "en" ? "," : ";";
   const rows = frasesDe(sesiones).map(({ frase, sesion }) => [
     sesion.id,
     sesion.title ?? "",
     diaDe(frase.at),
     horaDe(frase.at),
-    LUGAR_TEXTO[sesion.place],
+    lugarTexto(sesion.place, locale),
     frase.who ?? "",
-    frase.topic ? TOPIC_TEXT[frase.topic] : "",
+    frase.topic ? topicText(frase.topic, locale) : "",
     frase.claim,
-    LABEL_TEXT[frase.label],
-    frase.guess ? LABEL_TEXT[frase.guess] : "",
+    labelText(frase.label, locale),
+    frase.guess ? labelText(frase.guess, locale) : "",
   ]);
-  return `\uFEFF${[COLUMNAS, ...rows].map((r) => `${r.map(celda).join(";")}\r\n`).join("")}`;
+  return `\uFEFF${[COLUMNAS[locale], ...rows].map((r) => `${r.map(celda).join(sep)}\r\n`).join("")}`;
 }
 
 export function aJson(sesiones: SavedSession[]): string {
   return `${JSON.stringify({ formato: "en-numeros", v: VERSION, sesiones }, null, 2)}\n`;
 }
 
-export const nombreArchivo = (now: number, ext: "csv" | "json") => `en-numeros-${diaDe(now)}.${ext}`;
+export const nombreArchivo = (now: number, ext: "csv" | "json", locale: UiLocale = "es") =>
+  `${locale === "en" ? "in-numbers" : "en-numeros"}-${diaDe(now)}.${ext}`;

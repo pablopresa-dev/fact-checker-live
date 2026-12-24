@@ -1,11 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { ACTS, FONT_SAMPLE, Said, plain, type Names } from "./acts";
+import type { UiLocale } from "@fcl/shared";
+import { useLocale } from "../lib/i18n";
+import { FONT_SAMPLE, Said, actsFor, plain, type Act, type Names } from "./acts";
 import { Logo } from "./Logo";
 import type { Place } from "./model";
 import { Show, type Scene } from "./show";
 
-const NAMES: Record<Place, Names> = { persona: ["Marta", "Tú"], llamada: ["La llamada", "Tú"] };
+const NAMES: Record<UiLocale, Record<Place, Names>> = {
+  es: { persona: ["Marta", "Tú"], llamada: ["La llamada", "Tú"] },
+  en: { persona: ["The table", "You"], llamada: ["The call", "You"] },
+};
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 const onReduced = (fn: () => void) => {
@@ -32,14 +37,15 @@ interface Props {
 
 /** The first screen, with a made-up discussion that shows what the app does. It uses no microphone and makes no sound. */
 export function Cover({ place, frozen, menu, children }: Props) {
+  const locale = useLocale();
   const still = useSyncExternalStore(onReduced, () => reduced.matches);
   const [scene, setScene] = useState<Scene>({ act: frozen ?? 0, stage: "voices", shouts: 0, run: 0 });
   const [playing, setPlaying] = useState(frozen === undefined);
   const stage = useRef<HTMLElement>(null);
   const show = useRef<Show>(undefined);
   const call = place === "llamada";
-  const now = useRef({ call, playing });
-  now.current = { call, playing };
+  const now = useRef({ call, playing, still, frozen });
+  now.current = { call, playing, still, frozen };
 
   useEffect(() => {
     const element = stage.current!;
@@ -98,8 +104,18 @@ export function Cover({ place, frozen, menu, children }: Props) {
     });
   }, [place]);
 
-  const names = NAMES[place];
-  const act = ACTS[scene.act]!;
+  const shownLocale = useRef(locale);
+  useEffect(() => {
+    if (shownLocale.current === locale) return;
+    shownLocale.current = locale;
+    // When running (or reduced-motion), restart the current act so call window sizing and word animations match the new language.
+    if (now.current.playing || now.current.still) {
+      queueMicrotask(() => show.current?.start(now.current.call));
+    }
+  }, [locale]);
+
+  const names = NAMES[locale][place];
+  const act = actsFor(locale)[scene.act]!;
   const data = scene.stage === "data";
   /** In a call the shouts take the place of the phrase, each one in its window. */
   const shoutOf = (side: number) => (call ? act.shouts.findLast((_, k) => k < scene.shouts && k % 2 === side) : undefined);
@@ -116,7 +132,11 @@ export function Cover({ place, frozen, menu, children }: Props) {
             <button
               type="button"
               className="quiet"
-              aria-label={playing ? "Pausar la demostración" : "Seguir con la demostración"}
+              aria-label={
+                locale === "en"
+                  ? playing ? "Pause the demo" : "Resume the demo"
+                  : playing ? "Pausar la demostración" : "Seguir con la demostración"
+              }
               onClick={() => setPlaying(!playing)}
             >
               <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
@@ -128,8 +148,9 @@ export function Cover({ place, frozen, menu, children }: Props) {
         </div>
       </header>
       <p className="sr-only">
-        Demostración con ejemplos: dos personas discuten por un dato, se callan y sale una tarjeta con el dato, en qué acertaba cada una, un
-        gráfico y la fuente.
+        {locale === "en"
+          ? "Example demo: two people argue over a fact, pause, and a card appears with the fact, what each one got right, a chart, and the source."
+          : "Demostración con ejemplos: dos personas discuten por un dato, se callan y sale una tarjeta con el dato, en qué acertaba cada una, un gráfico y la fuente."}
       </p>
       <section ref={stage} className="stage" aria-hidden="true">
         {[0, 1].map((side) => (
@@ -154,7 +175,7 @@ export function Cover({ place, frozen, menu, children }: Props) {
                 <span>{text}</span>
               </div>
             ))}
-        {data ? <Solution key={scene.run} act={scene.act} names={names} /> : null}
+        {data ? <Solution key={`${scene.run}-${locale}`} act={act} names={names} /> : null}
         <i className="dot a" />
         <i className="dot b" />
       </section>
@@ -164,8 +185,8 @@ export function Cover({ place, frozen, menu, children }: Props) {
 }
 
 /** What each one said, with what was wrong crossed out, and the fact. */
-function Solution({ act, names }: { act: number; names: Names }) {
-  const { said, short, rest, credit, room, chart } = ACTS[act]!;
+function Solution({ act, names }: { act: Act; names: Names }) {
+  const { said, short, rest, credit, room, chart } = act;
   const figure = useRef<HTMLElement>(null);
   const [size, setSize] = useState<[number, number]>();
   const [bare, setBare] = useState(false);

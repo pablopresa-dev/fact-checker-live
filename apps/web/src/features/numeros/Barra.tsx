@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { LABEL_TEXT, type Guess } from "@fcl/shared";
+import type { Guess } from "@fcl/shared";
 import { GUESSES, LABEL_ICON } from "../../components/model";
+import { labelText, useLocale } from "../../lib/i18n";
 import { MINIMO, cifra, type Cuenta } from "./calculo";
 
 interface Props {
@@ -18,6 +19,8 @@ const CABE = { grande: 6.4, fila: 4.3 };
 
 /** 100 % stacked, always in the same order. No label is ever cut: the one that does not fit goes below. */
 export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Props) {
+  const locale = useLocale();
+  const en = locale === "en";
   const bar = useRef<HTMLDivElement>(null);
   /** The width of the bar in times the size of its letter, so that it also holds with large text. */
   const [width, setWidth] = useState(0);
@@ -35,8 +38,10 @@ export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Pro
   const present = GUESSES.filter((v) => cuenta[v]);
   const fits = (v: Guess) => (width * cuenta[v]) / cuenta.total >= (grande ? CABE.grande : CABE.fila);
   const outside = present.filter((v) => !fits(v));
-  const figure = (v: Guess) => (grande && cuenta.total >= MINIMO ? `${cuenta[v]} (${cifra(cuenta, v)})` : cifra(cuenta, v));
-  const spoken = (v: Guess) => `${nombre}, ${LABEL_TEXT[v]}: ${cuenta[v]} de ${cuenta.total}${cuenta.total >= MINIMO ? `, ${cifra(cuenta, v)}` : ""}`;
+  const figure = (v: Guess) => (grande && cuenta.total >= MINIMO ? `${cuenta[v]} (${cifra(cuenta, v, locale)})` : cifra(cuenta, v, locale));
+  const ofWord = en ? "of" : "de";
+  const spoken = (v: Guess) =>
+    `${nombre}, ${labelText(v, locale)}: ${cuenta[v]} ${ofWord} ${cuenta.total}${cuenta.total >= MINIMO ? `, ${cifra(cuenta, v, locale)}` : ""}`;
 
   const button = (v: Guess, className: string, content: React.ReactNode, style?: React.CSSProperties) => (
     <button
@@ -45,7 +50,7 @@ export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Pro
       className={`${className} ${v}`}
       style={style}
       aria-label={spoken(v)}
-      title={`${LABEL_TEXT[v]}: ${cuenta[v]} de ${cuenta.total}`}
+      title={`${labelText(v, locale)}: ${cuenta[v]} ${ofWord} ${cuenta.total}`}
       aria-pressed={elegido === v}
       onClick={() => onElegir(v)}
     >
@@ -64,7 +69,7 @@ export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Pro
               {fits(v) ? (
                 <>
                   <b>
-                    <i aria-hidden="true">{LABEL_ICON[v]}</i> {grande ? LABEL_TEXT[v] : figure(v)}
+                    <i aria-hidden="true">{LABEL_ICON[v]}</i> {grande ? labelText(v, locale) : figure(v)}
                   </b>
                   {grande ? <span>{figure(v)}</span> : null}
                 </>
@@ -81,7 +86,7 @@ export function Barra({ nombre, cuenta, grande = false, elegido, onElegir }: Pro
               v,
               "num-suelta",
               <>
-                <i aria-hidden="true">{LABEL_ICON[v]}</i> {LABEL_TEXT[v]} {figure(v)}
+                <i aria-hidden="true">{LABEL_ICON[v]}</i> {labelText(v, locale)} {figure(v)}
               </>,
             ),
           )}

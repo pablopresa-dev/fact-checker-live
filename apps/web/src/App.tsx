@@ -7,6 +7,7 @@ import { useGuardado } from "./features/numeros/useGuardado";
 import { usePronosticos } from "./features/pronostico/usePronosticos";
 import { Compartir } from "./features/tarjeta/Compartir";
 import { callAudioSupported } from "./lib/call-audio";
+import { LocaleProvider, initialLanguageFromUrl, resolveLocale } from "./lib/i18n";
 import { consumeCallStart, consumeInvite } from "./lib/server";
 import { Banner } from "./components/Banner";
 import { BriefButton } from "./components/Brief";
@@ -24,6 +25,8 @@ import { useSoundFeedback } from "./components/useSoundFeedback";
 consumeInvite();
 const CALL_START = consumeCallStart();
 if (CALL_START) localStorage.setItem("place", "llamada");
+const URL_LANGUAGE = initialLanguageFromUrl(window.location.search);
+if (URL_LANGUAGE) localStorage.setItem("transcriptionLanguage", URL_LANGUAGE);
 
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 const CALL_SUPPORTED = callAudioSupported();
@@ -43,10 +46,17 @@ export function App() {
   /** The meeting notice brought the person here: take them to the start button. Nothing starts by itself. */
   const [focusStart, setFocusStart] = useState(CALL_START);
 
-  const fc = useFactCheck(mode);
+  const locale = resolveLocale(language);
+  const en = locale === "en";
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const fc = useFactCheck(mode, locale);
   const listening = useListening({
     languageCodes: LANGUAGES[language].codes,
     vocabulary: fc.vocabulary,
+    locale,
     onText: fc.heard,
     onError: (message) => fc.notify("error", message),
     onAuthError: fc.rejectInvite,
@@ -54,7 +64,7 @@ export function App() {
 
   const useful = useMemo(() => fc.all.filter(isUseful), [fc.all]);
   const names = fc.brief?.participants?.map((p) => p.name) ?? [];
-  const personas = usePersonas(names);
+  const personas = usePersonas(names, locale);
   const pronostico = usePronosticos();
   const guardado = useGuardado({
     claims: useful,
@@ -64,7 +74,7 @@ export function App() {
     guesses: pronostico.pronosticos,
     who: personas.who,
     title: fc.brief?.topic,
-  });
+  }, undefined, locale);
 
   useSoundFeedback(fc.all);
 
@@ -124,7 +134,13 @@ export function App() {
     return () => window.removeEventListener("inicio-llamada", prepare);
   }, [canPrepare, forget, setPlace]);
 
-  if (fc.invite) return <Invite state={fc.invite} onEnter={fc.enter} />;
+  if (fc.invite) {
+    return (
+      <LocaleProvider locale={locale}>
+        <Invite state={fc.invite} onEnter={fc.enter} />
+      </LocaleProvider>
+    );
+  }
 
   const idle = listening.status === "paused";
   const settings = { mode, onMode: setMode, language, onLanguage: setLanguage };
@@ -140,8 +156,17 @@ export function App() {
       </div>
       {fc.server === "lost" ? (
         <Banner level="error" role="alert">
-          <strong>Sin conexión.</strong> {navigator.onLine ? "El servidor no responde." : "Tu dispositivo no tiene internet."} Vuelvo a
-          intentarlo solo{idle ? "." : " y comprobaré las frases pendientes."}
+          {en ? (
+            <>
+              <strong>No connection.</strong> {navigator.onLine ? "The server isn't responding." : "Your device is offline."} Retrying
+              automatically{idle ? "." : " and pending sentences will be checked."}
+            </>
+          ) : (
+            <>
+              <strong>Sin conexión.</strong> {navigator.onLine ? "El servidor no responde." : "Tu dispositivo no tiene internet."} Vuelvo a
+              intentarlo solo{idle ? "." : " y comprobaré las frases pendientes."}
+            </>
+          )}
         </Banner>
       ) : null}
     </>
@@ -156,10 +181,12 @@ export function App() {
     />
   ) : null;
 
-  const shareable = (screen: React.ReactNode) => (
-    <Compartir claims={fc.all} names={names}>
-      {screen}
-    </Compartir>
+  const shareable = (content: React.ReactNode) => (
+    <LocaleProvider locale={locale}>
+      <Compartir claims={fc.all} names={names}>
+        {content}
+      </Compartir>
+    </LocaleProvider>
   );
 
   if (screen === "session") {
@@ -213,7 +240,13 @@ export function App() {
     );
   }
 
-  if (numbers) return <EnNumeros onBack={() => setNumbers(false)} />;
+  if (numbers) {
+    return (
+      <LocaleProvider locale={locale}>
+        <EnNumeros onBack={() => setNumbers(false)} />
+      </LocaleProvider>
+    );
+  }
 
   return shareable(
     <>
@@ -234,6 +267,7 @@ export function App() {
         onCancel={end}
         verifier={fc.config?.verifier}
         onNumbers={openNumbers}
+        onToggleLocale={() => setLanguage(en ? "ES" : "EN")}
       >
         <Settings {...settings} />
         <BriefButton brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />

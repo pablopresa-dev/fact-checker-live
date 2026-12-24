@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useLocale } from "../lib/i18n";
 
 interface Props {
   title: string;
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function Dialog({ title, onClose, className, light = true, children }: Props) {
+  const en = useLocale() === "en";
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -33,7 +35,7 @@ export function Dialog({ title, onClose, className, light = true, children }: Pr
         <div className="dialog-head">
           <h2 id={id}>{title}</h2>
           <button type="button" className="quiet" onClick={close}>
-            Cerrar
+            {en ? "Close" : "Cerrar"}
           </button>
         </div>
         {typeof children === "function" ? children(close) : children}

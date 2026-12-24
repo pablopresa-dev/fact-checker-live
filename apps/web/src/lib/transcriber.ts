@@ -1,4 +1,5 @@
 import type { LiveConnectConfig, LiveServerMessage, Session } from "@google/genai";
+import type { UiLocale } from "@fcl/shared";
 import { tokenUrl } from "./origin";
 import { SpeechEnd, SpeechPauses } from "./pauses";
 import { storedCode } from "./server";
@@ -63,7 +64,7 @@ interface TokenResponse {
 
 export class TranscriptionLimit extends Error {}
 
-export async function readTokenResponse(res: Response, onAuthError?: () => void): Promise<TokenResponse> {
+export async function readTokenResponse(res: Response, onAuthError?: () => void, locale: UiLocale = "es"): Promise<TokenResponse> {
   const text = await res.text();
   let body: TokenResponse | undefined;
   try {
@@ -73,15 +74,26 @@ export async function readTokenResponse(res: Response, onAuthError?: () => void)
   }
   if (res.status === 401) {
     onAuthError?.();
-    throw new Error(body?.error ?? "Código de invitación necesario o no válido.");
+    throw new Error(body?.error ?? (locale === "en" ? "Invitation code required or invalid." : "Código de invitación necesario o no válido."));
   }
   if (res.status === 429) {
-    throw new TranscriptionLimit(body?.error?.includes("hoy")
-      ? "Se ha alcanzado el límite de transcripción de hoy. Puedes consultar las tarjetas y volver mañana."
-      : "Esta red ha alcanzado el límite de transcripción. Inténtalo más tarde.");
+    const daily = !!(body?.error?.includes("hoy") || /today/i.test(body?.error ?? ""));
+    throw new TranscriptionLimit(
+      locale === "en"
+        ? daily
+          ? "Today's transcription limit has been reached. You can review your cards and come back tomorrow."
+          : "This network has reached its transcription limit. Try again later."
+        : daily
+          ? "Se ha alcanzado el límite de transcripción de hoy. Puedes consultar las tarjetas y volver mañana."
+          : "Esta red ha alcanzado el límite de transcripción. Inténtalo más tarde.",
+    );
   }
-  if (!res.ok) throw new Error(body?.error ?? `El servidor no responde (HTTP ${res.status})`);
-  if (!body?.token || !body.model || !body.config) throw new Error("El servidor no devolvió un token válido.");
+  if (!res.ok) {
+    throw new Error(body?.error ?? (locale === "en" ? `The server isn't responding (HTTP ${res.status})` : `El servidor no responde (HTTP ${res.status})`));
+  }
+  if (!body?.token || !body.model || !body.config) {
+    throw new Error(locale === "en" ? "The server didn't return a valid token." : "El servidor no devolvió un token válido.");
+  }
   return body;
 }
 
@@ -114,7 +126,12 @@ export class Transcriber {
     private readonly ev: TranscriberEvents,
     private languageCodes: readonly string[] = ["es-ES"],
     private vocabulary: readonly string[] = [],
+    private locale: UiLocale = "es",
   ) {}
+
+  setLocale(locale: UiLocale): void {
+    this.locale = locale;
+  }
 
   setLanguageCodes(codes: readonly string[]): void {
     if (codes.join() === this.languageCodes.join()) return;
@@ -192,7 +209,11 @@ export class Transcriber {
         this.stop();
         return;
       }
-      this.ev.onError("Se ha interrumpido la transcripción. Volveré a intentarlo.");
+      this.ev.onError(
+        this.locale === "en"
+          ? "Transcription was interrupted. Retrying."
+          : "Se ha interrumpido la transcripción. Volveré a intentarlo.",
+      );
       if (this.active) this.rotateTimer = setTimeout(() => void this.rotate(), 5_000);
       else void this.reconnect();
     } finally {
@@ -223,7 +244,13 @@ export class Transcriber {
     clearTimeout(timers.idle);
     clearTimeout(timers.limit);
     if (!closed) s.close();
-    if (this.unfinished.has(s)) this.ev.onError("Quedó un fragmento de audio sin confirmar al cerrar la conexión.");
+    if (this.unfinished.has(s)) {
+      this.ev.onError(
+        this.locale === "en"
+          ? "A piece of audio went unconfirmed when the connection closed."
+          : "Quedó un fragmento de audio sin confirmar al cerrar la conexión.",
+      );
+    }
     const waiting = this.handoff;
     if (waiting?.old !== s) return;
     this.handoff = undefined;
@@ -255,7 +282,9 @@ export class Transcriber {
         this.stop();
         return;
       }
-      this.ev.onError("Sigo intentando recuperar la transcripción.");
+      this.ev.onError(
+        this.locale === "en" ? "Still trying to restore transcription." : "Sigo intentando recuperar la transcripción.",
+      );
       void this.reconnect();
     }
   }
@@ -279,7 +308,7 @@ export class Transcriber {
     });
     const body = await readTokenResponse(res, () => {
       if (!this.stopped) this.ev.onAuthError?.();
-    });
+    }, this.locale);
 
     const { GoogleGenAI } = await import("@google/genai");
     const ai = new GoogleGenAI({ apiKey: body.token, httpOptions: { apiVersion: "v1beta" } });
@@ -289,13 +318,19 @@ export class Transcriber {
       config: body.config,
       callbacks: {
         onmessage: (m: LiveServerMessage) => this.onMessage(m, session),
-        onerror: () => this.ev.onError("Se ha interrumpido la transcripción."),
+        onerror: () => this.ev.onError(this.locale === "en" ? "Transcription was interrupted." : "Se ha interrumpido la transcripción."),
         onclose: (e: CloseEvent) => {
           if (!session) return;
           if (this.closing.has(session)) return this.finishDrain(session, true);
           if (this.stopped) return;
           if (session === this.active) {
-            if (e.reason) this.ev.onError("Se ha cortado la transcripción. Intento recuperarla.");
+            if (e.reason) {
+              this.ev.onError(
+                this.locale === "en"
+                  ? "Transcription dropped. Trying to restore it."
+                  : "Se ha cortado la transcripción. Intento recuperarla.",
+              );
+            }
             this.active = undefined;
             if (!this.rotating) void this.reconnect();
           }

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { LABEL_TEXT, TOPIC_TEXT, type Guess, type Label } from "@fcl/shared";
+import type { Guess, Label } from "@fcl/shared";
 import { Logo } from "../../components/Logo";
 import { GUESSES, LABEL_ICON, closed, plural, type Place } from "../../components/model";
 import { useBackStep } from "../../components/useBackStep";
+import { labelText, topicText, useLocale } from "../../lib/i18n";
 import { almacenLocal, ponerSiempre, type Almacen } from "./almacen";
 import { Barra } from "./Barra";
 import {
-  LUGAR_TEXTO, MINIMO, agrupar, cifra, conclusion, contar, filtrar, frasesDe, frasesTexto, nombreDia, nombreSesion, observaciones,
+  MINIMO, agrupar, cifra, conclusion, contar, filtrar, frasesDe, frasesTexto, lugarTexto, nombreDia, nombreSesion, observaciones,
   pronosticos, type Cuenta, type Filtro, type Frase, type Por,
 } from "./calculo";
 import type { SavedSession } from "./datos";
@@ -19,24 +20,6 @@ interface Props {
   /** Only the preview passes another one. */
   almacen?: Almacen;
 }
-
-const POR: [Por, string][] = [
-  ["tema", "Tema"],
-  ["conversacion", "Conversación"],
-  ["dia", "Día"],
-  ["persona", "Persona"],
-  ["lugar", "Lugar"],
-];
-const FECHAS: [Filtro["dias"], string][] = [
-  [7, "7 días"],
-  [30, "30 días"],
-  [null, "Todo"],
-];
-const LUGARES: [Place | null, string][] = [
-  [null, "Todo"],
-  ["persona", LUGAR_TEXTO.persona],
-  ["llamada", LUGAR_TEXTO.llamada],
-];
 
 type Datos = { estado: "leyendo" } | { estado: "error" } | { estado: "listo"; sesiones: SavedSession[]; ilegibles: number };
 
@@ -64,13 +47,15 @@ function Opciones<T>({ nombre, opciones, valor, onValor }: { nombre: string; opc
 
 /** The same figures for whoever cannot see the bars. */
 function Tabla({ titulo, primera, filas }: { titulo: string; primera: string; filas: { nombre: string; cuenta: Cuenta }[] }) {
+  const locale = useLocale();
+  const en = locale === "en";
   return (
     <div className="sr-only">
       <table>
         <caption>{titulo}</caption>
         <thead>
           <tr>
-            {[primera, "Frases", ...GUESSES.map((v) => LABEL_TEXT[v]), LABEL_TEXT.sin_datos].map((h) => (
+            {[primera, en ? "Claims" : "Frases", ...GUESSES.map((v) => labelText(v, locale)), labelText("sin_datos", locale)].map((h) => (
               <th key={h} scope="col">
                 {h}
               </th>
@@ -83,7 +68,7 @@ function Tabla({ titulo, primera, filas }: { titulo: string; primera: string; fi
               <th scope="row">{nombre}</th>
               <td>{cuenta.total}</td>
               {GUESSES.map((v) => (
-                <td key={v}>{cuenta.total >= MINIMO ? `${cuenta[v]} (${cifra(cuenta, v)})` : cuenta[v]}</td>
+                <td key={v}>{cuenta.total >= MINIMO ? `${cuenta[v]} (${cifra(cuenta, v, locale)})` : cuenta[v]}</td>
               ))}
               <td>{cuenta.sin_datos}</td>
             </tr>
@@ -97,24 +82,31 @@ function Tabla({ titulo, primera, filas }: { titulo: string; primera: string; fi
 const PRIMERAS = 8;
 
 function Veredicto({ label, frases, now }: { label: Label; frases: Frase[]; now: number }) {
+  const locale = useLocale();
+  const en = locale === "en";
   const [all, setAll] = useState(false);
   const shown = all ? frases : frases.slice(0, PRIMERAS);
+  const more = frases.length - shown.length;
   return (
     <section className={`num-grupo ${label}`}>
       <h4>
-        <i aria-hidden="true">{LABEL_ICON[label]}</i> {LABEL_TEXT[label]} <span>{frases.length}</span>
+        <i aria-hidden="true">{LABEL_ICON[label]}</i> {labelText(label, locale)} <span>{frases.length}</span>
       </h4>
       <ul>
         {shown.map(({ frase, sesion }) => (
           <li key={`${sesion.id} ${frase.id}`}>
             <p>{closed(frase.claim)}</p>
-            <small>{[frase.who, frase.topic && TOPIC_TEXT[frase.topic], nombreSesion(sesion), nombreDia(frase.at, now)].filter(Boolean).join(" · ")}</small>
+            <small>
+              {[frase.who, frase.topic && topicText(frase.topic, locale), nombreSesion(sesion, locale), nombreDia(frase.at, now, locale)]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
           </li>
         ))}
       </ul>
-      {shown.length < frases.length ? (
+      {more > 0 ? (
         <button type="button" className="btn" onClick={() => setAll(true)}>
-          Ver {plural(frases.length - shown.length, "frase", "frases")} más
+          {en ? `Show ${plural(more, "more claim", "more claims")}` : `Ver ${plural(more, "frase", "frases")} más`}
         </button>
       ) : null}
     </section>
@@ -133,9 +125,10 @@ interface DetalleProps {
 }
 
 function Detalle({ id, nombre, frases, veredicto, now, onTodas, onCerrar, children }: DetalleProps) {
+  const en = useLocale() === "en";
   const labels: Label[] = veredicto ? [veredicto] : [...GUESSES, "sin_datos"];
   return (
-    <div id={id} className="num-detalle" role="region" aria-label={`Frases de ${nombre}`}>
+    <div id={id} className="num-detalle" role="region" aria-label={en ? `Claims for ${nombre}` : `Frases de ${nombre}`}>
       <div className="num-veredictos">
         {labels.map((label) => {
           const own = frases.filter((f) => f.frase.label === label).sort((a, b) => b.frase.at - a.frase.at);
@@ -145,11 +138,11 @@ function Detalle({ id, nombre, frases, veredicto, now, onTodas, onCerrar, childr
       <div className="row">
         {veredicto && frases.some((f) => f.frase.label !== veredicto) ? (
           <button type="button" className="btn" onClick={onTodas}>
-            Ver todos los veredictos
+            {en ? "Show all verdicts" : "Ver todos los veredictos"}
           </button>
         ) : null}
         <button type="button" className="btn" onClick={onCerrar}>
-          Cerrar
+          {en ? "Close" : "Cerrar"}
         </button>
         {children}
       </div>
@@ -159,6 +152,7 @@ function Detalle({ id, nombre, frases, veredicto, now, onTodas, onCerrar, childr
 
 /** Two steps, in place. The focus goes to the way out, not to the deletion. */
 function Borrar({ boton, pregunta, onBorrar }: { boton: string; pregunta: string; onBorrar: () => void }) {
+  const en = useLocale() === "en";
   const [asking, setAsking] = useState(false);
   if (!asking) {
     return (
@@ -172,10 +166,10 @@ function Borrar({ boton, pregunta, onBorrar }: { boton: string; pregunta: string
       <p role="alert">{pregunta}</p>
       <div className="row">
         <button type="button" className="btn num-peligro" onClick={onBorrar}>
-          Sí, borrar
+          {en ? "Yes, delete" : "Sí, borrar"}
         </button>
         <button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>
-          Cancelar
+          {en ? "Cancel" : "Cancelar"}
         </button>
       </div>
     </div>
@@ -192,6 +186,8 @@ function descargar(content: string, name: string, type: string) {
 }
 
 export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
+  const locale = useLocale();
+  const en = locale === "en";
   const [datos, setDatos] = useState<Datos>({ estado: "leyendo" });
   const [ejemplo, setEjemplo] = useState<SavedSession[]>();
   const [filtro, setFiltro] = useState<Filtro>({ dias: null, lugar: null });
@@ -202,6 +198,24 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
   const siempre = useSiempre();
   const title = useRef<HTMLHeadingElement>(null);
   useBackStep(true, onBack);
+
+  const porOptions: [Por, string][] = [
+    ["tema", en ? "Topic" : "Tema"],
+    ["conversacion", en ? "Conversation" : "Conversación"],
+    ["dia", en ? "Day" : "Día"],
+    ["persona", en ? "Person" : "Persona"],
+    ["lugar", en ? "Place" : "Lugar"],
+  ];
+  const fechaOptions: [Filtro["dias"], string][] = [
+    [7, en ? "7 days" : "7 días"],
+    [30, en ? "30 days" : "30 días"],
+    [null, en ? "All" : "Todo"],
+  ];
+  const lugarOptions: [Place | null, string][] = [
+    [null, en ? "All" : "Todo"],
+    ["persona", lugarTexto("persona", locale)],
+    ["llamada", lugarTexto("llamada", locale)],
+  ];
 
   const leer = useCallback(async () => {
     try {
@@ -223,8 +237,8 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
   const vistas = useMemo(() => filtrar(sesiones, filtro, now), [sesiones, filtro, now]);
   const frases = useMemo(() => frasesDe(vistas), [vistas]);
   const total = useMemo(() => contar(frases), [frases]);
-  const grupos = useMemo(() => agrupar(vistas, por, now), [vistas, por, now]);
-  const notas = useMemo(() => [...observaciones(vistas), pronosticos(vistas)].filter((x) => x !== undefined), [vistas]);
+  const grupos = useMemo(() => agrupar(vistas, por, now, locale), [vistas, por, now, locale]);
+  const notas = useMemo(() => [...observaciones(vistas, locale), pronosticos(vistas, locale)].filter((x) => x !== undefined), [vistas, locale]);
 
   const cambiar = (example: SavedSession[] | undefined) => {
     setEjemplo(example);
@@ -246,23 +260,27 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
       setAbierto(undefined);
       setAviso(done);
     } catch {
-      setAviso("No se ha podido borrar. Inténtalo otra vez.");
+      setAviso(en ? "Couldn't delete. Try again." : "No se ha podido borrar. Inténtalo otra vez.");
     }
     await leer();
     title.current?.focus({ preventScroll: true });
   };
 
   const exportar = (ext: "csv" | "json") => {
-    const name = nombreArchivo(Date.now(), ext);
-    descargar(ext === "csv" ? aCsv(sesiones) : aJson(sesiones), name, ext === "csv" ? "text/csv;charset=utf-8" : "application/json");
-    setAviso(`Descargado ${name}, con ${frasesTexto(frasesDe(sesiones).length)}.`);
+    const name = nombreArchivo(Date.now(), ext, locale);
+    descargar(ext === "csv" ? aCsv(sesiones, locale) : aJson(sesiones), name, ext === "csv" ? "text/csv;charset=utf-8" : "application/json");
+    setAviso(
+      en
+        ? `Downloaded ${name}, with ${frasesTexto(frasesDe(sesiones).length, "en")}.`
+        : `Descargado ${name}, con ${frasesTexto(frasesDe(sesiones).length, "es")}.`,
+    );
   };
 
   const listo = ejemplo || datos.estado === "listo";
   const vacio = !sesiones.length;
   const ilegibles = !ejemplo && datos.estado === "listo" ? datos.ilegibles : 0;
   const abiertoTotal = abierto && abierto.grupo === undefined ? abierto : undefined;
-  const nombrePor = POR.find(([key]) => key === por)![1];
+  const nombrePor = porOptions.find(([key]) => key === por)![1];
 
   return (
     <main className="page num">
@@ -272,21 +290,22 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
         </h1>
         <div className="top-right">
           <button type="button" className="quiet" onClick={onBack}>
-            Volver
+            {en ? "Back" : "Volver"}
           </button>
         </div>
       </header>
       <h2 className="num-titulo" ref={title} tabIndex={-1}>
-        En números
+        {en ? "In numbers" : "En números"}
       </h2>
 
       {ejemplo ? (
         <div className="num-ejemplo">
           <p>
-            <strong>Ejemplo.</strong> Conversaciones inventadas: no son tuyas ni se guardan.
+            <strong>{en ? "Example." : "Ejemplo."}</strong>{" "}
+            {en ? "Made-up conversations: they aren't yours and aren't saved." : "Conversaciones inventadas: no son tuyas ni se guardan."}
           </p>
           <button type="button" className="btn" onClick={() => cambiar(undefined)}>
-            Salir del ejemplo
+            {en ? "Exit example" : "Salir del ejemplo"}
           </button>
         </div>
       ) : null}
@@ -295,18 +314,22 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
         {aviso}
       </p>
 
-      {!listo && datos.estado === "leyendo" ? <p className="num-nota">Leyendo lo guardado…</p> : null}
+      {!listo && datos.estado === "leyendo" ? <p className="num-nota">{en ? "Reading saved data…" : "Leyendo lo guardado…"}</p> : null}
 
       {!ejemplo && datos.estado === "error" ? (
         <section className="num-vacio">
-          <h3>No se puede leer lo guardado</h3>
-          <p>Este navegador no deja guardar ni leer datos aquí. Suele pasar en ventanas privadas.</p>
+          <h3>{en ? "Can't read saved data" : "No se puede leer lo guardado"}</h3>
+          <p>
+            {en
+              ? "This browser doesn't allow saving or reading data here. This often happens in private windows."
+              : "Este navegador no deja guardar ni leer datos aquí. Suele pasar en ventanas privadas."}
+          </p>
           <div className="row">
             <button type="button" className="main" onClick={() => void leer()}>
-              Reintentar
+              {en ? "Retry" : "Reintentar"}
             </button>
-            <button type="button" className="btn" onClick={() => cambiar(sesionesDeEjemplo(Date.now()))}>
-              Ver un ejemplo
+            <button type="button" className="btn" onClick={() => cambiar(sesionesDeEjemplo(Date.now(), locale))}>
+              {en ? "See an example" : "Ver un ejemplo"}
             </button>
           </div>
         </section>
@@ -314,34 +337,51 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
 
       {listo && vacio ? (
         <section className="num-vacio">
-          <h3>Aquí verás cuántas frases eran verdaderas, debatibles o falsas</h3>
+          <h3>
+            {en
+              ? "Here you'll see how many claims were true, debatable, or false"
+              : "Aquí verás cuántas frases eran verdaderas, debatibles o falsas"}
+          </h3>
           <p>
-            Por tema, conversación, día, persona y lugar. Para empezar, termina una conversación con algún dato comprobado y pulsa
-            «Guardar» en el resumen.
+            {en
+              ? "By topic, conversation, day, person, and place. To get started, finish a conversation with at least one checked claim and press “Save” in the summary."
+              : "Por tema, conversación, día, persona y lugar. Para empezar, termina una conversación con algún dato comprobado y pulsa «Guardar» en el resumen."}
           </p>
-          <button type="button" className="main" onClick={() => cambiar(sesionesDeEjemplo(Date.now()))}>
-            Ver un ejemplo
+          <button type="button" className="main" onClick={() => cambiar(sesionesDeEjemplo(Date.now(), locale))}>
+            {en ? "See an example" : "Ver un ejemplo"}
           </button>
         </section>
       ) : null}
 
       {listo && !vacio ? (
         <>
-          <p className="num-conclusion">{frases.length ? conclusion(total) : "No hay frases con estos filtros."}</p>
+          <p className="num-conclusion">
+            {frases.length ? conclusion(total, locale) : en ? "No claims match these filters." : "No hay frases con estos filtros."}
+          </p>
 
           {total.total ? (
             <>
               <Barra
-                nombre="En total"
+                nombre={en ? "Overall" : "En total"}
                 cuenta={total}
                 grande
                 elegido={abiertoTotal?.veredicto}
                 onElegir={(veredicto) => abrir({ veredicto })}
               />
-              <Tabla titulo="Todas las frases" primera="Conjunto" filas={[{ nombre: "En total", cuenta: total }]} />
+              <Tabla
+                titulo={en ? "All claims" : "Todas las frases"}
+                primera={en ? "Group" : "Conjunto"}
+                filas={[{ nombre: en ? "Overall" : "En total", cuenta: total }]}
+              />
             </>
           ) : null}
-          {total.total && total.sin_datos ? <p className="num-nota">Y {total.sin_datos} sin datos, fuera de los porcentajes.</p> : null}
+          {total.total && total.sin_datos ? (
+            <p className="num-nota">
+              {en
+                ? `And ${total.sin_datos} with not enough data, excluded from percentages.`
+                : `Y ${total.sin_datos} sin datos, fuera de los porcentajes.`}
+            </p>
+          ) : null}
           {frases.length ? (
             <button
               type="button"
@@ -349,14 +389,16 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
               aria-expanded={!!abiertoTotal && !abiertoTotal.veredicto}
               onClick={() => abrir({})}
             >
-              {abiertoTotal && !abiertoTotal.veredicto ? "Ocultar las frases" : "Ver todas las frases"}
+              {abiertoTotal && !abiertoTotal.veredicto
+                ? en ? "Hide claims" : "Ocultar las frases"
+                : en ? "Show all claims" : "Ver todas las frases"}
             </button>
           ) : null}
           {abiertoTotal && frases.length ? (
             <Detalle
               key={abiertoTotal.veredicto ?? "todas"}
               id="num-detalle-total"
-              nombre="todas las conversaciones"
+              nombre={en ? "all conversations" : "todas las conversaciones"}
               frases={frases}
               veredicto={abiertoTotal.veredicto}
               now={now}
@@ -366,7 +408,7 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
           ) : null}
 
           {notas.length ? (
-            <ul className="num-notas" aria-label="Observaciones">
+            <ul className="num-notas" aria-label={en ? "Highlights" : "Observaciones"}>
               {notas.map((n) => (
                 <li key={n}>{n}</li>
               ))}
@@ -375,8 +417,8 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
 
           <div className="num-mandos">
             <Opciones
-              nombre="Ver por"
-              opciones={POR}
+              nombre={en ? "Group by" : "Ver por"}
+              opciones={porOptions}
               valor={por}
               onValor={(v) => {
                 setPor(v);
@@ -384,8 +426,8 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
               }}
             />
             <Opciones
-              nombre="Fechas"
-              opciones={FECHAS}
+              nombre={en ? "Dates" : "Fechas"}
+              opciones={fechaOptions}
               valor={filtro.dias}
               onValor={(dias) => {
                 setFiltro((f) => ({ ...f, dias }));
@@ -393,8 +435,8 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
               }}
             />
             <Opciones
-              nombre="Lugar"
-              opciones={LUGARES}
+              nombre={en ? "Place" : "Lugar"}
+              opciones={lugarOptions}
               valor={filtro.lugar}
               onValor={(lugar) => {
                 setFiltro((f) => ({ ...f, lugar }));
@@ -404,18 +446,26 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
           </div>
 
           {por === "persona" && grupos.length ? (
-            <p className="num-nota">Cuenta frases comprobadas, no juzga a nadie: con pocas, el porcentaje dice poco.</p>
+            <p className="num-nota">
+              {en
+                ? "Counts checked claims, not people: with only a few, percentages don't say much."
+                : "Cuenta frases comprobadas, no juzga a nadie: con pocas, el porcentaje dice poco."}
+            </p>
           ) : null}
 
           {grupos.length ? (
             <>
-              <ul className="num-leyenda" aria-label="Colores de las barras">
+              <ul className="num-leyenda" aria-label={en ? "Bar colors" : "Colores de las barras"}>
                 {GUESSES.map((v) => (
                   <li key={v} className={v}>
-                    <i aria-hidden="true">{LABEL_ICON[v]}</i> {LABEL_TEXT[v]}
+                    <i aria-hidden="true">{LABEL_ICON[v]}</i> {labelText(v, locale)}
                   </li>
                 ))}
-                <li className="num-leyenda-n">Con menos de {MINIMO} frases, número en vez de porcentaje</li>
+                <li className="num-leyenda-n">
+                  {en
+                    ? `With fewer than ${MINIMO} claims, counts instead of percentages`
+                    : `Con menos de ${MINIMO} frases, número en vez de porcentaje`}
+                </li>
               </ul>
               <ul className="num-filas">
                 {grupos.map((g, i) => {
@@ -435,8 +485,12 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
                         <span>
                           {g.detalle ? <span className="num-cuando">{g.detalle}</span> : null}
                           <span className="num-cuantas">
-                            {frasesTexto(g.cuenta.total)}
-                            {g.cuenta.sin_datos ? ` y ${g.cuenta.sin_datos} sin datos` : ""}
+                            {frasesTexto(g.cuenta.total, locale)}
+                            {g.cuenta.sin_datos
+                              ? en
+                                ? ` and ${g.cuenta.sin_datos} with not enough data`
+                                : ` y ${g.cuenta.sin_datos} sin datos`
+                              : ""}
                           </span>
                         </span>
                       </button>
@@ -448,7 +502,9 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
                           onElegir={(veredicto) => abrir({ grupo: g.clave, veredicto })}
                         />
                       ) : (
-                        <p className="num-nota">Nada que comparar: no hubo datos.</p>
+                        <p className="num-nota">
+                          {en ? "Nothing to compare: not enough data." : "Nada que comparar: no hubo datos."}
+                        </p>
                       )}
                       {open ? (
                         <Detalle
@@ -463,9 +519,15 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
                         >
                           {whole && !ejemplo ? (
                             <Borrar
-                              boton="Borrar esta conversación"
-                              pregunta={`¿Borrar esta conversación, con ${plural(whole.claims.length, "frase", "frases")}? No se puede deshacer.`}
-                              onBorrar={() => void borrar(almacen.borrar(whole.id), "Conversación borrada.")}
+                              boton={en ? "Delete this conversation" : "Borrar esta conversación"}
+                              pregunta={
+                                en
+                                  ? `Delete this conversation, with ${plural(whole.claims.length, "claim", "claims")}? This can't be undone.`
+                                  : `¿Borrar esta conversación, con ${plural(whole.claims.length, "frase", "frases")}? No se puede deshacer.`
+                              }
+                              onBorrar={() =>
+                                void borrar(almacen.borrar(whole.id), en ? "Conversation deleted." : "Conversación borrada.")
+                              }
                             />
                           ) : null}
                         </Detalle>
@@ -475,14 +537,14 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
                 })}
               </ul>
               <Tabla
-                titulo={`Frases por ${nombrePor.toLowerCase()}`}
+                titulo={en ? `Claims by ${nombrePor.toLowerCase()}` : `Frases por ${nombrePor.toLowerCase()}`}
                 primera={nombrePor}
                 filas={grupos.map((g) => ({ nombre: g.detalle ? `${g.nombre}, ${g.detalle}` : g.nombre, cuenta: g.cuenta }))}
               />
             </>
           ) : (
             <button type="button" className="btn" onClick={() => setFiltro({ dias: null, lugar: null })}>
-              Quitar los filtros
+              {en ? "Clear filters" : "Quitar los filtros"}
             </button>
           )}
         </>
@@ -490,14 +552,17 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
 
       {!ejemplo && datos.estado === "listo" && (!vacio || ilegibles || siempre) ? (
         <section className="num-gestion" aria-labelledby="num-gestion">
-          <h3 id="num-gestion">Lo guardado</h3>
+          <h3 id="num-gestion">{en ? "Saved data" : "Lo guardado"}</h3>
           <p>
-            Está solo en este dispositivo: fecha, lugar y afirmaciones con su veredicto y, si los hay, título, temas, nombres y pronósticos.
+            {en
+              ? "Stored only on this device: date, place, and claims with their verdicts, plus any titles, topics, names, and guesses."
+              : "Está solo en este dispositivo: fecha, lugar y afirmaciones con su veredicto y, si los hay, título, temas, nombres y pronósticos."}
           </p>
           {ilegibles ? (
             <p>
-              Hay {plural(ilegibles, "conversación", "conversaciones")} de otra versión de la app que no se {ilegibles === 1 ? "puede" : "pueden"} leer
-              aquí. «Borrar todo» también {ilegibles === 1 ? "la" : "las"} quita.
+              {en
+                ? `There ${ilegibles === 1 ? "is 1 conversation" : `are ${ilegibles} conversations`} from another version of the app that can't be read here. “Delete all” removes ${ilegibles === 1 ? "it" : "them"} too.`
+                : `Hay ${plural(ilegibles, "conversación", "conversaciones")} de otra versión de la app que no se ${ilegibles === 1 ? "puede" : "pueden"} leer aquí. «Borrar todo» también ${ilegibles === 1 ? "la" : "las"} quita.`}
             </p>
           ) : null}
           <label className="pick">
@@ -506,27 +571,39 @@ export function EnNumeros({ onBack, almacen = almacenLocal }: Props) {
               checked={siempre}
               onChange={(e) => {
                 ponerSiempre(e.target.checked);
-                setAviso(e.target.checked ? "Las próximas conversaciones se guardarán solas." : "Se preguntará antes de guardar cada conversación.");
+                setAviso(
+                  en
+                    ? e.target.checked
+                      ? "New conversations will be saved automatically."
+                      : "You'll be asked before saving each conversation."
+                    : e.target.checked
+                      ? "Las próximas conversaciones se guardarán solas."
+                      : "Se preguntará antes de guardar cada conversación.",
+                );
               }}
             />
-            Guardar siempre las conversaciones nuevas
+            {en ? "Always save new conversations" : "Guardar siempre las conversaciones nuevas"}
           </label>
           <div className="row">
             {vacio ? null : (
               <>
                 <button type="button" className="btn" onClick={() => exportar("csv")}>
-                  Descargar CSV
+                  {en ? "Download CSV" : "Descargar CSV"}
                 </button>
                 <button type="button" className="btn" onClick={() => exportar("json")}>
-                  Descargar JSON
+                  {en ? "Download JSON" : "Descargar JSON"}
                 </button>
               </>
             )}
             {vacio && !ilegibles ? null : (
               <Borrar
-                boton="Borrar todo"
-                pregunta={`¿Borrar ${sesiones.length + ilegibles === 1 ? "la conversación guardada" : `las ${sesiones.length + ilegibles} conversaciones guardadas`}? No se puede deshacer.`}
-                onBorrar={() => void borrar(almacen.borrarTodo(), "Todo borrado.")}
+                boton={en ? "Delete all" : "Borrar todo"}
+                pregunta={
+                  en
+                    ? `Delete ${sesiones.length + ilegibles === 1 ? "the saved conversation" : `all ${sesiones.length + ilegibles} saved conversations`}? This can't be undone.`
+                    : `¿Borrar ${sesiones.length + ilegibles === 1 ? "la conversación guardada" : `las ${sesiones.length + ilegibles} conversaciones guardadas`}? No se puede deshacer.`
+                }
+                onBorrar={() => void borrar(almacen.borrarTodo(), en ? "Everything deleted." : "Todo borrado.")}
               />
             )}
           </div>

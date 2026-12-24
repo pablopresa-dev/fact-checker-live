@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
-import { SPEAKER_NAME, plural, type Channel, type Place } from "./model";
+import type { UiLocale } from "@fcl/shared";
+import { quote, useLocale } from "../lib/i18n";
+import { plural, speakerName, type Channel, type Place } from "./model";
 import type { FactCheck } from "./useFactCheck";
 import type { Levels, Listening } from "./useListening";
 
@@ -21,22 +23,25 @@ export function Level({ levels, channel }: { levels: Levels; channel?: Channel }
   return <i className="level" ref={dot} aria-hidden="true" />;
 }
 
-function statusText(fc: FactCheck, listening: Listening): string {
-  if (fc.server === "lost") return "Sin conexión";
+function statusText(fc: FactCheck, listening: Listening, locale: UiLocale): string {
+  const en = locale === "en";
+  if (fc.server === "lost") return en ? "No connection" : "Sin conexión";
   switch (listening.status) {
     case "paused":
-      return "En pausa";
+      return en ? "Paused" : "En pausa";
     case "connecting":
-      return "Conectando…";
+      return en ? "Connecting…" : "Conectando…";
     case "reconnecting": {
       const { yo, llamada } = listening.channels;
-      if (yo === "reconnecting" && llamada === "live") return "Reconectando tu voz…";
-      if (llamada === "reconnecting" && yo === "live") return "Reconectando la llamada…";
-      return "Reconectando…";
+      if (yo === "reconnecting" && llamada === "live") return en ? "Reconnecting your voice…" : "Reconectando tu voz…";
+      if (llamada === "reconnecting" && yo === "live") return en ? "Reconnecting the call…" : "Reconectando la llamada…";
+      return en ? "Reconnecting…" : "Reconectando…";
     }
     case "live":
-      if (fc.checking) return `Comprobando ${plural(fc.checking, "dato", "datos")}…`;
-      return listening.shareLost ? "Solo te oigo a ti" : "Escuchando";
+      if (fc.checking) {
+        return en ? `Checking ${plural(fc.checking, "claim", "claims")}…` : `Comprobando ${plural(fc.checking, "dato", "datos")}…`;
+      }
+      return listening.shareLost ? (en ? "Only hearing you" : "Solo te oigo a ti") : en ? "Listening" : "Escuchando";
   }
 }
 
@@ -51,6 +56,7 @@ interface Props {
  * `voices`: each voice has its own dot next to this one.
  */
 export function Status({ fc, listening, voices = false }: Omit<Props, "place"> & { voices?: boolean }) {
+  const locale = useLocale();
   const off = fc.server === "lost" || listening.status === "paused";
   const live = listening.status === "live";
   return (
@@ -62,13 +68,14 @@ export function Status({ fc, listening, voices = false }: Omit<Props, "place"> &
       ) : voices ? null : (
         <Level levels={listening.levels} />
       )}
-      <span role="status">{statusText(fc, listening)}</span>
+      <span role="status">{statusText(fc, listening, locale)}</span>
     </b>
   );
 }
 
 /** In a call, each voice with its own level: it shows at once which of the two is not being heard. */
 export function Voices({ listening }: Pick<Props, "listening">) {
+  const locale = useLocale();
   if (listening.status !== "live") return null;
   return (
     <span className="voices">
@@ -77,7 +84,7 @@ export function Voices({ listening }: Pick<Props, "listening">) {
         .map((s) => (
           <span key={s}>
             <Level levels={listening.levels} channel={s} />
-            {SPEAKER_NAME[s]}
+            {speakerName(s, locale)}
           </span>
         ))}
     </span>
@@ -96,6 +103,7 @@ function tail(text: string, max: number): string {
  * than it has, so that what is being read below does not move.
  */
 export function Hearing({ fc, listening, place }: Props) {
+  const locale = useLocale();
   const { interim } = listening;
   const last = fc.lines.at(-1);
   const now = (["mesa", "yo", "llamada"] as const).flatMap((s) => {
@@ -111,7 +119,7 @@ export function Hearing({ fc, listening, place }: Props) {
       <Status fc={fc} listening={listening} voices={place === "llamada"} />
       {lines.map(({ text, speaker }) => (
         <span key={speaker ?? "mesa"}>
-          {speaker && lines.length > 1 ? `${SPEAKER_NAME[speaker]}: ` : ""}«{tail(text, room)}»{" "}
+          {speaker && lines.length > 1 ? `${speakerName(speaker, locale)}: ` : ""}{quote(tail(text, room), locale)}{" "}
         </span>
       ))}
     </p>

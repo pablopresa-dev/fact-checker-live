@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { UiLocale } from "@fcl/shared";
 import { APP_NAME } from "../name";
 
 /** Not in TypeScript's DOM library yet: https://developer.mozilla.org/docs/Web/API/DocumentPictureInPicture */
@@ -35,14 +36,14 @@ function copyStyles(to: Document) {
 }
 
 /** A window that stays on top of the call. `open` must run straight from a click; it returns false if it cannot. */
-export function useFloatingWindow() {
+export function useFloatingWindow(locale: UiLocale = "es") {
   const [win, setWin] = useState<Window>();
 
   const open = useCallback(async (): Promise<boolean> => {
     try {
       const w = await window.documentPictureInPicture?.requestWindow(SIZE);
       if (!w) return false;
-      w.document.documentElement.lang = "es";
+      w.document.documentElement.lang = locale;
       w.document.title = APP_NAME;
       w.document.body.className = "floating";
       copyStyles(w.document);
@@ -52,7 +53,11 @@ export function useFloatingWindow() {
     } catch {
       return false;
     }
-  }, []);
+  }, [locale]);
+
+  useEffect(() => {
+    if (win) win.document.documentElement.lang = locale;
+  }, [win, locale]);
 
   const close = useCallback(() => win?.close(), [win]);
   useEffect(() => close, [close]);

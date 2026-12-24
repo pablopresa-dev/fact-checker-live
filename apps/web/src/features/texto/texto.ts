@@ -1,3 +1,5 @@
+import type { UiLocale } from "@fcl/shared";
+
 export const MAX_CHARACTERS = 2_000;
 
 /** Count code points, so a character outside the BMP doesn't use two slots. */
@@ -19,13 +21,24 @@ export function onlyLink(text: string): boolean {
   }
 }
 
-export function inputIssue(text: string, length = lengthOf(text)): string | undefined {
-  if (length > MAX_CHARACTERS) return "El texto supera los 2.000 caracteres. Acórtalo para poder comprobarlo.";
-  if (!text.trim()) return "Escribe o pega un texto para comprobarlo.";
-  if (onlyLink(text)) return "Todavía no podemos leer enlaces. Pega el texto de la página.";
+export function inputIssue(text: string, length = lengthOf(text), locale: UiLocale = "es"): string | undefined {
+  const en = locale === "en";
+  if (length > MAX_CHARACTERS) {
+    return en
+      ? "Text exceeds 2,000 characters. Shorten it to check it."
+      : "El texto supera los 2.000 caracteres. Acórtalo para poder comprobarlo.";
+  }
+  if (!text.trim()) {
+    return en ? "Write or paste text to check it." : "Escribe o pega un texto para comprobarlo.";
+  }
+  if (onlyLink(text)) {
+    return en
+      ? "We can't read links yet. Paste the text from the page."
+      : "Todavía no podemos leer enlaces. Pega el texto de la página.";
+  }
 }
 
-const abbreviation = /(?:^|\s|[«"(])(?:sr|sres|sras?|srta|dr|dra|d|dña|uds?|prof|profa|avda|av|c|núms?|nro|págs?|arts?|cap|aprox|tel|ej|fig|vol|dto|excmo|excma|p|vs|ref|admón|lic)\.$/iu;
+const abbreviation = /(?:^|\s|[«“"'(])(?:sr|sres|sras?|srta|mr|mrs|ms|st|dr|dra|d|dña|uds?|prof|profa|avda|av|c|núms?|nro|págs?|arts?|cap|aprox|tel|ej|fig|vol|dto|excmo|excma|p|vs|ref|admón|lic|inc|ltd|corp|dept|est|jan|feb|aug|sept|oct|nov|dec)\.$/iu;
 
 function continues(before: string, after: string): boolean {
   if (abbreviation.test(before)) return true;

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useLocale } from "../lib/i18n";
 import { Banner } from "./Banner";
 import { Logo } from "./Logo";
 import { factOf, isQuiet, labelOf, whoSaid, type Place } from "./model";
@@ -21,6 +22,8 @@ interface Props {
 
 /** A glance while looking at something else. The same view lives in the floating window and in the page. */
 export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: Props) {
+  const locale = useLocale();
+  const en = locale === "en";
   // "Sin datos" only deserves the glance when somebody asked for it.
   const shown = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos" || c.second);
   // What interrupts nobody does not take the big place either: it goes with the previous ones.
@@ -28,7 +31,7 @@ export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: 
   const older = shown.filter((c) => c !== latest);
   const paused = listening.status === "paused";
   const busy = fc.server !== "open" || fc.asking;
-  const who = latest && whoSaid(latest);
+  const who = latest && whoSaid(latest, locale);
   return (
     <div className="compact">
       <div className="compact-top">
@@ -40,29 +43,35 @@ export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: 
         {alerts}
         {listening.shareLost ? (
           <Banner role="alert" action={shareAgain}>
-            Ya no se comparte la llamada.
+            {en ? "The call is no longer shared." : "Ya no se comparte la llamada."}
           </Banner>
         ) : null}
       </div>
 
       <div className="compact-body">
-        <section aria-label="Último veredicto" aria-live="polite" aria-atomic="true">
+        <section aria-label={en ? "Latest verdict" : "Último veredicto"} aria-live="polite" aria-atomic="true">
           {latest ? (
             <div key={latest.id} className={`compact-now ${labelOf(latest)}`}>
               {who ? <p className="who">{who}</p> : null}
               <Cite claim={latest} />
               <Rectified claim={latest} all={fc.all} />
               <Verdict claim={latest} />
-              <p className="why">{factOf(latest)}</p>
+              <p className="why">{factOf(latest, locale)}</p>
               <Disagreement claim={latest} />
             </div>
           ) : (
-            <p className="hint">{paused ? "Nada se envía mientras está en pausa." : older.length ? "Nada que avisar por ahora." : "Aquí saldrá el último dato comprobado."}</p>
+            <p className="hint">
+              {paused
+                ? en ? "Nothing is sent while paused." : "Nada se envía mientras está en pausa."
+                : older.length
+                  ? en ? "Nothing to flag so far." : "Nada que avisar por ahora."
+                  : en ? "The latest checked fact will appear here." : "Aquí saldrá el último dato comprobado."}
+            </p>
           )}
         </section>
         {latest?.searchSuggestions ? <SearchSuggestions html={latest.searchSuggestions} /> : null}
         {older.length ? (
-          <ul className="before" aria-label="Veredictos anteriores">
+          <ul className="before" aria-label={en ? "Earlier verdicts" : "Veredictos anteriores"}>
             {older.slice(0, 3).map((c) => (
               <li key={c.id} className={labelOf(c)}>
                 <Cite claim={c} />
@@ -80,10 +89,10 @@ export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: 
       </p>
       <div className="compact-actions">
         <button type="button" className="main ask" onClick={() => busy || fc.ask()} aria-disabled={busy}>
-          {fc.asking ? "Buscando…" : "¿Es verdad?"}
+          {fc.asking ? (en ? "Checking…" : "Buscando…") : en ? "Is that true?" : "¿Es verdad?"}
         </button>
         <button type="button" className="btn" onClick={onToggle}>
-          {paused ? "Seguir" : "Pausar"}
+          {paused ? (en ? "Resume" : "Seguir") : en ? "Pause" : "Pausar"}
         </button>
       </div>
     </div>

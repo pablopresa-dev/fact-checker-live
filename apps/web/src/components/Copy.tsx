@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useLocale } from "../lib/i18n";
 
 interface Props {
   text: string;
@@ -11,6 +12,7 @@ interface Props {
 
 /** A button that copies, and says whether it could. */
 export function Copy({ text, children, done, className = "btn", label }: Props) {
+  const en = useLocale() === "en";
   const [copied, setCopied] = useState<"yes" | "failed">();
   useEffect(() => setCopied(undefined), [text]);
   const copy = async () => {
@@ -26,7 +28,9 @@ export function Copy({ text, children, done, className = "btn", label }: Props) 
       <button type="button" className={className} onClick={() => void copy()} aria-label={label}>
         {children}
       </button>
-      <span role="status">{copied === "yes" ? done : copied === "failed" ? "El navegador no deja copiar: selecciónalo tú." : ""}</span>
+      <span role="status">
+        {copied === "yes" ? done : copied === "failed" ? (en ? "The browser won't let us copy: select it yourself." : "El navegador no deja copiar: selecciónalo tú.") : ""}
+      </span>
     </div>
   );
 }

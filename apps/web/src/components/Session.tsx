@@ -1,15 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { LABEL_TEXT, type Claim } from "@fcl/shared";
+import type { Claim } from "@fcl/shared";
 import type { Personas } from "../features/numeros/QuienLoDijo";
 import type { Guardado } from "../features/numeros/useGuardado";
 import type { Pronostico } from "../features/pronostico/usePronosticos";
+import { labelText, useLocale } from "../lib/i18n";
 import { Banner } from "./Banner";
 import { BriefButton } from "./Brief";
 import { Compact } from "./Compact";
 import { History, type HistoryView } from "./History";
 import { Logo } from "./Logo";
-import { MODES, closed, factOf, isUseful, labelOf, plural, type Place } from "./model";
+import { closed, factOf, isUseful, labelOf, modesFor, plural, type Place } from "./model";
 import { Settings, SettingsMenu, type SettingsProps } from "./Settings";
 import { Hearing, Level, Voices } from "./Status";
 import { useBackStep } from "./useBackStep";
@@ -51,10 +52,13 @@ function useNewest(fc: FactCheck): Claim | undefined {
 }
 
 export function Session({ fc, listening, place, settings, personas, guardado, pronostico, alerts, debug, onEnd }: Props) {
+  const locale = useLocale();
+  const en = locale === "en";
+  const modes = modesFor(locale);
   const [history, setHistory] = useState(false);
   const [view, setView] = useState<HistoryView>("columnas");
   const [compact, setCompact] = useState(false);
-  const floating = useFloatingWindow();
+  const floating = useFloatingWindow(locale);
 
   const call = place === "llamada";
   const paused = listening.status === "paused";
@@ -139,7 +143,13 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
       {floating.win ? null : (
         <p className="sr-only" role="status">
           {newest
-            ? `${LABEL_TEXT[labelOf(newest)]}: ${closed(newest.claim)} ${factOf(newest) ?? ""}${newest.second ? ` Una segunda comprobación no coincide: ${LABEL_TEXT[newest.second.label]}.` : ""}`
+            ? `${labelText(labelOf(newest), locale)}: ${closed(newest.claim)} ${factOf(newest, locale) ?? ""}${
+                newest.second
+                  ? en
+                    ? ` A second check disagrees: ${labelText(newest.second.label, locale)}.`
+                    : ` Una segunda comprobación no coincide: ${labelText(newest.second.label, locale)}.`
+                  : ""
+              }`
             : ""}
         </p>
       )}
@@ -159,7 +169,7 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
               <BriefButton brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />
             </SettingsMenu>
             <button type="button" className="quiet" onClick={onEnd}>
-              Terminar
+              {en ? "End" : "Terminar"}
             </button>
           </div>
         </header>
@@ -167,8 +177,16 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
         <div className="alerts">
           {problems}
           {listening.shareLost && !compact ? (
-            <Banner role="alert" action={{ label: "Volver a compartir", run: reshare }}>
-              <strong>Ya no se comparte la llamada.</strong> {paused ? "" : "Sigo oyéndote a ti. "}Lo ya comprobado no se pierde.
+            <Banner role="alert" action={{ label: en ? "Share again" : "Volver a compartir", run: reshare }}>
+              {en ? (
+                <>
+                  <strong>The call is no longer shared.</strong> {paused ? "" : "I can still hear you. "}Nothing already checked is lost.
+                </>
+              ) : (
+                <>
+                  <strong>Ya no se comparte la llamada.</strong> {paused ? "" : "Sigo oyéndote a ti. "}Lo ya comprobado no se pierde.
+                </>
+              )}
             </Banner>
           ) : null}
         </div>
@@ -182,20 +200,26 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
               className="btn"
               onClick={() => (floating.win ? floating.close() : compact ? setCompact(false) : void openFloating())}
             >
-              {floating.win ? "Cerrar ventana flotante" : compact ? "Vista completa" : floatingSupported ? "Ventana flotante" : "Vista compacta"}
+              {floating.win
+                ? en ? "Close floating window" : "Cerrar ventana flotante"
+                : compact
+                  ? en ? "Full view" : "Vista completa"
+                  : floatingSupported
+                    ? en ? "Floating window" : "Ventana flotante"
+                    : en ? "Compact view" : "Vista compacta"}
             </button>
           ) : null}
         </div>
 
         {compact ? (
           <main>
-            <Compact fc={fc} listening={listening} place={place} onToggle={toggle} shareAgain={{ label: "Volver a compartir", run: reshare }} />
+            <Compact fc={fc} listening={listening} place={place} onToggle={toggle} shareAgain={{ label: en ? "Share again" : "Volver a compartir", run: reshare }} />
           </main>
         ) : (
           <main>
             <div className={lead || others.length ? "cols" : undefined}>
               {lead ? (
-                <section className="lead" ref={big} tabIndex={-1} aria-label="El dato">
+                <section className="lead" ref={big} tabIndex={-1} aria-label={en ? "The fact" : "El dato"}>
                   <Lead
                     key={`${lead.id}:${lead.status}`}
                     claim={lead}
@@ -223,26 +247,44 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
                         <Level levels={listening.levels} channel={call ? "yo" : undefined} />
                       </span>
                     ) : null}
-                    {lost ? "Sin conexión" : paused ? "En pausa" : listening.status === "live" ? "Escuchando" : "Conectando…"}
+                    {lost
+                      ? en ? "No connection" : "Sin conexión"
+                      : paused
+                        ? en ? "Paused" : "En pausa"
+                        : listening.status === "live"
+                          ? en ? "Listening" : "Escuchando"
+                          : en ? "Connecting…" : "Conectando…"}
                   </h2>
                   <p>
                     {lost
-                      ? "En cuanto vuelva, compruebo las frases que hayan quedado pendientes."
+                      ? en
+                        ? "As soon as it's back, pending sentences will be checked."
+                        : "En cuanto vuelva, compruebo las frases que hayan quedado pendientes."
                       : !paused
-                      ? MODES[settings.mode].hint
-                      : call && listening.sharing()
-                        ? "Sigues compartiendo la llamada con esta página, pero no se envía nada."
-                        : "El micrófono está cerrado y no se envía nada."}
+                        ? modes[settings.mode].hint
+                        : call && listening.sharing()
+                          ? en
+                            ? "You're still sharing the call with this page, but nothing is being sent."
+                            : "Sigues compartiendo la llamada con esta página, pero no se envía nada."
+                          : en
+                            ? "The microphone is off and nothing is being sent."
+                            : "El micrófono está cerrado y no se envía nada."}
                   </p>
-                  {fc.verdicts.length && !others.length ? <p>Ya hay {plural(fc.verdicts.length, "dato comprobado", "datos comprobados")} en el Historial.</p> : null}
+                  {fc.verdicts.length && !others.length ? (
+                    <p>
+                      {en
+                        ? `${plural(fc.verdicts.length, "checked claim", "checked claims")} already in History.`
+                        : `Ya hay ${plural(fc.verdicts.length, "dato comprobado", "datos comprobados")} en el Historial.`}
+                    </p>
+                  ) : null}
                 </section>
               )}
               {lead || others.length ? (
                 <section>
                   <div className="side">
-                    <h2>Antes</h2>
+                    <h2>{en ? "Earlier" : "Antes"}</h2>
                     <button type="button" onClick={() => openHistory("columnas")}>
-                      Ver por conclusión
+                      {en ? "View by verdict" : "Ver por conclusión"}
                     </button>
                   </div>
                   {others.length ? (
@@ -259,7 +301,7 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
                       ))}
                     </ol>
                   ) : (
-                    <p className="who">Aquí van quedando los datos anteriores.</p>
+                    <p className="who">{en ? "Earlier facts will appear here." : "Aquí van quedando los datos anteriores."}</p>
                   )}
                 </section>
               ) : null}
@@ -275,13 +317,13 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
             </p>
             <div>
               <button type="button" onClick={() => openHistory(view)}>
-                Historial
+                {en ? "History" : "Historial"}
               </button>
               <button type="button" className="ask" onClick={ask} aria-disabled={busy}>
-                {fc.asking ? "Buscando…" : "¿Es verdad?"}
+                {fc.asking ? (en ? "Checking…" : "Buscando…") : en ? "Is that true?" : "¿Es verdad?"}
               </button>
               <button type="button" onClick={toggle}>
-                {paused ? "Seguir" : "Pausar"}
+                {paused ? (en ? "Resume" : "Seguir") : en ? "Pause" : "Pausar"}
               </button>
             </div>
           </footer>
@@ -296,7 +338,7 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
               place={place}
               alerts={problems}
               onToggle={paused && !listening.sharing() ? () => window.focus() : toggle}
-              shareAgain={{ label: "Ir a la página para compartir", run: () => window.focus() }}
+              shareAgain={{ label: en ? "Go to the page to share" : "Ir a la página para compartir", run: () => window.focus() }}
             />,
             floating.win.document.body,
           )

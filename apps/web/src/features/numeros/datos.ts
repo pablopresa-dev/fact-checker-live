@@ -1,5 +1,5 @@
-import { TOPICS, type Claim, type Guess, type Label, type Topic } from "@fcl/shared";
-import { SPEAKER_NAME, type Place } from "../../components/model";
+import { TOPICS, type Claim, type Guess, type Label, type Topic, type UiLocale } from "@fcl/shared";
+import { speakerName, type Place } from "../../components/model";
 import type { Span } from "../../components/report-text";
 
 /** What is kept of a conversation, and nothing else. Pure: nothing here reads or writes the device. */
@@ -40,10 +40,10 @@ export interface Conversacion {
 }
 
 /** Who said it. In person there is one microphone, so only a person can tell. */
-export function quienDe(c: Claim, place: Place, who: Conversacion["who"] = {}): string | undefined {
+export function quienDe(c: Claim, place: Place, who: Conversacion["who"] = {}, locale: UiLocale = "es"): string | undefined {
   const byHand = who[c.id]?.trim();
   if (byHand) return byHand;
-  return place === "llamada" && c.speaker && c.attribution !== "dudosa" ? SPEAKER_NAME[c.speaker] : undefined;
+  return place === "llamada" && c.speaker && c.attribution !== "dudosa" ? speakerName(c.speaker, locale) : undefined;
 }
 
 /**
@@ -62,7 +62,7 @@ export function cuentan(claims: Claim[]): Claim[] {
  * Undefined while there is nothing worth keeping: no claim with a verdict of true, debatable or false.
  * The id comes from the moment the conversation began, so saving it again replaces it.
  */
-export function construirSesion({ claims, place, span, topics = {}, guesses = {}, who, title }: Conversacion): SavedSession | undefined {
+export function construirSesion({ claims, place, span, topics = {}, guesses = {}, who, title }: Conversacion, locale: UiLocale = "es"): SavedSession | undefined {
   const counted = cuentan(claims).sort((a, b) => a.createdAt - b.createdAt);
   if (!counted.some((c) => c.label && c.label !== "sin_datos")) return undefined;
   const startedAt = span?.from ?? Math.min(...claims.map((c) => c.createdAt));
@@ -79,7 +79,7 @@ export function construirSesion({ claims, place, span, topics = {}, guesses = {}
     claims: counted.map((c) => {
       const topic = topics[c.id];
       const guess = guesses[c.id];
-      const person = quienDe(c, place, who);
+      const person = quienDe(c, place, who, locale);
       return {
         id: c.id,
         claim: c.claim,
