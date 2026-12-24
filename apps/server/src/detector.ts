@@ -4,7 +4,7 @@ import { briefData } from "./brief.ts";
 import { config } from "./config.ts";
 import { gemini, parseJsonObject } from "./gemini.ts";
 import { alwaysWorthChecking, demoteHousekeeping, soundsIronic, type Housekeeping } from "./housekeeping.ts";
-import { anonymousSubject, dropBareGroup, dropSharedSum, normalize, openReference, reportedAuthor, splitSentences } from "./text.ts";
+import { anonymousSubject, dropBareGroup, dropSharedSum, normalize, openReference, otherLanguageOfSpain, reportedAuthor, splitSentences } from "./text.ts";
 
 export interface DetectedClaim {
   quote: string;
@@ -145,12 +145,16 @@ MODO LLAMADA. Esto es una videollamada, no una sobremesa. El CONTEXTO lleva una 
 
 const ENGLISH_NOTE = `\n\nWrite every claim in clear, concise, natural English, even if the speaker used another language. Keep quote verbatim in the original language, exactly as spoken. Preserve names, numbers, dates and meaning. Keep all schema keys and enum values unchanged. Do not infer a country from the language.`;
 
+const SAME_LANGUAGE_NOTE = `
+
+OTRAS LENGUAS. Quien habla puede hacerlo en catalán, gallego o euskera. Escribe claim en la misma lengua en que se dijo la frase, con los nombres de países, personas e instituciones y las cifras tal como se oyeron; no la traduzcas al español. Las reglas y los valores de los demás campos no cambian.`;
+
 /** The rules that apply to this call. Without a brief, a call or the filter, their notes are left out. */
 function systemPrompt(input: DetectInput, style: string, interest: boolean): string {
   const system = input.locale === "en" ? DETECTOR_SYSTEM.replace("una sobremesa familiar en España", "una conversación") : DETECTOR_SYSTEM;
   return system + (interest ? INTEREST_NOTE : "") + style
     + (input.speaker ? callNote(input.speaker) : "") + (input.brief ? BRIEF_NOTE : "")
-    + (input.locale === "en" ? ENGLISH_NOTE : "");
+    + (input.locale === "en" ? ENGLISH_NOTE : otherLanguageOfSpain(input.fresh) ? SAME_LANGUAGE_NOTE : "");
 }
 
 function buildPrompt({ context, fresh, following, today, checkedClaims, brief }: DetectInput): string {

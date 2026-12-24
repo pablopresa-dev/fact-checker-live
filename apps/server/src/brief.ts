@@ -3,7 +3,7 @@
  * session's memory and reaches the models only as data. Pure functions.
  */
 import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief, type Speaker, type UiLocale } from "@fcl/shared";
-import { normalize, sameWord, spokenNumbers } from "./text.ts";
+import { normalize, otherLanguageOfSpain, sameWord, spokenNumbers } from "./text.ts";
 
 /** One line of plain text: no control or invisible characters, no line breaks that could imitate a prompt section. */
 export function cleanText(value: unknown, max: number): string {
@@ -115,6 +115,44 @@ const FUNCTION_WORD = /^(?:el|la|lo|un|una|de|del|al|a|y|e|o|u|su|se|le|que|este
 const ROMAN = /^[IVXLCDM]+$/;
 const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
+/** The same months in Catalan, Galician and Basque, where they differ. «Març» keeps its ç: «Marc» is a name. */
+const MONTHS_ELSEWHERE = ["gener|xaneiro|urtarril\\p{L}*", "febrer|febreiro|otsail\\p{L}*", "març|martxo\\p{L}*", "apiril\\p{L}*", "maig|maio|maiatz\\p{L}*",
+  "juny|xuño|ekain\\p{L}*", "juliol|xullo|uztail\\p{L}*", "agost|abuztu\\p{L}*", "setembre|setembro|irail\\p{L}*", "outubro|urri(?:a\\p{L}*|ko\\p{L}*|tik)?",
+  "novembre|novembro|azaro\\p{L}*", "desembre|decembro|abendu\\p{L}*"].map((m) => new RegExp(`(?<!\\p{L})(?:${m})(?!\\p{L})`, "iu"));
+
+/** Bodies whose initials change with the language. «EE» alone is also a Basque party, so it does not bring the United States. */
+const SAME_BODY = ["otan nato", "onu nbe", "ue eb", "pnv eaj pnb", "eeuu ee uu aeb eua", "pib bpg", "iva bez ive", "ipc kpi"].map((g) => g.split(" "));
+const BASQUE = /^(?:vasc[oa]s?|basc|basca|bascos|basques|eusko|euskal)$/;
+/** «NATOn», «EAJk»: Basque adds its endings to the initials. */
+const INITIALS = /^(\p{Lu}{2,6})\p{Ll}{0,6}$/u;
+const stemOf = (word: string) => INITIALS.exec(word)?.[1]!.toLowerCase();
+
+/** Every initials heard, without Basque endings, and those of the same body in the other languages. */
+function initialsHeard(source: string): string[] {
+  const heard = (source.match(/(?<![\p{L}\p{N}])\p{Lu}\p{L}+/gu) ?? []).map((w) => stemOf(w) ?? w.toLowerCase());
+  const bodies = SAME_BODY.filter((g) => g.some((s) => s !== "ee" && heard.includes(s))).flat();
+  return [...new Set([...(source.match(/\p{L}+/gu) ?? []).flatMap((w) => stemOf(w) ?? []), ...bodies])];
+}
+
+/**
+ * Figures as Spanish writes them: Basque joins its endings to them («2024an», «% 3an»), and «millóns» is a scale too.
+ * An ending of one letter needs a year or a percentage, because «5a» and «2n» are Catalan ordinals.
+ */
+function plainFigures(s: string): string {
+  return s
+    .replace(/(\d)(?=(?:e?an|en|[ae]k|e?ko(?:a|ak)?|e?tik|era|[ae]?ren|[ae]?ri|a?rekin|e?rako|e?raino|e?tan|[ae]z)(?!\p{L}))/giu, "$1 ")
+    .replace(/(% ?\d[\d.,]*|(?<!\d)\d{4})(?=[aknz](?!\p{L}))/giu, "$1 ")
+    .replace(/\bp[eo]r cento?\b/gi, "%")
+    .replace(/(?<!\p{L})(m|b)(?:illóns?|ilions|ilió|ilioi\p{L}*)(?!\p{L})/giu, "$1illones");
+}
+
+/** Figures in words that spokenNumbers does not read. One in the claim must have been heard as it is. */
+const NUMBER_ELSEWHERE = new RegExp("^(?:" + [
+  "quatre|cinc|sis|set|vuit|nou|deu|onze|dotze|tretze|catorze|quinze|setze|vint|trenta|quaranta|cinquanta|seixanta|setanta|vuitanta|noranta|cent|cents|centes",
+  "dous|duas|catro|sete|oito|dez|vinte|trinta|corenta|oitenta|cen|cento|(?:dous|duas|tres|catro|cinco|seis|sete|oito|nove)cent[oa]s",
+  "bi|hiru|lau|bost|sei|zazpi|zortzi|bederatzi|hama(?:r|ika|bi|hiru|lau|bost|sei|zazpi|zortzi|bederatzi)|hogei\\p{L}*|berrogei\\p{L}*|hirurogei\\p{L}*|laurogei\\p{L}*|ehun|berrehun|\\p{L}+ehun|mila",
+].join("|") + ")$", "u");
+
 const NAME_RUN = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}'’-]*(?: \p{Lu}[\p{L}\p{N}'’-]*)*/gu;
 
 /** Initials of a name, single and doubled: "INE", "CCOO". */
@@ -151,26 +189,32 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
   const source = [heard, ...(brief ? [brief.topic, ...(brief.participants ?? []).flatMap((p) => [p.name, p.role]), ...(brief.vocabulary ?? [])] : [])]
     .filter(Boolean).join(" . ");
   const text = normalize(source);
+  // In Spanish nothing below that asks for this applies.
+  const elsewhere = otherLanguageOfSpain(quote) || otherLanguageOfSpain(claim);
   const implied = impliedDates(text, today);
 
   // «10 por ciento» y «10 %» son la misma cifra. «Ciento» no añade un 100.
-  const figures = (s: string) => spokenNumbers(s.replace(/\bpor ciento\b/gi, "%"));
+  const figures = (s: string) => spokenNumbers((elsewhere ? plainFigures(s) : s).replace(/\bpor ciento\b/gi, "%"));
   const amounts = figures(source);
   const said = (n: number) => n === 1 || amounts.includes(n) || implied.years.includes(n)
     // «Uno sesenta» is 1,60.
     || amounts.some((a, i) => i > 0 && Number(`${amounts[i - 1]}.${a}`) === n);
   if (!figures(claim.replace(/\bcovid[- ]?19\b/gi, "covid")).every(said)) return { claim, invented: "figure" };
   const claimWords = normalize(claim).split(" ");
-  if (MONTH_NAMES.some((m) => claimWords.includes(m) && !text.split(" ").includes(m) && !implied.months.includes(m))) {
+  const list = text.split(" ");
+  if (MONTH_NAMES.some((m, i) => (claimWords.includes(m) || (elsewhere && MONTHS_ELSEWHERE[i]!.test(claim)))
+    && !list.includes(m) && !(elsewhere && MONTHS_ELSEWHERE[i]!.test(source)) && !implied.months.includes(m))) {
     return { claim, invented: "figure" };
   }
+  if (elsewhere && normalize(plainFigures(claim)).split(" ").some((w) => NUMBER_ELSEWHERE.test(w) && !list.includes(w))) return { claim, invented: "figure" };
 
-  const list = text.split(" ");
   // Two words heard can be one name: «bil du».
   const words = new Set([...list, ...list.slice(1).map((w, i) => list[i]! + w)]);
   const longNames = source.match(/\p{Lu}\p{L}+(?: (?:(?:de|del|la|las|los|y) ){0,2}\p{Lu}\p{L}+)+/gu) ?? [];
   const spelledOut = new Set(longNames.flatMap(initialsOf));
   const shortNames = (source.match(/(?<!\p{L})\p{Lu}{2,6}(?:\. ?\p{Lu}{2})?(?!\p{L})/gu) ?? []).map((w) => w.replace(/[. ]/g, "").toLowerCase());
+  const initials = new Set(elsewhere ? initialsHeard(source) : []);
+  shortNames.push(...initials);
   // «el INE» lets the claim spell it out, and «el Partido Socialista» lets it say «PSOE».
   const expanded = new Set((claim.match(/\p{Lu}\p{L}+(?: (?:(?:de|del|la|las|los|y) ){0,2}\p{Lu}\p{L}+)+/gu) ?? [])
     .filter((n) => initialsOf(n).some((a) => shortNames.some((s) => s.startsWith(a))))
@@ -178,7 +222,11 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
   const wasHeard = (w: string) => words.has(w) || expanded.has(w)
     || [...spelledOut].some((a) => a.length >= 2 && w.length <= 6 && w.startsWith(a))
     || [...words].some((o) => o.length >= 4 && w.length >= 4 && (sameWord(w, o) || soundsLike(w, o)));
-  const spain = !/\b(?:alli|alla|ahi|(?:ese|aquel) (?:pais|sitio|lugar))\b/.test(normalize(quote));
+  // The same name in another language of Spain: «Eusko» for «Vasco», «EAJk» for «PNV».
+  const heardElsewhere = (raw: string) => elsewhere
+    && (initials.has(stemOf(raw) ?? "") || (BASQUE.test(normalize(raw)) && list.some((w) => BASQUE.test(w))));
+  const spain = !/\b(?:alli|alla|ahi|(?:ese|aquel) (?:pais|sitio|lugar))\b/.test(normalize(quote))
+    && !(elsewhere && /\b(?:ali|ala|ai|aquell|hor)\b/.test(normalize(quote)));
 
   let out = claim;
   // Written in capitals throughout, a capital says nothing about names.
@@ -188,14 +236,17 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
     const next = normalize(claim.slice(run.index + run[0].length)).split(" ")[0]!;
     const opens = (raw: string, i: number) => run.index === 0 && i === 0
       && ((locale === "en" && /^(?:the|an?|in|on|at|by|from|during|since|after|before|under|over|according|about|nearly|more|less|there)$/i.test(raw))
-        || OPENER.test(normalize(raw)) || PREPOSITION.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw) || AFTER_OPENER.test(next))));
+        || OPENER.test(normalize(raw)) || PREPOSITION.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw)
+          // «Frantziak 2024an»: Basque puts the date after the name.
+          || (AFTER_OPENER.test(next) && !(elsewhere && /^\d/.test(next))))));
     const names = parts.filter((raw, i) => {
       const w = normalize(raw);
       return w && !/\d/.test(raw) && !ROMAN.test(raw) && !FUNCTION_WORD.test(w) && !GENERIC.has(w) && !opens(raw, i) && !(spain && w === "espana");
     });
-    const missing = names.filter((raw) => !wasHeard(normalize(raw)));
+    const missing = names.filter((raw) => !wasHeard(normalize(raw)) && !heardElsewhere(raw));
     if (!missing.length || initialsOf(run[0]).some((a) => shortNames.some((s) => s.startsWith(a)))) continue;
-    if (missing.length === names.length) return { claim, invented: "name" };
+    // Only a name that was heard as it is can stand alone: «Euskal Herria» does not leave «el Vasco».
+    if (names.every((raw) => !wasHeard(normalize(raw)))) return { claim, invented: "name" };
     const kept = parts.filter((raw) => !missing.includes(raw)).join(" ");
     out = out.replace(run[0], kept);
   }

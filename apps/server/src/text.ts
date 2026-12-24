@@ -831,6 +831,32 @@ export function spokenNumbers(s: string): number[] {
   return out;
 }
 
+// ------------------------------------------------------------------ Catalan, Galician and Basque
+
+const wordsOf = (list: string, flags = "iu") => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${list})(?![\p{L}\p{N}])`, flags);
+
+/** One is enough: Spanish has none of these words, and the accents count («és», «què»). */
+const NOT_SPANISH = [
+  wordsOf(String.raw`és|amb|dels|aquest(?:a|s|es)?|aquell(?:s|es)?|això|allò|què|perquè|també|són|molt(?:a|s|es)?|segona|basc|basques|quants|quantes|tenen|hi ha|des del|\p{L}{3,}cions|milions|milió`),
+  wordsOf(String.raw`é|foi|ao|aos|unha|unhas|dunha|nunha|máis|moi|tamén|teñen|xente|isto|dixo|cando|súa|foron|tiveron|fixeron|gañaron|\p{L}{3,}dade|\p{L}+óns|xaneiro|febreiro|xuño|xullo|setembro|outubro|novembro|decembro`),
+  wordsOf(String.raw`dago|daude|dira|diren|ditu|dituzte|dute|duten|zuen|zuten|zituen|zituzten|ziren|zegoen|dut|ditugu|nuen|jaio|baino|\d+(?:e?an|e?koa?|e?tik|ren)|\d+era(?<=%\s?\d+era)`),
+  // In lower case only: «Més Madrid», «Els Joglars» and «Guangzhou» are names.
+  wordsOf(String.raw`més|[Ee]ls(?= \p{Ll})|\p{Ll}{3,}(?:ou|eu|iu)|\p{Ll}{2,}[ií]ron`, "u"),
+];
+/** Two different ones are needed: Spanish has them too, in names or with another meaning. */
+const HARDLY_SPANISH = [
+  wordsOf(String.raw`[Tt]é|[Tt]en|da(?=\s*(?:[.,;!?]|$)|\s\p{Lu})`, "u"), wordsOf("non"), wordsOf("na"), wordsOf("coa"), wordsOf("uns"),
+  wordsOf(String.raw`(?:va|van) \p{L}+(?:ar|er|ir|re)`), wordsOf(String.raw`\p{L}+ació`), /(?<![\p{L}\p{N}])[dln]['’](?=\p{L})/iu,
+  /(?:^|[.!?]\s+)(?:O (?!(?:sea|da|té|ten|van?)\s)(?=\p{L})|(?:Os|Els) (?=\p{Lu}))/u,
+  wordsOf("ez"), wordsOf("zen"), wordsOf("du"), wordsOf("igo"), wordsOf("eta", "u"),
+  wordsOf(String.raw`\p{L}{4,}(?:ak|ek)`), wordsOf(String.raw`\p{L}{4,}[aeiou]ko`), wordsOf(String.raw`\p{Lu}{2,}(?:n|k|a|ak|ek|ko|ren|ri|tik)`, "u"),
+];
+
+/** Whether a text heard in Spain looks Catalan, Galician or Basque. In doubt it is Spanish. */
+export function otherLanguageOfSpain(text: string): boolean {
+  return NOT_SPANISH.some((r) => r.test(text)) || HARDLY_SPANISH.filter((r) => r.test(text)).length >= 2;
+}
+
 // ------------------------------------------------------------------ references left open
 
 const DEMONSTRATIVE = String.raw`(?:es[ea]s?|es[oa]s|est[ea]|est[oa]s|aquel|aquell[oa]s?)`;
