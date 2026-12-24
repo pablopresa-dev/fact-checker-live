@@ -1,97 +1,241 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LABEL_TEXT, type Claim, type Label, type Speaker } from "@fcl/shared";
-import { LABELS, SPEAKER_NAME, labelOf, type Place } from "./model";
-import { VerdictBody, VerdictWord, Who } from "./Verdict";
+import { Logo } from "./Logo";
+import { SPEAKER_NAME, labelOf, plural, whoSaid, type Place } from "./model";
+import type { Span } from "./report-text";
+import { Choice } from "./Settings";
+import { Status } from "./Status";
+import type { FactCheck } from "./useFactCheck";
+import type { Listening } from "./useListening";
+import { Cite, EntryMore, EntrySources, EntryText, Time, VerdictWord, toneOf } from "./Verdict";
 
-type VerdictFilter = Label | "pendiente" | "todos";
+/** Not in TypeScript's DOM library yet: https://developer.mozilla.org/docs/Web/API/CloseWatcher */
+declare global {
+  interface Window {
+    CloseWatcher?: new () => { onclose: (() => void) | null; destroy(): void };
+  }
+}
 
-const verdictOf = (c: Claim): VerdictFilter => (c.status === "done" ? labelOf(c) : "pendiente");
+export type HistoryView = "columnas" | "orden";
+type Group = Label | "pendiente";
+type Column = Exclude<Label, "sin_datos">;
 
-const VERDICTS: [VerdictFilter, string][] = [
-  ["todos", "Todos"],
-  ...LABELS.map((l): [VerdictFilter, string] => [l, LABEL_TEXT[l]]),
-  ["pendiente", "Pendientes"],
-];
+const COLUMNS: Column[] = ["contradicho", "en_parte", "respaldado"];
+const groupOf = (c: Claim): Group => (c.status === "done" ? labelOf(c) : "pendiente");
+const isColumn = (g: Group): g is Column => g !== "sin_datos" && g !== "pendiente";
+
+const VOICES = [["todos", "Todas las voces"], ["yo", SPEAKER_NAME.yo], ["llamada", SPEAKER_NAME.llamada]] as const;
+const VIEWS = [["columnas", "Por conclusión"], ["orden", "En orden"]] as const;
+
+/** The conversation itself is never kept, here or on the server. */
+export const NOT_KEPT = "No se guarda: se borra al cerrar la página.";
+
+export function spanText(claims: number, span?: Span): string {
+  const count = plural(claims, "dato", "datos");
+  if (!span) return `${count}.`;
+  const minutes = Math.round((span.to - span.from) / 60_000);
+  return `${minutes < 1 ? "Menos de un minuto" : plural(minutes, "minuto", "minutos")}, ${count}.`;
+}
+
+interface EntriesProps {
+  claims: Claim[];
+  all: Claim[];
+  fc?: Pick<FactCheck, "canCheck" | "check" | "canDeepen" | "deepen">;
+}
+
+/** Which entries have their details open, and what each one can do. The summary, without `fc`, only shows them. */
+function useEntries({ all, fc }: Omit<EntriesProps, "claims">, onAct?: (c: Claim) => void) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  return (claim: Claim) => ({
+    claim,
+    all,
+    canCheck: !!fc?.canCheck(claim),
+    canDeepen: !!fc?.canDeepen(claim),
+    onCheck: () => {
+      onAct?.(claim);
+      fc?.check(claim.id);
+    },
+    onDeepen: () => {
+      onAct?.(claim);
+      fc?.deepen(claim.id);
+    },
+    open: open.has(claim.id),
+    onOpen: (on: boolean) =>
+      setOpen((old) => {
+        if (old.has(claim.id) === on) return old;
+        const next = new Set(old);
+        if (on) next.add(claim.id);
+        else next.delete(claim.id);
+        return next;
+      }),
+  });
+}
+
+/** One after another, with the time in front. */
+export function Ordered({ claims, ...rest }: EntriesProps) {
+  const entry = useEntries(rest);
+  return (
+    <ol className="ordered">
+      {claims.map((c) => {
+        const who = whoSaid(c);
+        return (
+          <li key={c.id} className={`entry ${toneOf(c)}`}>
+            <Time claim={c} />
+            <div>
+              {who ? <p className="who">{who}</p> : null}
+              <Cite claim={c} />
+            </div>
+            <div className="entry-text">
+              <VerdictWord claim={c} />
+              <EntryText claim={c} all={rest.all} />
+              <EntryMore {...entry(c)} />
+            </div>
+            <div>
+              <EntrySources claim={c} />
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 interface Props {
+  fc: FactCheck;
+  listening: Listening;
   claims: Claim[];
   place: Place;
-  canCheck: (c: Claim) => boolean;
-  onCheck: (id: string) => void;
-  canDeepen: (c: Claim) => boolean;
-  onDeepen: (id: string) => void;
+  view: HistoryView;
+  onView: (view: HistoryView) => void;
   onClose: () => void;
 }
 
-export function History({ claims, place, canCheck, onCheck, canDeepen, onDeepen, onClose }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [verdict, setVerdict] = useState<VerdictFilter>("todos");
-  const [speaker, setSpeaker] = useState<Speaker | "todos">("todos");
+/** The whole conversation. It keeps listening meanwhile. */
+export function History({ fc, listening, claims, place, view, onView, onClose }: Props) {
+  const [voice, setVoice] = useState<Speaker | "todos">("todos");
+  const [column, setColumn] = useState<Column>("contradicho");
+  const title = useRef<HTMLHeadingElement>(null);
+  /** The entry somebody asked to check: if its verdict changes column, it is followed there. */
+  const asked = useRef<{ id: string; group: Group }>(undefined);
+  const entry = useEntries({ all: claims, fc }, (c) => (asked.current = { id: c.id, group: groupOf(c) }));
 
-  // Always closed through the dialog itself, so the browser returns the focus to the button that opened it.
   useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
+    window.scrollTo(0, 0);
+    title.current?.focus({ preventScroll: true });
   }, []);
 
-  const bySpeaker = claims.filter((c) => speaker === "todos" || c.speaker === speaker || c.attribution === "dudosa");
-  const shown = bySpeaker.filter((c) => verdict === "todos" || verdictOf(c) === verdict);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    // Where it exists it is also the back gesture of the phone, which would otherwise leave the page.
+    if (window.CloseWatcher) {
+      const watcher = new window.CloseWatcher();
+      watcher.onclose = () => close.current();
+      return () => watcher.destroy();
+    }
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  useLayoutEffect(() => {
+    const follow = asked.current;
+    const now = follow && claims.find((c) => c.id === follow.id);
+    if (!now || groupOf(now) === follow.group) return;
+    follow.group = groupOf(now);
+    if (view !== "columnas") return;
+    if (isColumn(follow.group)) setColumn(follow.group);
+    // Its element is another one now. If the focus went with the old one, it goes to the new one.
+    if (document.activeElement === document.body)
+      requestAnimationFrame(() => document.getElementById(`entry-${follow.id}`)?.focus({ preventScroll: true }));
+  }, [claims, view]);
+
+  const heard = claims.filter((c) => voice === "todos" || c.speaker === voice || c.attribution === "dudosa");
+  const of = (g: Group) => heard.filter((c) => groupOf(c) === g);
+  const asides = [["sin_datos", LABEL_TEXT.sin_datos], ["pendiente", "Pendientes"]] as const;
+
+  const item = (c: Claim, className: string) => {
+    const who = whoSaid(c);
+    return (
+      <article key={c.id} id={`entry-${c.id}`} tabIndex={-1} className={`entry ${className}`}>
+        <p className="who">
+          {who ? <span>{who}</span> : null}
+          <Time claim={c} />
+        </p>
+        <Cite claim={c} />
+        {c.status === "done" ? null : <VerdictWord claim={c} />}
+        <EntryText claim={c} all={claims} />
+        <EntrySources claim={c} />
+        <EntryMore {...entry(c)} />
+      </article>
+    );
+  };
 
   return (
-    <dialog
-      ref={dialog}
-      className="history"
-      aria-labelledby="history-title"
-      onClose={onClose}
-      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
-    >
-      <div className="history-in">
-        <div className="history-head">
-          <h2 id="history-title">Historial</h2>
-          <button type="button" className="x" onClick={() => dialog.current?.close()} aria-label="Cerrar historial">
-            ✕
+    <main className="page history">
+      <header className="top">
+        <h1>
+          <Logo />
+        </h1>
+        <div className="top-right">
+          <button type="button" className="quiet" onClick={onClose}>
+            Volver<span className="wide-only">&nbsp;a la conversación</span>
           </button>
         </div>
-
-        <div className="filters" role="group" aria-label="Filtrar por veredicto">
-          {VERDICTS.map(([key, name]) => (
-            <button key={key} type="button" className="filter" aria-pressed={verdict === key} onClick={() => setVerdict(key)}>
-              {name}{" "}
-              <span className="count">{key === "todos" ? bySpeaker.length : bySpeaker.filter((c) => verdictOf(c) === key).length}</span>
-            </button>
-          ))}
+      </header>
+      <div className="head">
+        <div>
+          <h2 ref={title} tabIndex={-1}>
+            Esta conversación
+          </h2>
+          <p>
+            <Status fc={fc} listening={listening} />
+            {spanText(heard.length, fc.span)} {NOT_KEPT}
+          </p>
         </div>
-        {place === "llamada" ? (
-          <div className="filters" role="group" aria-label="Filtrar por quién habló">
-            {(["todos", "yo", "llamada"] as const).map((key) => (
-              <button key={key} type="button" className="filter" aria-pressed={speaker === key} onClick={() => setSpeaker(key)}>
-                {key === "todos" ? "Todas las voces" : SPEAKER_NAME[key]}
-              </button>
+        <div className="head-right">
+          {place === "llamada" ? <Choice name="Quién lo dijo" options={VOICES} value={voice} onChange={setVoice} /> : null}
+          <Choice name="Cómo verlo" options={VIEWS} value={view} onChange={onView} />
+        </div>
+      </div>
+
+      {view === "orden" ? (
+        heard.length ? (
+          <Ordered claims={heard} all={claims} fc={fc} />
+        ) : (
+          <p className="who">Nada por ahora.</p>
+        )
+      ) : (
+        <>
+          <Choice
+            className="tabs"
+            name="Conclusión"
+            options={COLUMNS.map((l) => [l, `${LABEL_TEXT[l]} ${of(l).length}`] as const)}
+            value={column}
+            onChange={setColumn}
+          />
+          <div className="columns">
+            {COLUMNS.map((l) => (
+              <section key={l} className={`${l} ${l === column ? "current" : ""}`}>
+                <h3>
+                  {LABEL_TEXT[l]} <span>{of(l).length}</span>
+                </h3>
+                {of(l).length ? of(l).map((c) => item(c, "card")) : <p className="who">Nada por ahora.</p>}
+              </section>
             ))}
           </div>
-        ) : null}
-
-        {shown.length === 0 ? (
-          <p className="hint">{claims.length ? "Nada con este filtro." : "Todavía no se ha detectado ningún dato."}</p>
-        ) : null}
-        <ul className="timeline">
-          {shown.map((c) => (
-            <li key={c.id} className="timeline-item">
-              <div className="timeline-top">
-                <VerdictWord claim={c} size="sm" />
-                <Who claim={c} withTime />
-              </div>
-              <VerdictBody
-                claim={c}
-                all={claims}
-                canCheck={canCheck(c)}
-                onCheck={() => onCheck(c.id)}
-                canDeepen={canDeepen(c)}
-                onDeepen={() => onDeepen(c.id)}
-              />
-            </li>
-          ))}
-        </ul>
-      </div>
-    </dialog>
+          {asides.map(([g, name]) =>
+            of(g).length ? (
+              <section key={g} className="aside pending">
+                <h3>
+                  {name} <span>{of(g).length}</span>
+                </h3>
+                <div>{of(g).map((c) => item(c, ""))}</div>
+              </section>
+            ) : null,
+          )}
+        </>
+      )}
+    </main>
   );
 }

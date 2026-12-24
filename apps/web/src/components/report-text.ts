@@ -1,4 +1,5 @@
 import { LABEL_TEXT, type Claim, type Label, type Source } from "@fcl/shared";
+import { APP_NAME } from "../name";
 import { STANCE_TEXT, UNCONFIRMED_TEXT, beforeText, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
 import { COUNT_WORDS, countsOf, summaryOrder } from "./summary-text";
 
@@ -157,6 +158,7 @@ function reportBlocks(claims: Claim[], choice: ReportChoice): Block[] {
     ...section("Notas", choice.notes.split(/\r?\n/).flatMap((line) => p(line))),
     ...section("Afirmaciones comprobadas", items(checked)),
     ...section("Pendientes", items(pending)),
+    ...p(`Hecho con «${APP_NAME}».`),
   ];
 }
 
@@ -166,11 +168,11 @@ const esc = (text: string) =>
   text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 const STYLE = `:root{color-scheme:light}
-body{max-width:720px;margin:0 auto;padding:24px;background:#fff;color:#1e293b;font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
-h1{font-size:26px;line-height:1.25}h2{margin-top:32px;padding-bottom:4px;border-bottom:1px solid #cbd5e1;font-size:20px;break-after:avoid}
-h3{margin:24px 0 8px;padding-left:10px;border-left:4px solid #64748b;font-size:17px;break-after:avoid}
-h3.contradicho{border-color:#dc2626}h3.en_parte{border-color:#d97706}h3.respaldado{border-color:#059669}
-p{margin:6px 0}ul{margin:6px 0;padding-left:22px}blockquote{margin:6px 0 12px;padding-left:12px;border-left:2px solid #cbd5e1}a{color:#0369a1}`;
+body{max-width:720px;margin:0 auto;padding:32px 24px;background:#fff;color:#17191c;font:16px/1.5 "Schibsted Grotesk Variable","Schibsted Grotesk",system-ui,sans-serif;overflow-wrap:anywhere}
+h1{margin:0 0 16px;font-size:32px;line-height:1.1;font-weight:800}h2{margin:36px 0 0;padding-top:18px;border-top:1px solid #cdd1cb;font-size:22px;line-height:1.2;font-weight:800;break-after:avoid}
+h3{margin:26px 0 8px;font-size:19px;line-height:1.25;break-after:avoid}
+h3.contradicho{color:#b4271c}h3.en_parte{color:#835300}h3.respaldado{color:#0a6a43}
+p{margin:6px 0}ul{margin:6px 0;padding-left:22px}blockquote{margin:6px 0 12px 22px;color:#5b6167}a{color:#1f45d1}`;
 
 function toHtml(blocks: Block[], name: string): string {
   const anchor = ({ title, url }: Link) =>

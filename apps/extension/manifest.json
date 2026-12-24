@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "¿Es verdad? Aviso de reunión",
+  "name": "De hecho: aviso de reunión",
   "version": "0.1.0",
-  "description": "Al entrar en una reunión de Meet, Zoom o Teams en el navegador, ofrece abrir ¿Es verdad? No escucha ni lee la reunión.",
+  "description": "Al entrar en una reunión de Meet, Zoom o Teams en el navegador, ofrece abrir De hecho. No escucha ni lee la reunión.",
   "minimum_chrome_version": "109",
   "icons": { "128": "icon.png" },
-  "action": { "default_title": "Abrir ¿Es verdad?", "default_icon": "icon.png" },
+  "action": { "default_title": "Abrir De hecho", "default_icon": "icon.png" },
   "background": { "service_worker": "background.js", "type": "module" },
   "options_ui": { "page": "options.html", "open_in_tab": true },
   "commands": {

@@ -1,19 +1,24 @@
 import { useEffect, useRef } from "react";
-import { plural, type Channel, type Place } from "./model";
+import { SPEAKER_NAME, plural, type Channel, type Place } from "./model";
 import type { FactCheck } from "./useFactCheck";
 import type { Levels, Listening } from "./useListening";
 
-/** A dot that grows with the sound, so it is clear that each voice is being heard. */
-function Meter({ levels, channel }: { levels: Levels; channel: Channel }) {
-  const dot = useRef<HTMLSpanElement>(null);
-  useEffect(
-    () =>
-      levels.subscribe((c, rms) => {
-        if (c === channel && dot.current) dot.current.style.transform = `scale(${1 + Math.min(rms * 12, 1.3)})`;
-      }),
-    [levels, channel],
-  );
-  return <span className="dot" ref={dot} aria-hidden="true" />;
+/** A dot that grows with the voice. Audio-rate updates stay outside React. Without a channel, the louder voice. */
+export function Level({ levels, channel }: { levels: Levels; channel?: Channel }) {
+  const dot = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const samples: Record<Channel, number> = { mesa: 0, yo: 0, llamada: 0 };
+    return levels.subscribe((source, rms) => {
+      if (!dot.current || (channel && source !== channel)) return;
+      samples[source] = rms;
+      const volume = Math.min(1, Math.max(samples.mesa, samples.yo, samples.llamada) * 10);
+      dot.current.style.transform = `scale(${0.55 + volume * 0.75})`;
+      samples.mesa *= 0.8;
+      samples.yo *= 0.8;
+      samples.llamada *= 0.8;
+    });
+  }, [levels, channel]);
+  return <i className="level" ref={dot} aria-hidden="true" />;
 }
 
 function statusText(fc: FactCheck, listening: Listening): string {
@@ -30,6 +35,7 @@ function statusText(fc: FactCheck, listening: Listening): string {
       return "Reconectando…";
     }
     case "live":
+      if (fc.checking) return `Comprobando ${plural(fc.checking, "dato", "datos")}…`;
       return listening.shareLost ? "Solo te oigo a ti" : "Escuchando";
   }
 }
@@ -40,41 +46,74 @@ interface Props {
   place: Place;
 }
 
-export function Status({ fc, listening, place }: Props) {
-  const lost = fc.server === "lost";
-  const live = listening.status === "live" && !lost;
-  const tone = lost ? "off" : live && !listening.shareLost ? "on" : listening.status === "paused" ? "" : "wait";
-  const voices = live && place === "llamada";
+/**
+ * How it goes, in words. The dot moves with the voice, or is hollow when nothing is being heard.
+ * `voices`: each voice has its own dot next to this one.
+ */
+export function Status({ fc, listening, voices = false }: Omit<Props, "place"> & { voices?: boolean }) {
+  const off = fc.server === "lost" || listening.status === "paused";
+  const live = listening.status === "live";
   return (
-    <span className={`status-pill ${tone}`} role="status">
-      {voices ? null : <Meter levels={listening.levels} channel="mesa" />}
-      {statusText(fc, listening)}
-      {voices ? (
-        <span className="voices">
-          <span className="voice">
-            <Meter levels={listening.levels} channel="yo" /> Tú
+    <b className="status">
+      {off ? (
+        <i className="level off" aria-hidden="true" />
+      ) : !live ? (
+        <i className="level wait" aria-hidden="true" />
+      ) : voices ? null : (
+        <Level levels={listening.levels} />
+      )}
+      <span role="status">{statusText(fc, listening)}</span>
+    </b>
+  );
+}
+
+/** In a call, each voice with its own level: it shows at once which of the two is not being heard. */
+export function Voices({ listening }: Pick<Props, "listening">) {
+  if (listening.status !== "live") return null;
+  return (
+    <span className="voices">
+      {(["yo", "llamada"] as const)
+        .filter((s) => s === "yo" || !listening.shareLost)
+        .map((s) => (
+          <span key={s}>
+            <Level levels={listening.levels} channel={s} />
+            {SPEAKER_NAME[s]}
           </span>
-          {listening.shareLost ? null : (
-            <span className="voice">
-              <Meter levels={listening.levels} channel="llamada" /> Llamada
-            </span>
-          )}
-        </span>
-      ) : null}
+        ))}
     </span>
   );
 }
 
-/** Comes and goes with every claim, so it must never move what is being read. */
-export function Checking({ count }: { count: number }) {
+/** The end of a long text, which is what has just been said. */
+function tail(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(-max);
+  return `…${cut.slice(cut.indexOf(" ") + 1)}`;
+}
+
+/**
+ * What is being said right now, or the last sentence heard: the proof that it is listening. It never takes more room
+ * than it has, so that what is being read below does not move.
+ */
+export function Hearing({ fc, listening, place }: Props) {
+  const { interim } = listening;
+  const last = fc.lines.at(-1);
+  const now = (["mesa", "yo", "llamada"] as const).flatMap((s) => {
+    const text = interim[s];
+    return text ? [{ text, speaker: s === "mesa" ? undefined : s }] : [];
+  });
+  const lines = now.length ? now : last ? [last] : [];
+  const narrow = window.innerWidth <= 800;
+  const letters = ((narrow ? 2 : 1) * window.innerWidth * 0.86) / (Math.max(17, Math.min(window.innerWidth * 0.0125, 21)) * 0.54);
+  const room = Math.max(20, Math.floor((letters - (!narrow && place === "llamada" ? 60 : 28)) / Math.max(1, lines.length)));
   return (
-    <div className="activity" role="status">
-      {count > 0 ? (
-        <span className="activity-pill">
-          <span className="spinner" aria-hidden="true" />
-          Comprobando {plural(count, "dato", "datos")}…
+    <p className="hear-text">
+      <Status fc={fc} listening={listening} voices={place === "llamada"} />
+      {lines.map(({ text, speaker }) => (
+        <span key={speaker ?? "mesa"}>
+          {speaker && lines.length > 1 ? `${SPEAKER_NAME[speaker]}: ` : ""}«{tail(text, room)}»{" "}
         </span>
-      ) : null}
-    </div>
+      ))}
+    </p>
   );
 }

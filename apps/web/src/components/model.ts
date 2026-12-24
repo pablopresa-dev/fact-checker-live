@@ -38,13 +38,6 @@ export type Language = keyof typeof LANGUAGES;
 
 export const LABELS: Label[] = ["contradicho", "en_parte", "respaldado", "sin_datos"];
 
-export const LABEL_ICON: Record<Label, string> = {
-  respaldado: "✓",
-  en_parte: "◐",
-  contradicho: "✕",
-  sin_datos: "?",
-};
-
 export const SPEAKER_NAME: Record<Speaker, string> = { yo: "Tú", llamada: "La llamada" };
 
 /** Who said it, in words. When both channels may have heard the same voice, it does not pick one. */
@@ -77,6 +70,16 @@ export function beforeText(c: Claim): string | undefined {
   const [first, second] = c.deep?.before ?? [];
   if (!first) return undefined;
   return `Comprobado a fondo. Antes: ${LABEL_TEXT[first]}${second ? `; la segunda comprobación decía: ${LABEL_TEXT[second]}` : ""}.`;
+}
+
+/** The same, for the card, which already shows the verdict it has now. */
+export function deepText(c: Claim): string | undefined {
+  const [first, second] = c.deep?.before ?? [];
+  if (!first) return undefined;
+  const say = (label: Label) => LABEL_TEXT[label].toLowerCase();
+  const read = "Ha leído las páginas enteras";
+  const other = second ? ` La segunda comprobación decía: ${say(second)}.` : "";
+  return first === labelOf(c) ? `${read} y sigue siendo ${say(first)}.${other}`.replace("siendo sin", "sin") : `${read}. Antes decía: ${say(first)}.${other}`;
 }
 
 /** A fast verdict that stands alone. Finding nothing is neither agreeing nor disagreeing. */

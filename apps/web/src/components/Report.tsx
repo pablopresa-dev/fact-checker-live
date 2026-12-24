@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Claim } from "@fcl/shared";
+import { Banner } from "./Banner";
 import { plural, type Place } from "./model";
 import { DEFAULT_TITLE, claimWarnings, personalData, renderReport, reportName, splitClaims, statusText, type ReportFormat, type Span } from "./report-text";
 
@@ -93,23 +94,20 @@ export function Report({ claims, span, place }: Props) {
       </h2>
       <p className="hint">Elige qué entra. Se prepara en este dispositivo: no se envía, no se publica y no se guarda solo.</p>
       {stale ? (
-        <div className="banner warn" role="status">
-          <p>Han cambiado datos desde que abriste el informe.</p>
-          <button type="button" onClick={() => setFrozen({ claims, span })}>
-            Actualizar
-          </button>
-        </div>
+        <Banner role="status" action={{ label: "Actualizar", run: () => setFrozen({ claims, span }) }}>
+          Han cambiado datos desde que abriste el informe.
+        </Banner>
       ) : null}
 
-      <label className="report-field">
+      <label>
         <span className="field-label">Título</span>
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={DEFAULT_TITLE} />
       </label>
-      <label className="report-field">
+      <label>
         <span className="field-label">Notas (opcional)</span>
         <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </label>
-      {typed.length ? <p className="pii">El título o las notas parecen contener {typed.join(", ")}.</p> : null}
+      {typed.length ? <p className="warns">El título o las notas parecen contener {typed.join(", ")}.</p> : null}
 
       <fieldset>
         <legend>Afirmaciones comprobadas</legend>
@@ -135,7 +133,7 @@ export function Report({ claims, span, place }: Props) {
           <span>Incluir las frases literales que se oyeron</span>
         </label>
       </fieldset>
-      <p className="small">
+      <p className="hint">
         Los avisos de datos personales buscan correos, teléfonos, DNI e IBAN. Son una ayuda, no una garantía: no reconocen nombres ni
         direcciones, y se les puede escapar algo. Léelo antes de compartirlo.
       </p>
@@ -156,39 +154,39 @@ export function Report({ claims, span, place }: Props) {
         // Same origin only so that this page can ask it to print. It never runs scripts.
         <iframe
           ref={frame}
-          className="report-preview"
+          className="preview"
           title="Vista previa del informe"
           sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox"
           srcDoc={output}
         />
       ) : (
-        <pre className="report-preview" tabIndex={0} role="region" aria-label="Vista previa del informe">
+        <pre className="preview" tabIndex={0} role="region" aria-label="Vista previa del informe">
           {output}
         </pre>
       )}
 
       {flagged ? (
-        <p className="pii">{plural(flagged, "afirmación incluida tiene", "afirmaciones incluidas tienen")} un aviso de datos personales.</p>
+        <p className="warns">{plural(flagged, "afirmación incluida tiene", "afirmaciones incluidas tienen")} un aviso de datos personales.</p>
       ) : null}
-      <div className="summary-actions">
+      <div className="actions">
         {format === "html" ? (
-          <button type="button" className="cta-start" onClick={() => frame.current?.contentWindow?.print()}>
+          <button type="button" className="main" onClick={() => frame.current?.contentWindow?.print()}>
             Imprimir o guardar en PDF
           </button>
         ) : (
-          <button type="button" className="cta-start" onClick={() => void copy()}>
+          <button type="button" className="main" onClick={() => void copy()}>
             Copiar
           </button>
         )}
-        <button type="button" className="dock-btn" onClick={download}>
+        <button type="button" className="btn" onClick={download}>
           Descargar (.{format})
         </button>
       </div>
-      <p className="small" role="status">
+      <p className="hint" role="status">
         {copied === "yes" ? <strong>Informe copiado. </strong> : null}
         {copied === "failed" ? <strong>El navegador no deja copiar: selecciona la vista previa y cópiala tú. </strong> : null}
       </p>
-      <p className="small">Usar los resultados de Google fuera de esta aplicación tiene sus propias condiciones.</p>
+      <p className="hint">Usar los resultados de Google fuera de esta aplicación tiene sus propias condiciones.</p>
     </section>
   );
 }
@@ -209,12 +207,12 @@ function Pick({ claim: c, heard, warnings, checked, onChange }: PickProps) {
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-describedby={warnings.length ? id : undefined} />
         <span>
           <b>{statusText(c)}:</b> {c.claim}
-          {heard ? <span className="small pick-heard">Se ha oído: «{c.quote}»</span> : null}
+          {heard ? <span className="hint">Se ha oído: «{c.quote}»</span> : null}
         </span>
       </label>
       {warnings.length ? (
-        <p className="pii" id={id}>
-          <span aria-hidden="true">⚠</span> Parece contener {warnings.join(", ")}.
+        <p className="warns" id={id}>
+          Parece contener {warnings.join(", ")}.
         </p>
       ) : null}
     </li>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Mode } from "@fcl/shared";
 import { callAudioSupported } from "./lib/call-audio";
 import { consumeCallStart, consumeInvite } from "./lib/server";
+import { Banner } from "./components/Banner";
 import { BriefButton } from "./components/Brief";
 import { DebugPanel } from "./components/DebugPanel";
 import { Home } from "./components/Home";
@@ -9,7 +10,6 @@ import { Invite } from "./components/Invite";
 import { LANGUAGES, isUseful, type Language, type Place } from "./components/model";
 import { Session } from "./components/Session";
 import { Settings } from "./components/Settings";
-import { Status } from "./components/Status";
 import { Summary } from "./components/Summary";
 import { useFactCheck } from "./components/useFactCheck";
 import { useListening } from "./components/useListening";
@@ -72,16 +72,16 @@ export function App() {
     <>
       <div className="notices" role="status">
         {fc.notices.map((n) => (
-          <p key={n.id} className={`banner ${n.level}`}>
+          <Banner key={n.id} level={n.level}>
             {n.text}
-          </p>
+          </Banner>
         ))}
       </div>
       {fc.server === "lost" ? (
-        <p className="banner error" role="alert">
+        <Banner level="error" role="alert">
           <strong>Sin conexión.</strong> {navigator.onLine ? "El servidor no responde." : "Tu dispositivo no tiene internet."} Vuelvo a
           intentarlo solo{idle ? "." : "; lo que se diga ahora no se comprobará."}
-        </p>
+        </Banner>
       ) : null}
     </>
   );
@@ -112,49 +112,44 @@ export function App() {
     );
   }
 
+  if (screen === "summary") {
+    return (
+      <Summary
+        claims={fc.all.filter(isUseful)}
+        span={fc.span}
+        place={place}
+        onBack={() => setScreen("session")}
+        onNew={() => {
+          forget();
+          fc.reset();
+          setScreen("home");
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="app">
-      <div className="bg-glow" aria-hidden="true" />
-      <header className="top">
-        <span className="wordmark">¿Es verdad?</span>
-        {idle ? null : <Status fc={fc} listening={listening} place={place} />}
-      </header>
-      {alerts}
-      {screen === "home" ? (
-        <>
-          <Home
-            place={place}
-            onPlace={(p) => {
-              forget();
-              setPlace(p);
-            }}
-            callSupported={CALL_SUPPORTED}
-            disabled={fc.server !== "open"}
-            starting={!idle}
-            failure={listening.failure}
-            focusStart={focusStart}
-            onFocused={() => setFocusStart(false)}
-            onStart={() => void listening.listen(place).then((ok) => ok && setScreen("session"))}
-            onCancel={end}
-          >
-            <Settings {...settings} />
-            <BriefButton brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />
-          </Home>
-          {debug}
-        </>
-      ) : (
-        <Summary
-          claims={fc.all.filter(isUseful)}
-          span={fc.span}
-          place={place}
-          onBack={() => setScreen("session")}
-          onNew={() => {
-            forget();
-            fc.reset();
-            setScreen("home");
-          }}
-        />
-      )}
-    </div>
+    <>
+      <Home
+        place={place}
+        onPlace={(p) => {
+          forget();
+          setPlace(p);
+        }}
+        callSupported={CALL_SUPPORTED}
+        disabled={fc.server !== "open"}
+        starting={!idle}
+        failure={listening.failure}
+        alerts={alerts}
+        focusStart={focusStart}
+        onFocused={() => setFocusStart(false)}
+        onStart={() => void listening.listen(place).then((ok) => ok && setScreen("session"))}
+        onCancel={end}
+      >
+        <Settings {...settings} />
+        <BriefButton brief={fc.brief} place={place} connected={fc.server === "open"} onSave={fc.setBrief} />
+      </Home>
+      {debug}
+    </>
   );
 }

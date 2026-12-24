@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { APP_NAME } from "../name";
 
 /** Not in TypeScript's DOM library yet: https://developer.mozilla.org/docs/Web/API/DocumentPictureInPicture */
 interface DocumentPictureInPicture {
@@ -42,7 +43,7 @@ export function useFloatingWindow() {
       const w = await window.documentPictureInPicture?.requestWindow(SIZE);
       if (!w) return false;
       w.document.documentElement.lang = "es";
-      w.document.title = "¿Es verdad?";
+      w.document.title = APP_NAME;
       w.document.body.className = "floating";
       copyStyles(w.document);
       w.addEventListener("pagehide", () => setWin((current) => (current === w ? undefined : current)));

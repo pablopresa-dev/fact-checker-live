@@ -1,9 +1,11 @@
-import { factOf, type Place } from "./model";
-import { Checking, Status } from "./Status";
+import { Banner } from "./Banner";
+import { Logo } from "./Logo";
+import { factOf, labelOf, whoSaid, type Place } from "./model";
+import { SearchSuggestions } from "./Sources";
+import { Status, Voices } from "./Status";
 import type { FactCheck } from "./useFactCheck";
 import type { Listening } from "./useListening";
-import { SearchSuggestions } from "./Sources";
-import { Disagreement, Rectified, VerdictWord, Who } from "./Verdict";
+import { Cite, Disagreement, Rectified, Verdict, VerdictWord } from "./Verdict";
 
 interface Props {
   fc: FactCheck;
@@ -19,29 +21,30 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
   // "Sin datos" only deserves the glance when somebody asked for it.
   const [latest, ...older] = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos" || c.second);
   const paused = listening.status === "paused";
+  const busy = fc.server !== "open" || fc.asking;
+  const who = latest && whoSaid(latest);
   return (
     <div className="compact">
-      <Status fc={fc} listening={listening} place={place} />
+      <div className="compact-top">
+        <Logo />
+        <Status fc={fc} listening={listening} voices={place === "llamada"} />
+        {place === "llamada" ? <Voices listening={listening} /> : null}
+      </div>
       {listening.shareLost ? (
-        <div className="banner warn" role="alert">
-          <p>Ya no se comparte la llamada.</p>
-          <button type="button" onClick={shareAgain.run}>
-            {shareAgain.label}
-          </button>
-        </div>
+        <Banner role="alert" action={shareAgain}>
+          Ya no se comparte la llamada.
+        </Banner>
       ) : null}
 
       <div className="compact-body">
         <section aria-label="Último veredicto" aria-live="polite" aria-atomic="true">
           {latest ? (
-            <div className={`compact-latest ${latest.label}`}>
-              <div className="compact-head">
-                <VerdictWord claim={latest} size="lg" />
-                <Who claim={latest} />
-              </div>
-              <p className="claim-quote">{latest.claim}</p>
+            <div key={latest.id} className={`compact-now ${labelOf(latest)}`}>
+              {who ? <p className="who">{who}</p> : null}
+              <Cite claim={latest} />
               <Rectified claim={latest} all={fc.all} />
-              <p className="verdict-summary">{factOf(latest)}</p>
+              <Verdict claim={latest} />
+              <p className="why">{factOf(latest)}</p>
               <Disagreement claim={latest} />
             </div>
           ) : (
@@ -50,15 +53,12 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
         </section>
         {latest?.searchSuggestions ? <SearchSuggestions html={latest.searchSuggestions} /> : null}
         {older.length ? (
-          <ul className="compact-older" aria-label="Veredictos anteriores">
+          <ul className="before" aria-label="Veredictos anteriores">
             {older.slice(0, 3).map((c) => (
-              <li key={c.id}>
-                <div className="compact-head">
-                  <VerdictWord claim={c} size="sm" />
-                  <Who claim={c} />
-                </div>
-                <p>{c.claim}</p>
+              <li key={c.id} className={labelOf(c)}>
+                <Cite claim={c} />
                 <Rectified claim={c} all={fc.all} />
+                <VerdictWord claim={c} />
                 <Disagreement claim={c} />
               </li>
             ))}
@@ -66,19 +66,15 @@ export function Compact({ fc, listening, place, onToggle, shareAgain }: Props) {
         ) : null}
       </div>
 
-      {fc.answer ? (
-        <p className="focus-msg" role="status">
-          {fc.answer}
-        </p>
-      ) : (
-        <Checking count={fc.checking} />
-      )}
+      <p className="reply" role="status">
+        {fc.answer}
+      </p>
       <div className="compact-actions">
-        <button type="button" className="ask-btn" onClick={fc.ask} disabled={fc.server !== "open" || fc.asking}>
+        <button type="button" className="main ask" onClick={() => busy || fc.ask()} aria-disabled={busy}>
           {fc.asking ? "Buscando…" : "¿Es verdad?"}
         </button>
-        <button type="button" className={`dock-btn ${paused ? "start" : "stop"}`} onClick={onToggle}>
-          {paused ? "▶ Escuchar" : "■ Pausar"}
+        <button type="button" className="btn" onClick={onToggle}>
+          {paused ? "Seguir" : "Pausar"}
         </button>
       </div>
     </div>
