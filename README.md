@@ -375,7 +375,7 @@ descargan y se borran en «En números».
 «Comprobar un texto» envía al servidor y a Google el texto que pegas o compartes desde Android, por una conexión aparte que
 se cierra al salir. «Compartir» hace la imagen en el dispositivo y no la envía a ningún sitio.
 
-El sonido está apagado hasta que se enciende en Ajustes, y nunca suena con el micrófono abierto.
+El sonido está apagado hasta que se enciende en Ajustes; cuando está activo, suena también con el micrófono abierto.
 
 El «Punto de encuentro» solo se pide a mano. Los temas, solo al terminar y si se guardan los resultados. El primero envía a Google las afirmaciones comprobadas, su
 veredicto y su resumen, quién las dijo si es una llamada y está claro, y los nombres y descripciones de la ficha. Los temas

@@ -20,7 +20,12 @@ class Stream {
 const originals = new Map<string, PropertyDescriptor | undefined>();
 
 /** The browser pieces the capture uses. Real audio is not tested here. */
-function browser(t: TestContext, share: () => Stream, addModule: () => Promise<void> = async () => {}) {
+function browser(
+  t: TestContext,
+  share: () => Stream,
+  addModule: () => Promise<void> = async () => {},
+  supportedConstraints?: Record<string, boolean>,
+) {
   const seen = { options: undefined as any, read: [] as Stream[], node: undefined as any, closed: 0 };
   class Node {
     port: { onmessage: ((e: unknown) => void) | null } = { onmessage: null };
@@ -29,7 +34,12 @@ function browser(t: TestContext, share: () => Stream, addModule: () => Promise<v
     connect(next: unknown) { return next; }
   }
   const globals: Record<string, unknown> = {
-    navigator: { mediaDevices: { getDisplayMedia: async (o: unknown) => { seen.options = o; return share(); } } },
+    navigator: {
+      mediaDevices: {
+        getDisplayMedia: async (o: unknown) => { seen.options = o; return share(); },
+        ...(supportedConstraints && { getSupportedConstraints: () => supportedConstraints }),
+      },
+    },
     CaptureController: class {},
     MediaStream: Stream,
     AudioWorkletNode: Node,
@@ -64,6 +74,7 @@ test("the call is captured without muting it, and only its audio is read", async
   let ended = 0;
   const capture = await startCallAudio((b, rms) => chunks.push([b, rms]), () => ended++);
   assert.equal(seen.options.audio.suppressLocalAudioPlayback, false);
+  assert.equal("restrictOwnAudio" in seen.options.audio, false);
   assert.equal(seen.options.systemAudio, "include");
   assert.ok(seen.options.video);
   assert.deepEqual(seen.read.map((s) => s.tracks), [[audio]]);
@@ -76,6 +87,16 @@ test("the call is captured without muting it, and only its audio is read", async
   assert.equal(audio.stopped, true);
   assert.equal(seen.closed, 1);
   assert.equal(ended, 0, "stopping it ourselves is not the person ending it");
+
+  const withOwnAudioRestricted = browser(
+    t,
+    () => new Stream([new Track("video", "browser"), new Track("audio")]),
+    async () => {},
+    { restrictOwnAudio: true },
+  );
+  const second = await startCallAudio(() => {}, () => {});
+  assert.equal(withOwnAudioRestricted.options.audio.restrictOwnAudio, true);
+  second.stop();
 });
 
 test("a window or screen keeps its video alive but blank, and either track ending ends the capture once", async (t) => {

@@ -8,7 +8,6 @@ import { usePronosticos } from "./features/pronostico/usePronosticos";
 import { Compartir } from "./features/tarjeta/Compartir";
 import { callAudioSupported } from "./lib/call-audio";
 import { consumeCallStart, consumeInvite } from "./lib/server";
-import { setMicOpen } from "./lib/sounds";
 import { Banner } from "./components/Banner";
 import { BriefButton } from "./components/Brief";
 import { DebugPanel } from "./components/DebugPanel";
@@ -67,8 +66,6 @@ export function App() {
     title: fc.brief?.topic,
   });
 
-  // Before the sounds: a verdict that arrives with the microphone open is not heard.
-  useEffect(() => setMicOpen(listening.status !== "paused"), [listening.status]);
   useSoundFeedback(fc.all);
 
   /** The topics cost a request: only at the end, only when the results are kept, and once for the same claims. */

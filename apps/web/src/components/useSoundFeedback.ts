@@ -21,9 +21,12 @@ export function useSoundFeedback(claims: Claim[]) {
   const [track] = useState(createFeedbackTracker);
   useEffect(() => track(claims), [track, claims]);
   useEffect(() => {
-    // Browsers only let a page sound after somebody has touched it. Without the setting it does nothing.
+    // Browsers only let a page sound after a user gesture (pointer, keyboard or click). Without the setting it does nothing.
     const unlock = () => void unlockAudio();
-    window.addEventListener("pointerup", unlock);
-    return () => window.removeEventListener("pointerup", unlock);
+    const events = ["pointerup", "keydown", "click"] as const;
+    for (const event of events) window.addEventListener(event, unlock);
+    return () => {
+      for (const event of events) window.removeEventListener(event, unlock);
+    };
   }, []);
 }

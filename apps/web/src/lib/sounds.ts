@@ -2,37 +2,45 @@ import type { Label } from "@fcl/shared";
 
 type Pulse = [hz: number, delay: number, duration: number, gain: number];
 
-// Short, rounded notification transients. Times are in seconds.
+const ATTACK = 0.01;
+const HARMONIC = 0.22;
+const RESUME_LIMIT_MS = 1000;
+const SAMPLE_GAP_MS = 520;
+
+// Short, sober notification tones with fundamentals in 520–1050 Hz and a soft octave harmonic. Times are in seconds.
 const cues: Record<Label, Pulse[]> = {
-  contradicho: [[390, 0, .16, .085], [285, .115, .19, .075]],
-  en_parte: [[330, 0, .19, .057], [440, .09, .2, .05]],
-  respaldado: [[392, 0, .19, .053], [494, .045, .18, .045], [587, .09, .2, .04]],
-  sin_datos: [[310, 0, .13, .032]],
+  contradicho: [[831, 0, .16, .25], [554, .115, .225, .27]],
+  en_parte: [[698, 0, .15, .24], [698, .125, .19, .24]],
+  respaldado: [[587, 0, .17, .24], [880, .11, .23, .26]],
+  sin_datos: [[622, 0, .19, .14]],
 };
 
 let context: AudioContext | undefined;
-let enabled: boolean | undefined;
-let micOpen = false;
+let output: AudioNode | undefined;
+let memoryEnabled = false;
+let sampleRun = 0;
+let sampleTimers: ReturnType<typeof setTimeout>[] = [];
 
-/** While the microphone is open nothing sounds: it would hear it in the middle of the conversation. */
-export function setMicOpen(open: boolean) {
-  micOpen = open;
+function stopSample() {
+  sampleRun++;
+  for (const timer of sampleTimers) clearTimeout(timer);
+  sampleTimers = [];
 }
 
 /** Off until somebody turns it on. */
 export function isSoundEnabled() {
-  if (enabled === undefined) {
-    try {
-      enabled = localStorage.getItem("soundEnabled") === "true";
-    } catch {
-      enabled = false;
-    }
+  try {
+    const stored = localStorage.getItem("soundEnabled");
+    if (stored === "true" || stored === "false") return stored === "true";
+  } catch {
+    // Fall back to the in-memory preference when storage is unavailable.
   }
-  return enabled;
+  return memoryEnabled;
 }
 
 export function setSoundEnabled(value: boolean) {
-  enabled = value;
+  memoryEnabled = value;
+  if (!value) stopSample();
   try {
     localStorage.setItem("soundEnabled", String(value));
   } catch {
@@ -40,35 +48,103 @@ export function setSoundEnabled(value: boolean) {
   }
 }
 
+function getOutput(): { ctx: AudioContext; out: AudioNode } | undefined {
+  try {
+    if (!context || context.state === "closed" || !(context instanceof AudioContext)) {
+      context = new AudioContext();
+      if (typeof context.createDynamicsCompressor === "function") {
+        const limiter = context.createDynamicsCompressor();
+        limiter.threshold.value = -6;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.12;
+        limiter.connect(context.destination);
+        output = limiter;
+      } else {
+        output = context.destination;
+      }
+    }
+    return { ctx: context, out: output ?? context.destination };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function unlockAudio() {
   if (!isSoundEnabled()) return;
   try {
-    if (!context || context.state === "closed") context = new AudioContext();
-    if (context.state !== "running") await context.resume();
+    const audio = getOutput();
+    if (audio && audio.ctx.state !== "running") await audio.ctx.resume();
   } catch {
     // A later gesture can retry.
   }
 }
 
-function pulse(ctx: AudioContext, now: number, [hz, delay, duration, volume]: Pulse) {
+function partial(ctx: AudioContext, out: AudioNode, hz: number, start: number, duration: number, volume: number) {
   const oscillator = ctx.createOscillator();
   const envelope = ctx.createGain();
-  const start = now + delay;
   oscillator.frequency.value = hz;
   envelope.gain.setValueAtTime(0, start);
-  envelope.gain.linearRampToValueAtTime(volume, start + .008);
+  envelope.gain.linearRampToValueAtTime(volume, start + ATTACK);
   envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
   oscillator.onended = () => {
     oscillator.disconnect();
     envelope.disconnect();
   };
-  oscillator.connect(envelope).connect(ctx.destination);
+  oscillator.connect(envelope).connect(out);
   oscillator.start(start);
   oscillator.stop(start + duration);
 }
 
+function pulse(ctx: AudioContext, out: AudioNode, now: number, [hz, delay, duration, volume]: Pulse) {
+  const start = now + delay;
+  partial(ctx, out, hz, start, duration, volume);
+  partial(ctx, out, hz * 2, start, duration * .75, +(volume * HARMONIC).toFixed(4));
+}
+
+function scheduleCue(ctx: AudioContext, out: AudioNode, label: Label) {
+  const now = ctx.currentTime;
+  for (const spec of cues[label]) pulse(ctx, out, now, spec);
+}
+
 export function playVerdict(label: Label) {
-  if (micOpen || !isSoundEnabled() || context?.state !== "running") return;
-  const now = context.currentTime;
-  for (const spec of cues[label]) pulse(context, now, spec);
+  if (!isSoundEnabled()) return;
+  const audio = getOutput();
+  if (!audio) return;
+  const { ctx, out } = audio;
+  if (ctx.state === "running") {
+    scheduleCue(ctx, out, label);
+    return;
+  }
+  // iOS can interrupt the audio context when opening the microphone. Play only if it resumes right away.
+  const deadline = Date.now() + RESUME_LIMIT_MS;
+  let late = false;
+  const timer = setTimeout(() => { late = true; }, RESUME_LIMIT_MS);
+  (timer as { unref?: () => void }).unref?.();
+  void ctx.resume().then(
+    () => {
+      clearTimeout(timer);
+      if (!late && Date.now() < deadline && isSoundEnabled() && ctx === context && ctx.state === "running") {
+        scheduleCue(ctx, out, label);
+      }
+    },
+    () => clearTimeout(timer),
+  );
+}
+
+/** Plays the three main verdict tones in sequence so the person can learn them. */
+export async function playSoundSample() {
+  stopSample();
+  if (!isSoundEnabled()) return;
+  const run = sampleRun;
+  await unlockAudio();
+  if (!isSoundEnabled() || run !== sampleRun) return;
+  const order: readonly Label[] = ["respaldado", "en_parte", "contradicho"];
+  playVerdict(order[0]!);
+  sampleTimers = order.slice(1).map((label, i) =>
+    setTimeout(() => {
+      if (run === sampleRun) playVerdict(label);
+    }, (i + 1) * SAMPLE_GAP_MS),
+  );
 }

@@ -15,7 +15,17 @@ export class CallAudioError extends Error {
 }
 
 /** Options of the Screen Capture spec that TypeScript's DOM types do not all include. Browsers ignore unknown ones. */
+interface DisplayAudioConstraints extends MediaTrackConstraints {
+  suppressLocalAudioPlayback?: boolean;
+  restrictOwnAudio?: boolean;
+}
+
+interface SupportedDisplayConstraints extends MediaTrackSupportedConstraints {
+  restrictOwnAudio?: boolean;
+}
+
 interface DisplayOptions extends DisplayMediaStreamOptions {
+  audio: DisplayAudioConstraints;
   systemAudio: "include";
   windowAudio: "system";
   selfBrowserSurface: "exclude";
@@ -23,23 +33,28 @@ interface DisplayOptions extends DisplayMediaStreamOptions {
   monitorTypeSurfaces: "include";
 }
 
-const OPTIONS: DisplayOptions = {
-  // The spec rejects audio-only requests. The video is never read, so ask for as little as possible.
-  video: { frameRate: 1 },
-  audio: {
-    // The person must keep hearing the call.
-    suppressLocalAudioPlayback: false,
-    // This is already clean, digital audio: voice processing can only damage it.
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-  } as MediaTrackConstraints,
-  systemAudio: "include",
-  windowAudio: "system",
-  selfBrowserSurface: "exclude",
-  surfaceSwitching: "include",
-  monitorTypeSurfaces: "include",
-};
+function displayOptions(): DisplayOptions {
+  const supported = navigator.mediaDevices.getSupportedConstraints?.() as SupportedDisplayConstraints | undefined;
+  return {
+    // The spec rejects audio-only requests. The video is never read, so ask for as little as possible.
+    video: { frameRate: 1 },
+    audio: {
+      // The person must keep hearing the call.
+      suppressLocalAudioPlayback: false,
+      // When supported, keep the page's own verdict tones out of shared system or window audio.
+      ...(supported?.restrictOwnAudio && { restrictOwnAudio: true }),
+      // This is already clean, digital audio: voice processing can only damage it.
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    },
+    systemAudio: "include",
+    windowAudio: "system",
+    selfBrowserSurface: "exclude",
+    surfaceSwitching: "include",
+    monitorTypeSurfaces: "include",
+  };
+}
 
 /**
  * Firefox and Safari have getDisplayMedia but never return audio. CaptureController exists only in the browsers that
@@ -54,7 +69,7 @@ export function callAudioSupported(): boolean {
 
 async function askToShare(): Promise<MediaStream> {
   try {
-    return await navigator.mediaDevices.getDisplayMedia(OPTIONS);
+    return await navigator.mediaDevices.getDisplayMedia(displayOptions());
   } catch (cause) {
     const name = cause instanceof Error || cause instanceof DOMException ? cause.name : "";
     if (name === "NotAllowedError") {

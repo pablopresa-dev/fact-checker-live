@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Mode } from "@fcl/shared";
-import { isSoundEnabled, playVerdict, setSoundEnabled, unlockAudio } from "../lib/sounds";
+import { isSoundEnabled, playSoundSample, playVerdict, setSoundEnabled, unlockAudio } from "../lib/sounds";
 import { Dialog } from "./Dialog";
 import { LANGUAGES, MODES, type Language } from "./model";
 
@@ -52,13 +52,14 @@ export function Choice<T extends string>({ name, options, value, onChange, class
 const MODE_OPTIONS = (Object.keys(MODES) as Mode[]).map((m) => [m, MODES[m].name] as const);
 const LANGUAGE_OPTIONS = (Object.keys(LANGUAGES) as Language[]).map((l) => [l, l] as const);
 
-/** Turning it on gives an example, unless the microphone is open. */
+/** Turning it on gives an example, and a button lets the person hear all three tones. */
 function Sound() {
   const [on, setOn] = useState(isSoundEnabled);
   const change = async (value: "no" | "si") => {
-    setSoundEnabled(value === "si");
-    setOn(value === "si");
-    if (value !== "si") return;
+    const next = value === "si";
+    setSoundEnabled(next);
+    setOn(next);
+    if (!next) return;
     await unlockAudio();
     playVerdict("respaldado");
   };
@@ -66,7 +67,12 @@ function Sound() {
     <>
       <span className="field-label">Sonido</span>
       <Choice name="Sonido" options={[["no", "Apagado"], ["si", "Encendido"]]} value={on ? "si" : "no"} onChange={(v) => void change(v)} />
-      <p className="hint">Un tono corto con cada veredicto. Calla mientras el micrófono está abierto, para no colarse en la conversación.</p>
+      <p className="hint">Un tono corto cuando sale una tarjeta: baja si es falso y sube si es verdadero.</p>
+      {on ? (
+        <button type="button" className="btn" onClick={() => void playSoundSample()}>
+          Oír cómo suena
+        </button>
+      ) : null}
     </>
   );
 }
