@@ -81,7 +81,7 @@ export class Conversation {
     this.ws = ws;
     this.resumed = resumed;
     this.budget.net = net;
-    this.session.handle({ type: "hello", mode: hello.mode });
+    this.session.handle({ type: "hello", mode: hello.mode, locale: hello.locale ?? this.session.locale });
     if (resumed) this.session.refresh(id => (this.changes.get(id) ?? 0) > (hello.since ?? 0));
   }
 

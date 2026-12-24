@@ -33,7 +33,7 @@ export function deepVerdict(res: GenerateContentResponse, input?: VerifyInput): 
     .filter((p) => p.urlRetrievalStatus === UrlRetrievalStatus.URL_RETRIEVAL_STATUS_SUCCESS && isPublicUrl(p.retrievedUrl))
     .map((p) => ({ title: normalizeHost(p.retrievedUrl!), url: p.retrievedUrl! }));
   if (!pages.length) {
-    return { label: "sin_datos", summary: "No se pudo leer completa ninguna fuente sobre este dato.", sources: [], verifier: "google", pagesRead: 0 };
+    return { label: "sin_datos", summary: input?.locale === "en" ? "No source could be read in full." : "No se pudo leer completa ninguna fuente sobre este dato.", sources: [], verifier: "google", pagesRead: 0 };
   }
   const cited = citedCandidates(res).filter((c) => isPublicUrl(c.url));
   const hosts = new Set(cited.map(candidateHost));
@@ -43,7 +43,7 @@ export function deepVerdict(res: GenerateContentResponse, input?: VerifyInput): 
   const text = (res.text ?? "").replace(ADDRESS, "").replace(/\(\s*\)/g, "");
   const suggestions = searchSuggestions(res);
   return {
-    ...finishVerdict(text, selectSources([...read, ...cited]), "google", input),
+    ...finishVerdict(text, selectSources([...read, ...cited], 4, input?.locale), "google", input),
     // Google's tool reads the pages and reports their addresses, not their text: there is nothing to check a quote against.
     passageGap: "no_encontrado",
     ...(suggestions && { searchSuggestions: suggestions }),
@@ -71,7 +71,7 @@ export async function verifyDeep(input: VerifyInput, signal?: AbortSignal): Prom
       model: config.verifierModel,
       contents: verifierRequest(input),
       config: {
-        systemInstruction: verifierInstructions() + DEEP_RULES,
+        systemInstruction: verifierInstructions("Google", input.locale) + DEEP_RULES,
         tools: [{ googleSearch: {} }, { urlContext: {} }],
         // Thinking counts as output, so it needs more room than the seven lines.
         maxOutputTokens: 4000,

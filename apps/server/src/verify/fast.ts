@@ -1,5 +1,5 @@
 import { chargeSearch } from "../limits.ts";
-import type { SecondCheck, Source, Unconfirmed, VerdictFrom } from "@fcl/shared";
+import type { SecondCheck, Source, UiLocale, Unconfirmed, VerdictFrom } from "@fcl/shared";
 import { config } from "../config.ts";
 import { gemini } from "../gemini.ts";
 import { finishVerdict, groundingSources, searchSuggestions, thinkingLevel, verifierInstructions, verifierRequest } from "./google.ts";
@@ -14,8 +14,8 @@ import type { VerifyInput, VerifyResult } from "./types.ts";
 const FORCE_SEARCH = "\n\nOBLIGATORIO: haz siempre al menos una búsqueda antes de escribir nada. Una respuesta sin búsqueda no sirve, aunque creas saber el dato. El RESUMEN debe apoyarse en una fuente encontrada.";
 
 /** The verifier's own instructions, without EXPLICACION and CONTRASTE. A test fails if their wording changes and this stops cutting. */
-export function fastInstructions(): string {
-  return verifierInstructions()
+export function fastInstructions(locale: UiLocale = "es"): string {
+  return verifierInstructions("Google", locale)
     .replace("exactamente siete líneas", "exactamente cinco líneas")
     .replace(/\nEXPLICACION:[\s\S]*$/, "")
     .replace(/En la explicación di qué parte/g, "En el resumen di qué parte")
@@ -30,7 +30,7 @@ export async function verifyFast(input: VerifyInput, signal: AbortSignal): Promi
     model: config.fastModel,
     contents: verifierRequest(input),
     config: {
-      systemInstruction: fastInstructions(),
+      systemInstruction: fastInstructions(input.locale),
       tools: [{ googleSearch: {} }],
       maxOutputTokens: 1000,
       thinkingConfig: { thinkingLevel: thinkingLevel(config.fastThinking) },
@@ -41,7 +41,7 @@ export async function verifyFast(input: VerifyInput, signal: AbortSignal): Promi
     throw deadline.aborted && !signal.aborted ? deadline.reason : err;
   });
   const suggestions = searchSuggestions(res);
-  return { ...finishVerdict(res.text ?? "", groundingSources(res), "google", input), ...(suggestions && { searchSuggestions: suggestions }) };
+  return { ...finishVerdict(res.text ?? "", groundingSources(res, input.locale), "google", input), ...(suggestions && { searchSuggestions: suggestions }) };
 }
 
 /** A verdict worth showing: it says something, and links say why. */

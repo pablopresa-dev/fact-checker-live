@@ -8,6 +8,9 @@ import type { CommonGround, Topic, WrapUpWant } from "./cierre.ts";
  */
 export type Mode = "radar" | "auto" | "manual";
 
+/** Interface and answer language chosen by the user. Missing defaults to "es". */
+export type UiLocale = "es" | "en";
+
 /** Closed label set. No "true"/"false": the label says what the sources show. */
 export type Label = "respaldado" | "en_parte" | "contradicho" | "sin_datos";
 
@@ -218,8 +221,9 @@ export function briefVocabulary(brief: SessionBrief | null | undefined): string[
 
 // ---------- client -> server ----------
 export type ClientMsg =
-  | { type: "hello"; mode: Mode }
+  | { type: "hello"; mode: Mode; locale?: UiLocale }
   | { type: "set_mode"; mode: Mode }
+  | { type: "set_locale"; locale: UiLocale }
   /** kind=final: append a finalized segment. kind=interim: current partial hypothesis (replaces the previous one). */
   /** Each speaker has their own partial hypothesis. `seq` is unique and increasing across the whole session, shared by both. */
   /** `speechAgoMs`: how long ago the speech of this text ended, when the browser knows it. Only for measuring. */

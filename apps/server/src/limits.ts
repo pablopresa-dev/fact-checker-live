@@ -1,3 +1,4 @@
+import type { UiLocale } from "@fcl/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -8,6 +9,8 @@ const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
 export const DAILY_NOTICE = "Se ha alcanzado el límite de hoy. Puedes seguir consultando las tarjetas y volver mañana.";
 export const NETWORK_NOTICE = "Esta red ha alcanzado su límite. Prueba de nuevo más tarde.";
+export const dailyNotice = (locale: UiLocale) => locale === "en" ? "Daily limit reached. You can still view your cards and try again tomorrow." : DAILY_NOTICE;
+export const networkNotice = (locale: UiLocale) => locale === "en" ? "This network has reached its limit. Try again later." : NETWORK_NOTICE;
 const SESSION_NOTICE = "Se ha alcanzado el límite de comprobaciones manuales de esta conversación.";
 
 export function settings(env = process.env) {
@@ -125,13 +128,13 @@ export class Budget {
   private deep = 0;
   constructor(public net: Network) {}
 
-  reserve(kind: "detect" | "verify" | "deep", manual: boolean): string | undefined {
+  reserve(kind: "detect" | "verify" | "deep", manual: boolean, locale: UiLocale = "es"): string | undefined {
     const { service, checks } = this.net;
-    if (manual && this.manual >= service.max.manual) return SESSION_NOTICE;
-    if (kind === "deep" && this.deep >= service.max.deepSession) return "Ya has agotado las comprobaciones a fondo de esta conversación.";
+    if (manual && this.manual >= service.max.manual) return locale === "en" ? "You’ve reached the manual check limit for this conversation." : SESSION_NOTICE;
+    if (kind === "deep" && this.deep >= service.max.deepSession) return locale === "en" ? "You’ve used all the deep checks for this conversation." : "Ya has agotado las comprobaciones a fondo de esta conversación.";
     const check = manual || kind !== "detect";
-    if (check && checks.full()) return NETWORK_NOTICE;
-    if (kind !== "verify" && !service.take(kind)) return DAILY_NOTICE;
+    if (check && checks.full()) return networkNotice(locale);
+    if (kind !== "verify" && !service.take(kind)) return dailyNotice(locale);
     if (check) checks.add();
     if (manual) this.manual++;
     if (kind === "deep") this.deep++;

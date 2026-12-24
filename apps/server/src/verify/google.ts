@@ -1,10 +1,10 @@
 import { isPublicUrl } from "./safe-url.ts";
 import { chargeSearch } from "../limits.ts";
 import { ThinkingLevel, type GenerateContentParameters, type GenerateContentResponse, type GroundingMetadata } from "@google/genai";
-import type { Label, Source } from "@fcl/shared";
+import type { Label, Source, UiLocale } from "@fcl/shared";
 import { config, type Thinking } from "../config.ts";
 import { gemini, parseJsonObject } from "../gemini.ts";
-import { classifySource, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
+import { classifySource, isFactChecker, isBlockedSource, normalizeHost, sourceTier, summarizeConsensus, type SourceTier } from "./lean.ts";
 import type { StreamMarks } from "./lanes.ts";
 import { HeadlineWatcher } from "./stream.ts";
 import { settleVerdict, type Checked } from "./summary-checks.ts";
@@ -44,8 +44,11 @@ EXPLICACION: <2-3 frases breves comparando las cifras o hechos concretos (por ej
 CONTRASTE: <una frase muy corta de máximo 16 palabras sobre si hay consenso entre datos oficiales/medios o brecha entre izquierda y derecha>`;
 
 /** The verifier's instructions, naming the search engine the model has. Every verifier gets the same rules. */
-export function verifierInstructions(searchEngine = "Google"): string {
-  return SYSTEM.replaceAll("{BUSCADOR}", searchEngine);
+export function verifierInstructions(searchEngine = "Google", locale: UiLocale = "es"): string {
+  const instructions = SYSTEM.replaceAll("{BUSCADOR}", searchEngine);
+  if (locale !== "en") return instructions;
+  return instructions.replace("conversaciones en España", "conversaciones").replace("en español", "en inglés")
+    .replace("Responde en exactamente", "Write all user-facing prose (summary, explanation and consensus when requested) in clear, concise, natural English, even for a non-English claim or source. Keep the field names and closed verdict values exactly as specified. Use primary sources for the relevant jurisdiction.\nResponde en exactamente");
 }
 
 /**
@@ -53,8 +56,8 @@ export function verifierInstructions(searchEngine = "Google"): string {
  * the last piece of the answer, so every word written there delays the card. The explanation still gives the date of
  * a starting figure, which settleVerdict looks for. A test fails if the wording above changes and this stops cutting.
  */
-export function briefInstructions(): string {
-  return verifierInstructions()
+export function briefInstructions(locale: UiLocale = "es"): string {
+  return verifierInstructions("Google", locale)
     .replace(/(\nEXPLICACION: )<[^>]*>/, "$1<una sola frase de máximo 20 palabras con el dato que decide y su fecha; si hay una cifra de partida, también la suya; no repitas el RESUMEN>")
     .replace(/(\nCONTRASTE: )<[^>]*>/, "$1<máximo 6 palabras: si hay consenso o discrepancia>");
 }
@@ -189,7 +192,7 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal,
       model: config.verifierModel,
       contents: retry ? verifierRetryRequest(input) : verifierRequest(input),
       config: {
-        systemInstruction: config.verifyBrief ? briefInstructions() : verifierInstructions(),
+        systemInstruction: config.verifyBrief ? briefInstructions(input.locale) : verifierInstructions("Google", input.locale),
         tools: [{ googleSearch: {} }],
         temperature: 0.2,
         maxOutputTokens: 1000,
@@ -202,7 +205,7 @@ export async function verifyWithGoogle(input: VerifyInput, signal?: AbortSignal,
     // The retry is not streamed: it only runs when the stream was cut or its answer was unusable.
     if (!retry && opts.onPartial) return streamAttempt(request, opts.onPartial, opts.marks, signal, input);
     const res = await gemini().models.generateContent(request);
-    return { text: res.text ?? "", sources: groundingSources(res), suggestions: searchSuggestions(res) };
+    return { text: res.text ?? "", sources: groundingSources(res, input.locale), suggestions: searchSuggestions(res) };
   }, "google", signal, input);
 }
 
@@ -253,7 +256,7 @@ async function streamAttempt(
       const cited = citedLinks({ groundingChunks: links, groundingSupports: supports });
       if (cited.length) {
         candidates.push(...cited);
-        sources = selectSources(candidates);
+        sources = selectSources(candidates, 4, input?.locale);
         if (sources.length && marks) marks.sourcesMs ??= elapsed();
       }
       finished ||= !!res.candidates?.[0]?.finishReason;
@@ -337,23 +340,24 @@ export function finishVerdict(
 }
 
 function readVerdict(text: string, sources: Source[], verifier: VerifyResult["verifier"], input?: Checked): VerifyResult {
+  const en = input?.locale === "en";
   const parsed = parseGoogleVerdict(text);
   const { explanation, contrast, scopeMatches, core, adjusted, malformed } = parsed;
   const { label, summary, changed } = settleVerdict(input, parsed);
   if (!scopeMatches && parsed.label !== "sin_datos") {
     return {
       label: "sin_datos",
-      summary: "La búsqueda no confirmó que sus fuentes respondan a la afirmación exacta.",
+      summary: en ? "The sources may not address this exact claim." : "La búsqueda no confirmó que sus fuentes respondan a la afirmación exacta.",
       sources,
       verifier,
       doubtful: true,
     };
   }
-  const consensus = summarizeConsensus(sources, contrast);
+  const consensus = summarizeConsensus(sources, contrast, input?.locale);
   if (sources.length === 0 && parsed.label !== "sin_datos") {
     return {
       label: "sin_datos",
-      summary: "La búsqueda no devolvió fuentes enlazadas para comprobar esta afirmación.",
+      summary: en ? "The search returned no links to verify this claim." : "La búsqueda no devolvió fuentes enlazadas para comprobar esta afirmación.",
       sources,
       verifier,
       doubtful: true,
@@ -362,12 +366,12 @@ function readVerdict(text: string, sources: Source[], verifier: VerifyResult["ve
   if (changed) return { label, summary, sources, verifier, doubtful: true };
   // Out of scope (a promise, an example) is settled; missing data on a real claim is not. "En parte" is doubtful when
   // the model contradicted itself or when neither an official record nor a human fact-checker backs it.
-  const primary = sources.some((s) => s.lean === "oficial" || s.tag === "Verificador");
+  const primary = sources.some((s) => s.lean === "oficial" || isFactChecker(s.tag));
   const doubtful = label === "sin_datos" ? scopeMatches || !!malformed
     : label === "en_parte" ? !!adjusted || core !== "cierto" || !primary : false;
   return {
     label,
-    summary: summary || "No se encontraron fuentes claras.",
+    summary: en && malformed ? "Could not read the verifier’s response." : summary || (en ? "No clear sources were found." : "No se encontraron fuentes claras."),
     explanation,
     consensus,
     sources,
@@ -386,8 +390,8 @@ export function searchSuggestions(res: GenerateContentResponse): string | undefi
 }
 
 /** A search hit alone is not evidence. Only return web links cited by an answer segment, the best four of them. */
-export function groundingSources(res: GenerateContentResponse): Source[] {
-  return selectSources(citedCandidates(res));
+export function groundingSources(res: GenerateContentResponse, locale: UiLocale = "es"): Source[] {
+  return selectSources(citedCandidates(res), 4, locale);
 }
 
 /** Every web link cited by an answer segment, before choosing the ones for the card. */
@@ -436,7 +440,7 @@ export function candidateHost(c: SourceCandidate): string {
  * sites. Videos, automated AI checkers and party websites only fill the card up to two sources when fewer than two
  * better ones were cited, so they never crowd out solid evidence but an official video can still back a claim alone.
  */
-export function selectSources(candidates: SourceCandidate[], max = 4): Source[] {
+export function selectSources(candidates: SourceCandidate[], max = 4, locale: UiLocale = "es"): Source[] {
   const ranked: { source: Source; tier: SourceTier }[] = [];
   const titles = new Set<string>();
   const urls = new Set<string>();
@@ -449,8 +453,8 @@ export function selectSources(candidates: SourceCandidate[], max = 4): Source[] 
     titles.add(c.title);
     urls.add(c.url);
     if (host) hosts.add(host);
-    const cls = classifySource(host || c.title);
-    ranked.push({ source: { title: c.title, url: c.url, lean: cls.lean, tag: cls.tag }, tier: sourceTier(cls) });
+    const cls = classifySource(host || c.title, locale);
+    ranked.push({ source: { title: locale === "en" && c.title === "fuente" ? "Source" : c.title, url: c.url, lean: cls.lean, tag: cls.tag }, tier: sourceTier(cls) });
   }
   const ofTier = (tier: SourceTier) => ranked.filter((r) => r.tier === tier).map((r) => r.source);
 

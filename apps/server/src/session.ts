@@ -1,12 +1,12 @@
-import { type Budget, DAILY_NOTICE, SearchLimit, searchBudget } from "./limits.ts";
+import { type Budget, dailyNotice, SearchLimit, searchBudget } from "./limits.ts";
 import { randomUUID } from "node:crypto";
-import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, VerdictLane } from "@fcl/shared";
+import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, UiLocale, VerdictLane } from "@fcl/shared";
 import { cleanBrief, groundClaim, guessedParticipant } from "./brief.ts";
 import { config, publicConfig } from "./config.ts";
 import { Timeout, withDeadline } from "./deadline.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
-import { errorMessage, logFailure, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
+import { errorMessage, logFailure, isOutOfCredit, OUT_OF_CREDIT_EN, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
   addsTopic,
   changesOneFact,
@@ -156,6 +156,7 @@ const MAX_REPEATS = 5;
 const NEAR_REPEAT_MS = 30_000;
 /** A correction takes back only what was said this soon before. */
 const CORRECTION_MS = 60_000;
+const WITHDRAWN_EN = "The speaker corrected this right away. We’re checking the correction. Select Check to verify this version too.";
 const WITHDRAWN_NOTE = "Quien lo dijo lo rectificó enseguida: se comprueba el dato corregido. Pulsa Comprobar si quieres verificar este también.";
 
 /** What was said, as a claim of its own: the rewrite brought something nobody said. */
@@ -165,8 +166,9 @@ function literal(quote: string): string {
 }
 
 /** Whether the words heard can be checked without the rewrite: a subject in front, enough words, nothing left open. */
-function standsAlone(quote: string): boolean {
+function standsAlone(quote: string, locale: UiLocale): boolean {
   const q = literal(quote);
+  if (locale === "en") return contentTokens(q).size >= 3 && !/^(?:that|this|they|it|he|she)\b/i.test(q);
   return contentTokens(q).size >= 3 && !openReference(q)
     && /^(?:(?:El|La|Los|Las|Hay)\s|\p{Lu}\p{L}+\s+\p{Ll})/u.test(q) && !/^(?:Un|Una|El|La|Los|Las)\s+\d/.test(q);
 }
@@ -177,6 +179,14 @@ const NO_VERDICT = {
   from: undefined, related: undefined, doubtful: undefined, completing: undefined, second: undefined,
   unconfirmed: undefined, deep: undefined, passageGap: undefined, searchSuggestions: undefined, question: undefined,
 } satisfies Partial<Claim>;
+
+const HOLD_EN: Record<ClaimHold, string> = {
+  obviedad: "This seems to be common knowledge. Select Check to verify it.",
+  biografia: "This sounds like background information. Select Check to verify it.",
+  identidad: "It’s unclear who this is about. Select Check to try anyway.",
+  ironia: "This sounds like a joke, sarcasm or exaggeration. Select Check to verify it.",
+  referencia: "It’s unclear what this refers to. Select Check to try anyway.",
+};
 
 const HOLD_NOTE: Record<ClaimHold, string> = {
   obviedad: "Parece algo que nadie pone en duda: no se comprueba sola. Pulsa Comprobar si quieres verificarla.",
@@ -196,6 +206,11 @@ function laneOf({ from }: VerifyOutcome): VerdictLane {
  * deduplicates claims, rate-limits verifications and decides what interrupts the table.
  */
 export class Session {
+  locale: UiLocale = "es";
+  private text(es: string, en: string): string {
+    return this.locale === "en" ? en : es;
+  }
+
   private mode: Mode = "radar";
   private segments: Segment[] = [];
   private tracks = new Map<Speaker | undefined, Track>();
@@ -253,8 +268,8 @@ export class Session {
     private readonly deps: SessionDeps = { detect: detectClaims, verify },
     private readonly options: SessionOptions = {},
   ) {
-    this.wrapUp = new WrapUp(send, () => ({ claims: [...this.claims.values()], brief: this.brief }), deps.wrapUp,
-      () => this.options.budget?.reserve("detect", true));
+    this.wrapUp = new WrapUp(send, () => ({ claims: [...this.claims.values()], brief: this.brief, locale: this.locale }), deps.wrapUp,
+      () => this.options.budget?.reserve("detect", true, this.locale));
   }
 
   /** The session's date: the one given, or today's (read at each call, so a live session can cross midnight). */
@@ -265,14 +280,14 @@ export class Session {
   /** Calls the detector with the session's date and takes out a date the model wrote into a claim but nobody said. */
   private async detect(input: DetectInput, signal: AbortSignal): Promise<DetectedClaim[]> {
     const today = this.today();
-    const { brief } = this;
-    const denied = this.options.budget?.reserve("detect", !!input.forced);
+    const { brief, locale } = this;
+    const denied = this.options.budget?.reserve("detect", !!input.forced, this.locale);
     if (denied) {
       this.limited(denied);
       throw new SearchLimit(denied);
     }
     const found = await this.deps.detect({
-      ...input, today, ...(brief && { brief }),
+      ...input, today, ...(locale === "en" && { locale }), ...(brief && { brief }),
       // Several large but individually valid messages may arrive while the detector is busy.
       context: input.context.slice(-12000), fresh: input.fresh.slice(-24000),
     }, signal);
@@ -283,10 +298,10 @@ export class Session {
       const everything = () => [heard, d.quote, ...this.segments.map((s) => s.text)].join(" ");
       const guessed = brief && guessedParticipant(claim, everything(), brief, input.speaker);
       // Only what this reading had: the conversation before, the new text and the brief. The quote is the model's.
-      const grounded = groundClaim(claim, d.quote, heard, brief, today);
+      const grounded = groundClaim(claim, d.quote, heard, brief, today, locale);
       if (grounded.invented) {
         // The rewrite resolved something with data nobody gave: keep what was said, and wait if that is not enough.
-        const alone = grounded.invented === "figure" && standsAlone(d.quote);
+        const alone = grounded.invented === "figure" && standsAlone(d.quote, locale);
         const hold = guessed ? "identidad" as const : alone ? d.hold : "referencia" as const;
         return { ...d, claim: literal(d.quote), ...(hold && { hold }) };
       }
@@ -297,8 +312,12 @@ export class Session {
 
   handle(msg: ClientMsg): void {
     switch (msg.type) {
+      case "set_locale":
+        this.locale = msg.locale;
+        return;
       case "hello":
       case "set_mode":
+        if (msg.type === "hello") this.locale = msg.locale ?? "es";
         this.mode = msg.mode;
         if (msg.type === "hello") this.send({ type: "ready", config: publicConfig(), mode: this.mode });
         return;
@@ -420,7 +439,7 @@ export class Session {
       this.checks.get(c)?.abort();
       this.unlink(c);
       const skipped: Claim = { ...c, ...NO_VERDICT, status: "skipped", surface: false, corrects: undefined, correctedBy: undefined,
-        note: "La transcripción definitiva corrigió esta frase." };
+        note: this.text("La transcripción definitiva corrigió esta frase.", "The final transcript corrected this sentence.") };
       this.claims.set(c.id, skipped);
       this.verificationContext.set(skipped, this.verificationContext.get(c) ?? c.quote);
       this.emit(skipped);
@@ -683,19 +702,19 @@ export class Session {
         else {
           track.timeouts = 0;
           track.lastScannedSeq = scannedUpTo;
-          this.send({ type: "notice", level: "warn", text: "El detector no respondió a tiempo; sigo con lo siguiente." });
+          this.send({ type: "notice", level: "warn", text: this.text("El detector no respondió a tiempo; sigo con lo siguiente.", "Detection timed out. Moving on to the next part.") });
         }
       } else if (isOutOfCredit(msg)) {
         // Not a rate limit: nothing works until the balance is topped up. Say so once and retry rarely.
         this.detectorCooldownUntil = Date.now() + 60_000;
-        if (!this.outOfCreditNoticed) this.send({ type: "notice", level: "error", text: OUT_OF_CREDIT_TEXT });
+        if (!this.outOfCreditNoticed) this.send({ type: "notice", level: "error", text: this.text(OUT_OF_CREDIT_TEXT, OUT_OF_CREDIT_EN) });
         this.outOfCreditNoticed = true;
       } else if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
         this.detectorCooldownUntil = Date.now() + 15_000;
-        this.send({ type: "notice", level: "warn", text: "Hay muchas peticiones. Volveré a intentarlo en 15 segundos." });
+        this.send({ type: "notice", level: "warn", text: this.text("Hay muchas peticiones. Volveré a intentarlo en 15 segundos.", "Too many requests. I’ll try again in 15 seconds.") });
       } else {
         track.lastScannedSeq = scannedUpTo; // don't retry the same text forever
-        this.send({ type: "notice", level: "error", text: "No he podido revisar esta parte de la conversación. Sigo con la siguiente." });
+        this.send({ type: "notice", level: "error", text: this.text("No he podido revisar esta parte de la conversación. Sigo con la siguiente.", "I couldn’t check this part of the conversation. I’ll move on to the next one.") });
       }
     } finally {
       this.detecting = false;
@@ -800,13 +819,13 @@ export class Session {
     if (!withdrawn && this.shouldVerify(d, meta.trigger)) this.enqueueVerify(claim);
     else {
       if (d.hold) claim.hold = d.hold;
-      if (withdrawn) claim.note = WITHDRAWN_NOTE;
+      if (withdrawn) claim.note = this.text(WITHDRAWN_NOTE, WITHDRAWN_EN);
       claim.note ??= this.mode === "manual"
-        ? "Modo manual: pulsa Comprobar para verificarla."
-        : d.hold ? HOLD_NOTE[d.hold]
+        ? this.text("Modo manual: pulsa Comprobar para verificarla.", "Manual mode. Select Check to verify this claim.")
+        : d.hold ? this.text(HOLD_NOTE[d.hold], HOLD_EN[d.hold])
         : d.housekeeping
-          ? "Parece organización del programa; pulsa Comprobar si quieres verificarla."
-          : "Confianza media: en reserva para ahorrar cuota. Pulsa Comprobar si quieres verificarla.";
+          ? this.text("Parece organización del programa; pulsa Comprobar si quieres verificarla.", "This sounds like show logistics. Select Check to verify it.")
+          : this.text("Confianza media: en reserva para ahorrar cuota. Pulsa Comprobar si quieres verificarla.", "Medium confidence. Select Check to verify this claim.");
       this.emit(claim);
     }
     return claim;
@@ -867,7 +886,7 @@ export class Session {
     this.drainBacklog();
     if (this.verifyBacklog.includes(claim)) {
       claim.status = "candidate";
-      claim.note = "En cola: esperando turno de comprobación.";
+      claim.note = this.text("En cola: esperando turno de comprobación.", "In queue. Waiting to check this claim.");
       this.emit(claim);
     }
   }
@@ -882,7 +901,7 @@ export class Session {
     this.refillVerifyTokens(now);
     const stale = this.verifyBacklog.filter((c) => now - (this.queuedAt.get(c) ?? c.createdAt) > config.verifyBacklogMs);
     for (const c of stale) {
-      c.note = "Sin comprobar: llegó tarde por el límite de comprobaciones por minuto. Pulsa el botón para comprobarla.";
+      c.note = this.text("Sin comprobar: llegó tarde por el límite de comprobaciones por minuto. Pulsa el botón para comprobarla.", "Skipped because of the per-minute limit. Select Check to try again.");
       this.emit(c);
     }
     this.verifyBacklog = this.verifyBacklog
@@ -891,12 +910,12 @@ export class Session {
     while (this.verifyBacklog.length && this.verifyTokens >= 1) {
       const next = this.verifyBacklog.shift()!;
       if (this.verifyTotal >= config.maxVerifyPerSession) {
-        next.note = "Sin comprobar: límite de comprobaciones de la sesión. Pulsa el botón para comprobarla.";
+        next.note = this.text("Sin comprobar: límite de comprobaciones de la sesión. Pulsa el botón para comprobarla.", "Automatic check limit reached for this session. Select Check to verify this claim.");
         this.emit(next);
         if (!this.sessionCapNoticed) {
           // Otherwise the session just goes quiet and looks broken.
           this.sessionCapNoticed = true;
-          this.send({ type: "notice", level: "warn", text: `Límite de ${config.maxVerifyPerSession} comprobaciones automáticas de esta sesión alcanzado. Sigo detectando; el botón sigue comprobando.` });
+          this.send({ type: "notice", level: "warn", text: this.text(`Límite de ${config.maxVerifyPerSession} comprobaciones automáticas de esta sesión alcanzado. Sigo detectando; el botón sigue comprobando.`, `You’ve reached the limit of ${config.maxVerifyPerSession} automatic checks. I’ll keep detecting claims. Select Check to verify one.`) });
         }
         continue;
       }
@@ -917,7 +936,7 @@ export class Session {
 
   /** The refillable allowance is for automatic checks only. */
   private startVerify(claim: Claim): void {
-    const denied = this.options.budget?.reserve("verify", claim.trigger === "button");
+    const denied = this.options.budget?.reserve("verify", claim.trigger === "button", this.locale);
     if (denied) {
       claim.note = denied;
       this.emit(claim);
@@ -1005,7 +1024,7 @@ export class Session {
       const budget = this.options.budget;
       const r = await (budget ? searchBudget.run(() => {
         if (budget.net.service.take("search")) return true;
-        this.limited(DAILY_NOTICE);
+        this.limited(dailyNotice(this.locale));
         return false;
       }, run) : run());
       if (stale()) return;
@@ -1020,9 +1039,9 @@ export class Session {
         firstVerdict();
         claim.status = "error";
         if (!(err instanceof SearchLimit)) logFailure("verify", err);
-        claim.note = err instanceof SearchLimit ? err.message : err instanceof Timeout
-          ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."
-          : "No he podido comprobarlo. Vuelve a intentarlo más tarde.";
+        claim.note = err instanceof SearchLimit ? this.text(err.message, dailyNotice("en")) : err instanceof Timeout
+          ? this.text("La comprobación no respondió a tiempo. Pulsa el botón para reintentarla.", "The check timed out. Select Check to try again.")
+          : this.text("No he podido comprobarlo. Vuelve a intentarlo más tarde.", "Could not check this claim. Please try again later.");
       }
     } finally {
       if (this.checks.get(claim) === ctl) this.checks.delete(claim);
@@ -1038,7 +1057,7 @@ export class Session {
   }
 
   private questionFor(claim: Claim): string | undefined {
-    return this.jokes.has(claim) ? undefined : suggestQuestion(claim);
+    return this.jokes.has(claim) ? undefined : suggestQuestion(claim, this.locale);
   }
 
   private beginCheck(claim: Claim): AbortController {
@@ -1049,7 +1068,7 @@ export class Session {
   }
 
   private verifyInput(claim: Claim) {
-    return { claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today(), ...(claim.about && { about: claim.about }) };
+    return { ...(this.locale === "en" && { locale: this.locale }), claim: claim.claim, quote: claim.quote, context: this.verificationContext.get(claim), today: this.today(), ...(claim.about && { about: claim.about }) };
   }
 
   /**
@@ -1061,10 +1080,10 @@ export class Session {
     if (!claim || !publicConfig().deep || claim.status !== "done" || claim.completing || this.checks.has(claim)) return;
     if (claim.deep?.status === "done") return;
     if (this.deepRunning || this.verifying >= MAX_PARALLEL_VERIFY) {
-      this.limited("Hay otra comprobación en marcha. Espera a que termine y vuelve a intentarlo.");
+      this.limited(this.text("Hay otra comprobación en marcha. Espera a que termine y vuelve a intentarlo.", "Another check is in progress. Wait for it to finish and try again."));
       return;
     }
-    const denied = this.options.budget?.reserve("deep", true);
+    const denied = this.options.budget?.reserve("deep", true, this.locale);
     if (denied) return this.limited(denied);
     this.deepRunning = true;
     this.verifying++;
@@ -1094,18 +1113,18 @@ export class Session {
         claim.deep = {
           status: "kept",
           note: deep.pagesRead
-            ? "Se han leído páginas completas, pero no aclaran el dato. Se mantiene el veredicto."
-            : "No se pudo leer ninguna página completa sobre este dato. Se mantiene el veredicto.",
+            ? this.text("Se han leído páginas completas, pero no aclaran el dato. Se mantiene el veredicto.", "The full pages didn’t settle the question. The verdict stands.")
+            : this.text("No se pudo leer ninguna página completa sobre este dato. Se mantiene el veredicto.", "No full pages could be read. The verdict stands."),
         };
       }
     } catch (err) {
       if (stale()) return;
       const msg = errorMessage(err);
       logFailure("deep", err);
-      const why = isOutOfCredit(msg) ? OUT_OF_CREDIT_TEXT
-        : err instanceof Timeout || /no terminó a tiempo/.test(msg) ? "Profundizar ha tardado demasiado."
-        : "No se pudo profundizar.";
-      claim.deep = { status: "error", note: `${why} Se mantiene el veredicto.` };
+      const why = isOutOfCredit(msg) ? this.text(OUT_OF_CREDIT_TEXT, OUT_OF_CREDIT_EN)
+        : err instanceof Timeout || /no terminó a tiempo/.test(msg) ? this.text("Profundizar ha tardado demasiado.", "The deep check timed out.")
+        : this.text("No se pudo profundizar.", "The deep check failed.");
+      claim.deep = { status: "error", note: `${why} ${this.text("Se mantiene el veredicto.", "The verdict stands.")}` };
     } finally {
       if (this.checks.get(claim) === ctl) this.checks.delete(claim);
       if (!ctl.signal.aborted) release();
@@ -1125,11 +1144,11 @@ export class Session {
     claim.surface = false;
     if (claim.status === "checking") {
       claim.status = "candidate";
-      claim.note = "Quitaste la tarjeta antes de terminar. Pulsa Comprobar si quieres verificarla.";
+      claim.note = this.text("Quitaste la tarjeta antes de terminar. Pulsa Comprobar si quieres verificarla.", "You dismissed this card before the check finished. Select Check to try again.");
     }
     if (claim.completing) {
       claim.completing = undefined;
-      claim.note = "Quitaste la tarjeta antes de la segunda comprobación.";
+      claim.note = this.text("Quitaste la tarjeta antes de la segunda comprobación.", "You dismissed this card before the second check finished.");
     }
     if (claim.deep?.status === "running") claim.deep = undefined;
     this.emit(claim);
@@ -1197,7 +1216,7 @@ export class Session {
       .map((track) => ({ track, text: this.recentText(track, windowMs, { includeInterim: true }) }))
       .filter(({ text }) => text.trim());
     if (!said.length) {
-      this.send({ type: "focus", claimIds: [], message: "No he oído nada en el último minuto." });
+      this.send({ type: "focus", claimIds: [], message: this.text("No he oído nada en el último minuto.", "I haven’t heard anything in the last minute.") });
       return;
     }
     const t0 = Date.now();
@@ -1231,14 +1250,14 @@ export class Session {
       this.send({
         type: "focus",
         claimIds: made.map((c) => c.id),
-        message: made.length ? undefined : "En el último minuto solo he oído opiniones, nada que se pueda comprobar.",
+        message: made.length ? undefined : this.text("En el último minuto solo he oído opiniones, nada que se pueda comprobar.", "I only heard opinions in the last minute. There was nothing to check."),
       });
     } catch (err) {
       if (this.closed) return;
       if (err instanceof SearchLimit) this.send({ type: "focus", claimIds: [], message: err.message });
       else {
         logFailure("recent", err);
-        this.send({ type: "notice", level: "error", text: "No he podido revisar el último minuto." });
+        this.send({ type: "notice", level: "error", text: this.text("No he podido revisar el último minuto.", "I couldn’t check the last minute.") });
       }
     }
   }
@@ -1309,7 +1328,7 @@ export class Session {
       }
       this.checks.get(old)?.abort();
       this.checks.delete(old);
-      Object.assign(old, NO_VERDICT, { status: "candidate", surface: false, hold: undefined, note: WITHDRAWN_NOTE });
+      Object.assign(old, NO_VERDICT, { status: "candidate", surface: false, hold: undefined, note: this.text(WITHDRAWN_NOTE, WITHDRAWN_EN) });
     }
     this.emit(old);
     this.emit(by);
@@ -1322,7 +1341,7 @@ export class Session {
       if (!other) continue;
       if (other.correctedBy === c.id) {
         other.correctedBy = undefined;
-        if (other.note === WITHDRAWN_NOTE) other.note = "La rectificación no se confirmó en la transcripción definitiva. Pulsa Comprobar si quieres verificarla.";
+        if (other.note === WITHDRAWN_NOTE || other.note === WITHDRAWN_EN) other.note = this.text("La rectificación no se confirmó en la transcripción definitiva. Pulsa Comprobar si quieres verificarla.", "The final transcript didn’t confirm the correction. Select Check to verify this claim.");
       }
       if (other.corrects === c.id) other.corrects = undefined;
       this.emit(other);

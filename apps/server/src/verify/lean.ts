@@ -1,4 +1,4 @@
-import type { Source, SourceLean } from "@fcl/shared";
+import type { Source, SourceLean, UiLocale } from "@fcl/shared";
 
 export interface SourceClassification {
   lean: SourceLean;
@@ -250,7 +250,7 @@ const HUMAN_FACT_CHECKERS =
   /(^|\.)(maldita\.es|newtral\.es|verificat\.cat|verifica\.efe\.com|chequeado\.com|factcheck\.org|politifact\.com|snopes\.com|fullfact\.org)$/;
 
 /** Tags of the sources shown only when nothing better was cited. */
-export const LOW_PRIORITY_TAGS = new Set(["Vídeo", "Verificador IA", "Partido político"]);
+export const LOW_PRIORITY_TAGS = new Set(["Vídeo", "Verificador IA", "Partido político", "Video", "AI fact-checker", "Political party"]);
 
 export function normalizeHost(raw: string): string {
   let host = raw.trim().toLowerCase();
@@ -272,7 +272,41 @@ function matchesSet(host: string, set: Set<string>): boolean {
   return false;
 }
 
-export function classifySource(titleOrUrl: string): SourceClassification {
+const ENGLISH_TAGS: Record<string, string> = {
+  "Vídeo": "Video",
+  "Verificador IA": "AI fact-checker",
+  "Partido político": "Political party",
+  "Red social / foro": "Social media / forum",
+  "Oficial": "Official",
+  "Centroderecha · Regional": "Center-right · Regional",
+  "Derecha": "Right",
+  "Izquierda": "Left",
+  "Centro": "Center",
+  "Enciclopedia": "Encyclopedia",
+  "Verificador": "Fact-checker",
+  "Cultura": "Culture",
+  "Deportes": "Sports",
+  "Salud / Ciencia": "Health / Science",
+  "Economía": "Economy",
+  "Tecnología": "Technology",
+  "Prensa local": "Local press",
+  "Organización": "Organization",
+  "Cine / Cultura": "Film / Culture",
+  "Ciencia": "Science",
+  "Datos": "Data",
+};
+
+export function isFactChecker(tag?: string): boolean {
+  return tag === "Verificador" || tag === ENGLISH_TAGS.Verificador;
+}
+
+export function classifySource(titleOrUrl: string, locale: UiLocale = "es"): SourceClassification {
+  const source = classify(titleOrUrl);
+  if (locale === "en" && source.tag) return { ...source, tag: ENGLISH_TAGS[source.tag] };
+  return source;
+}
+
+function classify(titleOrUrl: string): SourceClassification {
   const host = normalizeHost(titleOrUrl);
   if (!host) return { lean: "otro" };
 
@@ -335,8 +369,8 @@ export type SourceTier = 1 | 2 | 3 | 4;
 
 export function sourceTier(cls: SourceClassification): SourceTier {
   if (cls.tag && LOW_PRIORITY_TAGS.has(cls.tag)) return 4;
-  if (cls.lean === "oficial" || cls.tag === "Verificador") return 1;
-  if ((cls.lean === "izquierda" || cls.lean === "centro" || cls.lean === "derecha") && cls.tag !== "Enciclopedia") return 2;
+  if (cls.lean === "oficial" || isFactChecker(cls.tag)) return 1;
+  if ((cls.lean === "izquierda" || cls.lean === "centro" || cls.lean === "derecha") && cls.tag !== "Enciclopedia" && cls.tag !== ENGLISH_TAGS.Enciclopedia) return 2;
   return 3;
 }
 
@@ -344,16 +378,20 @@ export function classifySourceLean(titleOrUrl: string): SourceLean {
   return classifySource(titleOrUrl).lean;
 }
 
-export function summarizeConsensus(sources: Source[], modelContrast?: string): string | undefined {
+export function summarizeConsensus(sources: Source[], modelContrast?: string, locale: UiLocale = "es"): string | undefined {
+  const en = locale === "en";
   const leans = new Set(sources.map((s) => s.lean ?? "otro"));
   const hasOfficial = leans.has("oficial");
   const hasLeft = leans.has("izquierda");
   const hasRight = leans.has("derecha");
-  if (sources.length === 1 && !hasOfficial) return "La búsqueda solo aportó una fuente enlazada.";
+  if (sources.length === 1 && !hasOfficial) return en ? "The search returned only one linked source." : "La búsqueda solo aportó una fuente enlazada.";
 
   const clean = modelContrast?.trim();
   if (
     clean && clean.length >= 6 && sources.length > 1
+    && (!en || (!/^none$/i.test(clean)
+      && (!/official|government/i.test(clean) || hasOfficial)
+      && (!/\b(?:left|right|progressive|conservative)\b/i.test(clean) || (hasLeft && hasRight))))
     && !/^ningun[oa]?$/i.test(clean)
     && (!/oficial|\bBOE\b|\bINE\b/i.test(clean) || hasOfficial)
     && (!/izquierda|derecha|progresista|conservador/i.test(clean) || (hasLeft && hasRight))
@@ -363,16 +401,16 @@ export function summarizeConsensus(sources: Source[], modelContrast?: string): s
   const hasLocal = leans.has("local");
   const hasSpec = leans.has("especializado");
 
-  if (hasLeft && hasRight && hasOfficial) return "Fuentes oficiales y medios de izquierda y derecha consultados.";
-  if (hasLeft && hasRight) return "Contraste transversal: fuentes de izquierda y derecha consultadas.";
-  if (hasOfficial && (hasLeft || hasRight || hasCenter)) return "Dato oficial contrastado con prensa.";
-  if (hasOfficial) return "Basado en fuente oficial / institucional.";
-  if (hasLeft && !hasRight && !hasCenter) return "Fuentes halladas solo en medios de línea progresista.";
-  if (hasRight && !hasLeft && !hasCenter) return "Fuentes halladas solo en medios de línea conservadora.";
-  if (hasCenter) return "Fuentes de agencias, verificadores o prensa generalista.";
-  if (hasLocal || hasSpec) return "Basado en prensa local o fuentes especializadas.";
+  if (hasLeft && hasRight && hasOfficial) return en ? "Official sources and outlets on the left and right were consulted." : "Fuentes oficiales y medios de izquierda y derecha consultados.";
+  if (hasLeft && hasRight) return en ? "The search covered outlets on the left and right." : "Contraste transversal: fuentes de izquierda y derecha consultadas.";
+  if (hasOfficial && (hasLeft || hasRight || hasCenter)) return en ? "Official figures were checked against news reports." : "Dato oficial contrastado con prensa.";
+  if (hasOfficial) return en ? "Based on an official source." : "Basado en fuente oficial / institucional.";
+  if (hasLeft && !hasRight && !hasCenter) return en ? "Only left-leaning outlets were found." : "Fuentes halladas solo en medios de línea progresista.";
+  if (hasRight && !hasLeft && !hasCenter) return en ? "Only right-leaning outlets were found." : "Fuentes halladas solo en medios de línea conservadora.";
+  if (hasCenter) return en ? "Sources include news agencies, fact-checkers or mainstream outlets." : "Fuentes de agencias, verificadores o prensa generalista.";
+  if (hasLocal || hasSpec) return en ? "Based on local reporting or specialist sources." : "Basado en prensa local o fuentes especializadas.";
   if (sources.length > 0 && sources.every((s) => s.tag && LOW_PRIORITY_TAGS.has(s.tag))) {
-    return "Solo hay vídeos, webs de partidos o resúmenes automáticos; conviene contrastarlo.";
+    return en ? "Only videos, party websites or automated summaries were found. Check other sources too." : "Solo hay vídeos, webs de partidos o resúmenes automáticos; conviene contrastarlo.";
   }
   return undefined;
 }

@@ -59,8 +59,8 @@ export class VerdictCache {
 /** The key, or undefined when the claim must always be checked again. */
 function cacheKey(input: VerifyInput, engine: VerifierEngine): string | undefined {
   const today = input.today ?? new Date().toISOString().slice(0, 10);
-  if (!isStableClaim(input.claim, today) || !assertedAsFact(input.claim, input.quote)) return undefined;
-  return [engine, verifierModelFor(engine), engine === "google" ? config.verifierThinking : "", today, claimKey(input.claim)].join("|");
+  if (!isStableClaim(input.claim, today, input.locale) || !assertedAsFact(input.claim, input.quote, input.locale)) return undefined;
+  return [input.locale ?? "es", engine, verifierModelFor(engine), engine === "google" ? config.verifierThinking : "", today, claimKey(input.claim, input.locale)].join("|");
 }
 
 /** The model's prose quotes what was heard, beyond what the claim itself says. */

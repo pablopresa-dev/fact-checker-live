@@ -6,7 +6,7 @@ import { chargeSearch } from "../limits.ts";
  * verifier. Sources come from the answer's url_citation annotations (and the search results when the provider sends
  * them), never from the model's text.
  */
-import type { Source } from "@fcl/shared";
+import type { Source, UiLocale } from "@fcl/shared";
 import { config } from "../config.ts";
 import { chatgptAccessToken, hasChatgptLogin } from "./chatgpt-auth.ts";
 import { finishVerdict, verifierInstructions, verifierRequest } from "./google.ts";
@@ -65,7 +65,7 @@ export async function verifyWithResponses(engine: ResponsesEngine, input: Verify
     const effort = EFFORTS[i]!;
     const body: Record<string, unknown> = {
       model: ep.model,
-      instructions: verifierInstructions(SEARCH_ENGINE),
+      instructions: verifierInstructions(SEARCH_ENGINE, input.locale),
       // A list of messages: the ChatGPT-plan route rejects a bare string.
       input: [{ type: "message", role: "user", content: [{ type: "input_text", text: verifierRequest(input, SEARCH_ENGINE) }] }],
       tools: [ep.tool],
@@ -86,7 +86,7 @@ export async function verifyWithResponses(engine: ResponsesEngine, input: Verify
     if (!res.ok) throw new Error(`${engine} ${res.status}: ${raw.slice(0, 300)}`);
     acceptedEffort.set(key, effort);
     const response = ep.planFunded ? completedFromStream(raw) : JSON.parse(raw);
-    const { text, sources, usage } = readResponse(response);
+    const { text, sources, usage } = readResponse(response, input.locale);
     return { ...finishVerdict(text, sources, engine, input), usage: { ...usage, effort } };
   }
   throw new Error(`${engine}: ${ep.model} no aceptó ningún esfuerzo de razonamiento.`);
@@ -148,7 +148,7 @@ export interface ResponsesBody {
 }
 
 /** The answer text without inline citation links, its sources (cited first, at most 4 sites) and what it spent. */
-export function readResponse(response: ResponsesBody): { text: string; sources: Source[]; usage: VerifyResult["usage"] } {
+export function readResponse(response: ResponsesBody, locale: UiLocale = "es"): { text: string; sources: Source[]; usage: VerifyResult["usage"] } {
   let text = "";
   const cited: Citation[] = [];
   const found: Citation[] = [];
@@ -172,7 +172,7 @@ export function readResponse(response: ResponsesBody): { text: string; sources: 
     const host = hostOf(c.url);
     if (!host || seen.has(host)) continue;
     seen.add(host);
-    const cls = classifySource(host);
+    const cls = classifySource(host, locale);
     sources.push({ title: host, url: c.url!, lean: cls.lean, tag: cls.tag });
     if (sources.length === 4) break;
   }

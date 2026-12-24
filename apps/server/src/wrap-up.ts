@@ -7,12 +7,12 @@ import { Type, type GenerateContentParameters, type Schema } from "@google/genai
 import {
   LABEL_TEXT, TOPICS, TOPIC_TEXT,
   type BriefParticipant, type Claim, type CommonGround, type CommonGroundSide, type Label, type ServerMsg, type SessionBrief, type Speaker, type Topic,
-  type WrapUpWant,
+  type UiLocale, type WrapUpWant,
 } from "@fcl/shared";
 import { cleanText, nameWords } from "./brief.ts";
 import { config, type Thinking } from "./config.ts";
 import { Timeout, withDeadline } from "./deadline.ts";
-import { errorMessage, gemini, isOutOfCredit, OUT_OF_CREDIT_TEXT, parseJsonObject } from "./gemini.ts";
+import { errorMessage, gemini, isOutOfCredit, OUT_OF_CREDIT_EN, OUT_OF_CREDIT_TEXT, parseJsonObject } from "./gemini.ts";
 import { contentTokens, isSameClaim, jaccard, normalize, oppositeQuotes, sameWord, speaksForTheOther, spokenNumbers } from "./text.ts";
 import { looksTechnical, thinkingLevel } from "./verify/google.ts";
 
@@ -50,6 +50,7 @@ export interface GroundClaim {
 }
 
 export interface GroundInput {
+  locale?: UiLocale;
   call: boolean;
   claims: GroundClaim[];
   people: BriefParticipant[];
@@ -68,9 +69,10 @@ export interface WrapUpDeps {
 const isChecked = (c: Claim) => c.status === "done" && !!c.label;
 
 /** What somebody took back at once is nobody's position, so it stays out. */
-export function groundInput(claims: Claim[], brief?: SessionBrief): GroundInput {
+export function groundInput(claims: Claim[], brief?: SessionBrief, locale: UiLocale = "es"): GroundInput {
   const used = claims.filter((c) => isChecked(c) && !c.correctedBy).slice(-MAX_GROUND_CLAIMS);
   return {
+    ...(locale === "en" && { locale }),
     call: claims.some((c) => c.speaker),
     claims: used.map((c) => {
       const summary = cleanText(c.summary, LIMITS.summary);
@@ -153,6 +155,8 @@ ${call
 
 Si «personas» trae nombres, son de quienes participan o del asunto: sirven para escribirlos bien. Que alguien esté ahí no dice qué defendió.`;
 
+const ENGLISH_GROUND = `\n\nWrite every headline (titulares), shared fact (claro), side (acierta and sobra), open point (abierto) and question (preguntas) in natural, concise conversational English. The Spanish wording above is illustrative. Use “Whether” or “What” for open points and end questions with a single ?. Refer to the call sides as “You” and “The call”. Keep all keys, IDs, factual safeguards and word limits unchanged. Preserve figures and units exactly. Never imply the speakers agreed.`;
+
 /** What the sources say and nobody at a table would. */
 const everyday = (s: string) => s.replace(/\bmedia comunitaria\b/gi, "media de la UE");
 
@@ -191,7 +195,7 @@ export function groundRequest(input: GroundInput): GenerateContentParameters {
     }),
     // No search tool: it works only with what has already been checked.
     config: {
-      systemInstruction: groundSystem(input.call),
+      systemInstruction: groundSystem(input.call) + (input.locale === "en" ? ENGLISH_GROUND : ""),
       responseMimeType: "application/json",
       responseSchema: groundSchema(input.call),
       temperature: 0.2,
@@ -236,6 +240,9 @@ const plain = (s: string) => s
 const amounts = (s: string) => spokenNumbers(plain(s)).filter((n) => n !== 1);
 const percentages = (s: string) => plain(s).split("%").slice(0, -1).flatMap((part) => spokenNumbers(part).slice(-1));
 
+const EN_ABOUT_DATA = /\b(?:data|figures?|statistics|sources?|causes?|depends? on|unknown)\b|^why\b/i;
+const EN_JUDGES = /\b(?:liar|lied|lying|dishonest|lazy|ridiculous|absurd|shameful|stupid|awful|terrible|fortunately|unfortunately)\b/gi;
+const EN_NEGATIVE = /\b(?:not|never|no|false|instead of|rather than)\b|n[’\x27]t\b/i;
 const DENIES = /\b(?:no|ni|nunca|tampoco|falso|en vez de|en lugar de|frente a)\b/i;
 /** Words that turn a position into somebody at the table. */
 const SOMEBODY = /\b(?:hablantes?|interlocutor(?:es|as?)?|participantes?|(?:persona|voz|parte) (?:\d|[ab]\b|uno|una|dos))\b/i;
@@ -261,8 +268,12 @@ function sentences(text: string): string[] {
 /** The rules a sentence of the model has to pass, built from what the model was given. */
 function judge(input: GroundInput) {
   const { claims, people, call } = input;
+  const en = input.locale === "en";
   const textOf = (c: GroundClaim) => `${c.claim} . ${c.summary ?? ""}`;
   const all = claims.map(textOf).join(" . ");
+  // A number without its scale is not enough to validate an English figure.
+  const figures = (s: string) => s.toLowerCase().match(/[$£€]?\d+(?:[.,]\d+)*(?:\s*%|\s+(?:percent|per cent|thousand|million|billion|trillion)\b)?/g) ?? [];
+  const knownFigures = new Set(en ? figures(all) : []);
   const known = new Set(amounts(all)), knownShares = new Set(percentages(all));
   const wrong = claims.filter((c) => c.label === "contradicho" && !c.disputed);
   const right = claims.filter((c) => c.label === "respaldado" && !c.disputed);
@@ -280,34 +291,37 @@ function judge(input: GroundInput) {
   const unplaced = new Set(people.filter((p) => !placed.includes(p)).flatMap((p) => nameWords(p.name)).filter((w) => !mentioned.has(w)));
 
   const pointsAtSomebody = (s: string) => {
-    const found = SOMEBODY.exec(s)?.[0];
+    const found = (en ? /\b(?:speakers?|participants?|person [ab12]|side [ab12])\b/i : SOMEBODY).exec(s)?.[0];
     return !!found && !normalize(found).split(" ").every((w) => mentioned.has(w));
   };
 
   /** Nothing invented, nobody pointed at. */
   const clean = (s: string) => {
     const words = normalize(s);
-    return !AGREEMENT.some((re) => re.test(words))
+    return !(en ? /\b(?:agree[ds]?|agreement|consensus|same (?:view|opinion)|see eye to eye)\b/.test(words) : AGREEMENT.some((re) => re.test(words)))
+      && (!en || figures(s).every((figure) => knownFigures.has(figure)))
       && amounts(s).every((n) => known.has(n)) && percentages(s).every((n) => knownShares.has(n))
       && !judgesAlone(s) && !looksTechnical(s) && !/https?:|www\.|[<>]/i.test(s) && !pointsAtSomebody(s)
       && !(s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => unplaced.has(normalize(w)));
   };
   const deniesTruth = (s: string) => {
-    const said = s.replace(/\b(?:es|era|resulta) (?:falso|mentira|incierto) que\b/gi, "no");
-    return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6 && oppositeQuotes(c.claim, said) && !speaksForTheOther(c.claim, said));
+    const said = en ? s : s.replace(/\b(?:es|era|resulta) (?:falso|mentira|incierto) que\b/gi, "no");
+    return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6
+      && (en ? EN_NEGATIVE.test(c.claim) !== EN_NEGATIVE.test(said) : oppositeQuotes(c.claim, said))
+      && !speaksForTheOther(c.claim, said));
   };
   const givesRefuted = (s: string) => amounts(s).some((n) => refuted.has(n));
   const repeatsWrong = (s: string) => wrong.some((c) => isSameClaim(c.claim, s));
-  const judgesAlone = (s: string) => (s.match(JUDGES) ?? []).some((w) => !mentioned.has(normalize(w)));
+  const judgesAlone = (s: string) => (s.match(en ? EN_JUDGES : JUDGES) ?? []).some((w) => !mentioned.has(normalize(w)));
   return {
     clean,
     /** It may be said of what did not hold up. */
     fair: (s: string) => clean(s) && !deniesTruth(s),
     /** It may be given as a fact. */
-    sound: (s: string) => clean(s) && !deniesTruth(s) && !repeatsWrong(s) && !(givesRefuted(s) && !DENIES.test(s)),
+    sound: (s: string) => clean(s) && !deniesTruth(s) && !repeatsWrong(s) && !(givesRefuted(s) && !(en ? EN_NEGATIVE : DENIES).test(s)),
     /** It may be given as something a side got right: a refuted figure has no place there, not even denied. */
     earned: (s: string) => clean(s) && !deniesTruth(s) && !repeatsWrong(s) && !givesRefuted(s),
-    nameOf: (speaker: Speaker) => (speaker === "yo" ? "Tú" : onlyOneOn("llamada")?.name ?? "La llamada"),
+    nameOf: (speaker: Speaker) => en ? (speaker === "yo" ? "You" : "The call") : (speaker === "yo" ? "Tú" : onlyOneOn("llamada")?.name ?? "La llamada"),
   };
 }
 
@@ -334,14 +348,14 @@ function echoes(a: string, b: string, alike = 0.5): boolean {
 const clash = (a: GroundClaim, b: GroundClaim) =>
   jaccard(contentTokens(a.claim), contentTokens(b.claim)) >= 0.6 && oppositeQuotes(a.claim, b.claim);
 
-function sameSubject(text: string, claims: GroundClaim[]): boolean {
+function sameSubject(text: string, claims: GroundClaim[], en: boolean): boolean {
   // Una cifra o una fecha en común no basta para juntar dos asuntos.
   if (claims.length > 1) {
     const terms = claims.map((c) => new Set([...contentTokens(c.claim)].filter((w) => !/\d/.test(w))));
     if (terms.some((a, i) => !a.size || terms.slice(0, i).some((b) => jaccard(a, b) < 0.5))) return false;
   }
   // También puede colarse otro asunto tras una «y» sin que el modelo cite su id.
-  const parts = text.split(/\s+(?:y|pero|mientras que)\s+|;\s*/i);
+  const parts = text.split(en ? /\s+(?:and|but|while)\s+|;\s*/i : /\s+(?:y|pero|mientras que)\s+|;\s*/i);
   if (parts.length === 1) return true;
   const source = [...contentTokens(claims.map((c) => [c.claim, c.summary].join(" ")).join(" "))];
   return parts.every((part) => {
@@ -350,11 +364,11 @@ function sameSubject(text: string, claims: GroundClaim[]): boolean {
   });
 }
 
-const HELD = "En lo que decía.";
-const UNHELD = "El dato no se sostiene.";
-
 /** What can be shown of the model's answer, or undefined when too little of it holds. */
 export function cleanGround(raw: unknown, input: GroundInput): CommonGround | undefined {
+  const en = input.locale === "en";
+  const held = en ? "The claim holds up." : "En lo que decía.";
+  const unsupported = en ? "The claim doesn’t hold up." : "El dato no se sostiene.";
   const answer = row(raw);
   const rules = judge(input);
   const byId = new Map(input.claims.map((c, i) => [shortId(i), c]));
@@ -375,7 +389,7 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
     if (agreed.length >= 3) break;
     if (!from.length || !from.every(usable)) continue;
     const text = sentences(keep(item.texto, LIMITS.fact, rules.sound))[0];
-    if (!text || !sameSubject(text, from) || named(text) || [...said, ...agreed.map((a) => a.text)].some((t) => echoes(t, text))) continue;
+    if (!text || !sameSubject(text, from, en) || named(text) || [...said, ...agreed.map((a) => a.text)].some((t) => echoes(t, text))) continue;
     // In other words, but the same: without a figure, a point about what the sides already cover adds nothing.
     if (!amounts(text).length && from.every((c) => covered.has(c.id))) continue;
     agreed.push({ text, claimIds: ids(from) });
@@ -384,16 +398,16 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
   const everybodyRight = sides.length === 2 && sides.every((s) => s.right);
   const headline = pick(answer.titulares, (t) => {
     const text = keep(t, LIMITS.headline, rules.sound);
-    return BOTH_RIGHT.test(text) && !everybodyRight ? "" : text;
+    return (en ? /\b(?:both (?:sides )?(?:are |were |got it )?right|both of you)\b/i : BOTH_RIGHT).test(text) && !everybodyRight ? "" : text;
   });
   const question = pick(answer.preguntas, (t) => {
-    const text = /¿[^¿?]+\?/.exec(cleanText(t, LIMITS.question))?.[0] ?? "";
+    const text = (en ? /^[^¿?]+\?/ : /¿[^¿?]+\?/).exec(cleanText(t, LIMITS.question))?.[0] ?? "";
     return rules.clean(text) ? text : "";
   });
   if (!headline || !question || !(agreed.length || sides.length)) return undefined;
   return {
     headline, agreed, sides,
-    open: !pairs.length ? [] : rows(answer.abierto).map((t) => keep(t, LIMITS.open, (x) => rules.fair(x) && !ABOUT_DATA.test(x))).filter(Boolean).slice(0, 2),
+    open: !pairs.length ? [] : rows(answer.abierto).map((t) => keep(t, LIMITS.open, (x) => rules.fair(x) && !(en ? EN_ABOUT_DATA : ABOUT_DATA).test(x))).filter(Boolean).slice(0, 2),
     question,
   };
 
@@ -439,21 +453,21 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
         const from = ids([position, ...(loose?.from ?? [])]);
         const reversed = from.length === 1 && opposite.label === "respaldado" && facing.some((p) => p.includes(position) && p.includes(opposite))
           && clash(position, opposite) && amounts(position.claim).join() === amounts(opposite.claim).join();
-        return { name, loose: reversed ? "El dato dice lo contrario." : UNHELD, claimIds: from };
+        return { name, loose: reversed ? (en ? "The evidence shows the opposite." : "El dato dice lo contrario.") : unsupported, claimIds: from };
       }
       // The name is already what was said: saying it again adds nothing. Only if the text is about that claim and no other.
       const again = (p: { text: string; from: GroundClaim[] }, alike?: number) => p.from.includes(position) && echoes(name, p.text, alike);
-      const unheld = input.call || fails ? UNHELD : "Otro dato no se sostiene.";
+      const unheld = input.call || fails ? unsupported : en ? "Another claim doesn’t hold up." : "Otro dato no se sostiene.";
       // Si se pierde el matiz al filtrar el texto, un acierto parcial sigue sin ser un fallo completo.
       const partial = loose?.from.some((c) => c.label === "en_parte") || (!input.call && position.label === "en_parte");
-      const fallback = holds ? HELD : partial ? "En parte." : undefined;
+      const fallback = holds ? held : partial ? (en ? "Partly." : "En parte.") : undefined;
       return {
         name,
-        ...(right ? { right: holds && again(right, 0) ? HELD : right.text } : fallback && { right: fallback }),
+        ...(right ? { right: holds && again(right, 0) ? held : right.text } : fallback && { right: fallback }),
         // Under «Le sobraba», a false claim that is not denied reads as if it were true.
         ...(loose
-          ? { loose: loose.from.every((c) => c.label === "contradicho") && !DENIES.test(loose.text) || (fails && again(loose)) ? unheld : loose.text }
-          : fails && { loose: UNHELD }),
+          ? { loose: loose.from.every((c) => c.label === "contradicho") && !(en ? EN_NEGATIVE : DENIES).test(loose.text) || (fails && again(loose)) ? unheld : loose.text }
+          : fails && { loose: unsupported }),
         claimIds: ids([position, ...(right?.from ?? []), ...(loose?.from ?? [])]),
       };
     });
@@ -468,12 +482,13 @@ interface Part<T> {
   note?: string;
 }
 
-function failure(err: unknown): string {
+function failure(err: unknown, locale: UiLocale = "es"): string {
+  const en = locale === "en";
   const msg = errorMessage(err);
-  if (isOutOfCredit(msg)) return OUT_OF_CREDIT_TEXT;
-  if (err instanceof Timeout) return "Ha tardado demasiado. Vuelve a intentarlo.";
-  if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) return "Hay demasiadas peticiones a la vez. Espera un minuto y vuelve a intentarlo.";
-  return "No se ha podido completar. Vuelve a intentarlo.";
+  if (isOutOfCredit(msg)) return en ? OUT_OF_CREDIT_EN : OUT_OF_CREDIT_TEXT;
+  if (err instanceof Timeout) return en ? "This took too long. Please try again." : "Ha tardado demasiado. Vuelve a intentarlo.";
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) return en ? "Too many requests. Try again in a minute." : "Hay demasiadas peticiones a la vez. Espera un minuto y vuelve a intentarlo.";
+  return en ? "Could not finish the wrap-up. Please try again." : "No se ha podido completar. Vuelve a intentarlo.";
 }
 
 /**
@@ -491,7 +506,7 @@ export class WrapUp {
 
   constructor(
     private readonly send: (msg: ServerMsg) => void,
-    private readonly source: () => { claims: Claim[]; brief?: SessionBrief },
+    private readonly source: () => { claims: Claim[]; brief?: SessionBrief; locale?: UiLocale },
     private readonly deps: WrapUpDeps = realDeps,
     /** Charges one call to the limits of the service, the network and the session. Returns why it cannot be made, if so. */
     private readonly spend: () => string | undefined = () => undefined,
@@ -550,21 +565,22 @@ export class WrapUp {
       return { value: await withDeadline(ms, signal, ask) };
     } catch (err) {
       if (!signal.aborted) console.warn(`[cierre] ${what}: ${errorMessage(err).slice(0, 200)}`);
-      return { note: failure(err) };
+      return { note: failure(err, this.source().locale) };
     }
   }
 
   private async findTopics(signal: AbortSignal): Promise<Part<Record<string, Topic>>> {
-    const checked = this.source().claims.filter(isChecked);
+    const { claims, locale } = this.source();
+    const checked = claims.filter(isChecked);
     const pending = checked.filter((c) => !this.topics.has(c.id)).slice(0, MAX_TOPIC_CLAIMS).map(({ id, claim }) => ({ id, claim }));
     let note: string | undefined;
-    if (pending.length && this.calls.topics >= MAX_TOPICS) note = LIMIT_NOTE.topics;
+    if (pending.length && this.calls.topics >= MAX_TOPICS) note = locale === "en" ? "You’ve reached the topic classification limit for this session." : LIMIT_NOTE.topics;
     else if (pending.length) {
       const answer = await this.call("topics", TOPICS_TIMEOUT_MS, signal, (s) => this.deps.topics(pending, s));
       if (signal.aborted) return {};
       const found = answer.note ? undefined : cleanTopics(answer.value, pending);
       for (const [id, topic] of found ?? []) this.topics.set(id, topic);
-      if (!found) note = answer.note ?? failure(undefined);
+      if (!found) note = answer.note ?? failure(undefined, locale);
     }
     const known = checked.flatMap((c) => {
       const topic = this.topics.get(c.id);
@@ -574,18 +590,19 @@ export class WrapUp {
   }
 
   private async findGround(signal: AbortSignal): Promise<Part<CommonGround>> {
-    const { claims, brief } = this.source();
-    if (!claims.length) return { note: FORGOTTEN_NOTE };
-    const input = groundInput(claims, brief);
-    if (input.claims.filter(settles).length < MIN_CLAIMS) return { note: FEW_NOTE };
+    const { claims, brief, locale } = this.source();
+    const en = locale === "en";
+    if (!claims.length) return { note: en ? "The server has no claims for this conversation. Earlier claims may have been lost when the connection dropped." : FORGOTTEN_NOTE };
+    const input = groundInput(claims, brief, locale);
+    if (input.claims.filter(settles).length < MIN_CLAIMS) return { note: en ? "Finding common ground takes at least two checked claims with evidence for or against them." : FEW_NOTE };
     const from = JSON.stringify(input);
     if (this.last?.from === from) return { value: this.last.ground };
-    if (this.calls.ground >= MAX_GROUND) return { note: LIMIT_NOTE.ground };
+    if (this.calls.ground >= MAX_GROUND) return { note: en ? `You’ve reached the limit of ${MAX_GROUND} common ground requests for this session.` : LIMIT_NOTE.ground };
     const answer = await this.call("ground", GROUND_TIMEOUT_MS, signal, (s) => this.deps.ground(input, s));
     if (signal.aborted) return {};
     if (answer.note) return { note: answer.note };
     const ground = cleanGround(answer.value, input);
-    if (!ground) return { note: UNSOUND_NOTE };
+    if (!ground) return { note: en ? "The draft didn’t match the checked facts, so we left it out. Please try again." : UNSOUND_NOTE };
     this.last = { from, ground };
     return { value: ground };
   }

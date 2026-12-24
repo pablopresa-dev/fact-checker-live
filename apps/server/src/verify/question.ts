@@ -1,6 +1,6 @@
-import type { ClaimKind, Label, VerifierEngine } from "@fcl/shared";
+import type { ClaimKind, Label, UiLocale, VerifierEngine } from "@fcl/shared";
 import { normalize, numbersIn } from "../text.ts";
-import { UNDATED_BASE_SUMMARY } from "./summary-checks.ts";
+import { UNDATED_BASE_EN, UNDATED_BASE_SUMMARY } from "./summary-checks.ts";
 import { outOfScope } from "./types.ts";
 
 /**
@@ -10,6 +10,7 @@ import { outOfScope } from "./types.ts";
  */
 
 export interface Questioned {
+  locale?: UiLocale;
   claim: string;
   quote: string;
   kind?: ClaimKind;
@@ -161,14 +162,61 @@ function build(c: Questioned): string | undefined {
   return undefined;
 }
 
+const EN_DATE = /\b(?:(?:19|20)\d\d|january|february|march|april|may|june|july|august|september|october|november|december)\b/i;
+const EN_PLACE = /\b(?:nationwide|nationally|worldwide|globally|europe|spain|britain|england|america|the (?:united states|united kingdom|us|uk|eu))\b/i;
+const EN_MEASURE = /\b(?:per capita|per person|of gdp|in (?:absolute|real) terms)\b/i;
+const EN_FIGURE = /(?<![\w.,])[$£€]?\d+(?:[.,]\d+)*(?:\s?%|\s+(?:percent|per cent|thousand|million|billion|trillion)\b)?/gi;
+
+function buildEnglish(c: Questioned): string | undefined {
+  const { claim, kind } = c;
+  if (c.summary === UNDATED_BASE_EN) return "What date is the starting figure from?";
+  if (/\b(?:if|suppose|imagine|will|would|should|might|promise|just kidding|I think|in my opinion)\b/i.test(claim + " " + c.quote)) return undefined;
+  const dated = EN_DATE.test(claim);
+  if (c.about === "dicho" || (kind === "cita" && c.about !== "hecho")) {
+    if (dated || /\b(?:never|nobody)\b/i.test(claim)) return undefined;
+    return /\bvoted?\b/i.test(claim) ? "Which vote was that, and when?" : "When and where was that statement made?";
+  }
+  if (kind === "ley" || /\b(?:by law|the law)\b/i.test(claim)) {
+    return /\b(?:section|article) \d/i.test(claim) ? undefined : "Which law and section say that?";
+  }
+  const found = [c.summary, c.second?.summary].join(" ");
+  const comparison = /\b(?:than|highest|lowest|most|least|rank(?:s|ed)?|largest|smallest|biggest|twice|double)\b/i.test(claim);
+  if (comparison && EN_MEASURE.test(found) && !EN_MEASURE.test(claim)) return "Are you comparing totals, amounts per person or shares of GDP?";
+  if (/\b(?:record|all-time|ever)\b/i.test(claim)) return "How far back do the records go?";
+  if (!dated && /\bfrom .+\bto \D*\d/i.test(claim)) return "What dates do the starting and ending figures refer to?";
+
+  const figures = (claim.match(EN_FIGURE) ?? []).filter((n) => !EN_DATE.test(n));
+  const figure = figures.find((n) => !found.includes(n)) ?? figures[0];
+  if (figure) {
+    if (!dated) {
+      if (c.second) {
+        const a = years(c.summary ?? ""), b = years(c.second.summary);
+        const [x] = a, [y] = b;
+        if (a.size === 1 && b.size === 1 && x !== y) return `Is the ${figure} figure from ${x} or ${y}?`;
+      }
+      if (figures.length > 1) return "What date does each figure refer to?";
+      if (/\b(?:rose|fell|grew|increased|decreased|dropped) by\b/i.test(claim)) return "What period is that change measured against?";
+      return `What date does the ${figure} figure refer to?`;
+    }
+    if (!EN_PLACE.test(claim) && !/\b(?:in|across|for) (?:the )?[A-Z]/.test(claim) && EN_PLACE.test(found)) {
+      return "Which country or region does that figure cover?";
+    }
+    if (/\b(?:according to|eurostat|oecd|bls|census bureau)\b/i.test(claim)) return undefined;
+    return `What’s the source for the ${figure} figure?`;
+  }
+  if (comparison) return dated ? "What measure are you comparing?" : "Which measure and year are you comparing?";
+  return undefined;
+}
+
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 /** The question for a card with a verdict, or undefined. */
-export function suggestQuestion(c: Questioned): string | undefined {
+export function suggestQuestion(c: Questioned, locale: UiLocale = c.locale ?? "es"): string | undefined {
   if (!c.label || (c.label === "respaldado" && !c.second)) return undefined;
   // The check itself said that there was no datum in it: a promise, an example, a question.
   if (c.label === "sin_datos" && !c.doubtful && !c.second && c.verifier !== "wikipedia") return undefined;
-  if (outOfScope(c) || NOT_A_FACT.test(c.claim) || NOT_A_FACT.test(c.quote)) return undefined;
-  const question = build(c);
+  if (outOfScope({ ...c, locale })) return undefined;
+  if (locale === "es" && (NOT_A_FACT.test(c.claim) || NOT_A_FACT.test(c.quote))) return undefined;
+  const question = locale === "en" ? buildEnglish(c) : build(c);
   return question && question.split(/\s+/).length <= MAX_WORDS ? question : undefined;
 }

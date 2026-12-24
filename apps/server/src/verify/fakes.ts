@@ -11,7 +11,7 @@ export function fakeNetwork(t: TestContext, routes: { gemini?: Reply; factcheck?
     const url = target instanceof Request ? target.url : String(target);
     const host = new URL(url).hostname;
     const to = host === "generativelanguage.googleapis.com" ? "gemini" : host === "factchecktools.googleapis.com" ? "factcheck"
-      : host === "es.wikipedia.org" ? "wikipedia" : "other";
+      : host === "es.wikipedia.org" || host === "en.wikipedia.org" ? "wikipedia" : "other";
     calls.push({ to, url, body: typeof init?.body === "string" ? init.body : "", headers: new Headers(init?.headers) });
     const route = to === "other" ? undefined : routes[to];
     if (!route) throw new Error(`unexpected request to ${host}`);

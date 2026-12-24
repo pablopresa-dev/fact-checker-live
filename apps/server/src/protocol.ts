@@ -6,6 +6,7 @@ function object(v: unknown): v is Fields {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 const text = (v: unknown, n: number) => typeof v === "string" && v.length <= n;
+const locale = (v: unknown) => v === "es" || v === "en";
 const speaker = (v: unknown) => v === undefined || v === "yo" || v === "llamada";
 const number = (v: unknown, end: number) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= end;
 
@@ -25,9 +26,11 @@ type WireMessage = ClientMsg & { code?: string; resume?: string; since?: number 
 export function validMessage(v: unknown): v is WireMessage {
   if (!object(v)) return false;
   switch (v.type) {
+    case "set_locale": return locale(v.locale);
     case "hello":
     case "set_mode":
       return (v.mode === "manual" || v.mode === "auto" || v.mode === "radar")
+        && (v.type !== "hello" || v.locale === undefined || locale(v.locale))
         && (v.since === undefined || (v.type === "hello" && number(v.since, Number.MAX_SAFE_INTEGER)))
         && (v.resume === undefined || (v.type === "hello" && typeof v.resume === "string" && /^(?:[a-f0-9]{64})?$/.test(v.resume)))
         && (v.code === undefined || (v.type === "hello" && text(v.code, 512)));

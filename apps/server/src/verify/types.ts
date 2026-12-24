@@ -1,6 +1,7 @@
-import type { Label, PassageGap, Source, VerifierEngine } from "@fcl/shared";
+import type { Label, PassageGap, Source, UiLocale, VerifierEngine } from "@fcl/shared";
 
 export interface VerifyInput {
+  locale?: UiLocale;
   claim: string;
   quote: string;
   context?: string;
@@ -70,7 +71,16 @@ const REAL_ANCHOR = /\b(?:1[89]\d\d|20\d\d)\b|\b(?:ley|real decreto|decreto|bo[e
  * Claims that no search can settle: what someone merely mentioned in this conversation, or a made-up example. They
  * get "sin_datos" without a call, whatever the verifier. Returns the reason, or undefined when the claim is checkable.
  */
-export function outOfScope(input: Pick<VerifyInput, "claim" | "quote">): string | undefined {
+export function outOfScope(input: Pick<VerifyInput, "claim" | "quote" | "locale">): string | undefined {
+  if (input.locale === "en") {
+    if (/^the (?:speaker|interviewer|guest) (?:mentions?|mentioned|refers? to|talks? about)\b/i.test(input.claim)) {
+      return "This only describes what came up in the conversation. There’s no fact to check.";
+    }
+    if (/^(?:suppose|imagine|let[’\x27]s say|hypothetically)\b/i.test(input.quote) && !/\b(?:1[89]\d\d|20\d\d|law|act|article)\b/i.test(input.claim)) {
+      return "This is a hypothetical example. There’s no historical fact or law to check.";
+    }
+    return undefined;
+  }
   if (META_CLAIM.test(input.claim)) return "La afirmación solo describe de qué se habló en esta conversación; no afirma un dato comprobable.";
   if (HYPOTHETICAL_QUOTE.test(input.quote) && !REAL_ANCHOR.test(input.claim)) {
     return "Es un supuesto o un ejemplo ilustrativo, no un dato histórico ni una norma real.";

@@ -31,6 +31,8 @@ export function isOutOfCredit(msg: string): boolean {
 
 export const OUT_OF_CREDIT_TEXT = "Se ha agotado el saldo del servicio. Puedes seguir consultando los resultados anteriores.";
 
+export const OUT_OF_CREDIT_EN = "The service is out of credit. You can still view earlier results.";
+
 /** Provider messages can contain the request. Log only the stage and a bounded status, never the message. */
 export function logFailure(stage: string, err: unknown) {
   const status = err && typeof err === "object" && "status" in err ? err.status : undefined;

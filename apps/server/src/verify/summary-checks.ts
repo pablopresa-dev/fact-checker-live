@@ -11,9 +11,10 @@ import type { VerifyInput } from "./types.ts";
  */
 
 /** It says what the check lacks, not what the sources lack: they may well have the date. */
+export const UNDATED_BASE_EN = "The starting figure has no clear date, so the comparison is unconfirmed.";
 export const UNDATED_BASE_SUMMARY = "La comprobación no aclara de cuándo es la cifra de partida: la comparación queda sin confirmar.";
 
-export type Checked = Pick<VerifyInput, "claim" | "about" | "today"> & { quote?: string };
+export type Checked = Pick<VerifyInput, "claim" | "about" | "today" | "locale"> & { quote?: string };
 
 export interface Settled {
   label: Label;
@@ -29,9 +30,9 @@ export function settleVerdict(
   input: Checked | undefined,
   { label, summary, explanation }: Pick<ParsedVerdict, "label" | "summary" | "explanation">,
 ): Settled {
-  if (input && onlySaid(input, label, summary)) return { label: "sin_datos", summary: ONLY_SAID_SUMMARY, changed: true };
+  if (input && onlySaid(input, label, summary)) return { label: "sin_datos", summary: input.locale === "en" ? "The sources confirm someone said this, but don’t establish whether it’s true." : ONLY_SAID_SUMMARY, changed: true };
   if (input && label === "respaldado" && !aboutWords(input) && undatedBase(input, summary, explanation)) {
-    return { label: "sin_datos", summary: UNDATED_BASE_SUMMARY, changed: true, ...(!explanation && { needsExplanation: true }) };
+    return { label: "sin_datos", summary: input.locale === "en" ? UNDATED_BASE_EN : UNDATED_BASE_SUMMARY, changed: true, ...(!explanation && { needsExplanation: true }) };
   }
   return { label, summary, changed: false };
 }

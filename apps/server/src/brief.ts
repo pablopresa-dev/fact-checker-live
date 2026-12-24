@@ -2,7 +2,7 @@
  * The optional brief of a conversation: topic, participants and vocabulary. It comes from the network, lives in the
  * session's memory and reaches the models only as data. Pure functions.
  */
-import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief, type Speaker } from "@fcl/shared";
+import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief, type Speaker, type UiLocale } from "@fcl/shared";
 import { normalize, sameWord, spokenNumbers } from "./text.ts";
 
 /** One line of plain text: no control or invisible characters, no line breaks that could imitate a prompt section. */
@@ -146,7 +146,7 @@ function impliedDates(heard: string, today: string): { years: number[]; months: 
  * («Irene Montero» for «Montero») is cut back to what was heard instead: which Montero it is would be a guess.
  * `quote` decides one case only: the conversations take place in Spain, so "aquí" may be written as "España".
  */
-export function groundClaim(claim: string, quote: string, heard: string, brief: SessionBrief | undefined, today: string):
+export function groundClaim(claim: string, quote: string, heard: string, brief: SessionBrief | undefined, today: string, locale: UiLocale = "es"):
 { claim: string; invented?: "figure" | "name" } {
   const source = [heard, ...(brief ? [brief.topic, ...(brief.participants ?? []).flatMap((p) => [p.name, p.role]), ...(brief.vocabulary ?? [])] : [])]
     .filter(Boolean).join(" . ");
@@ -187,7 +187,8 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
     const parts = run[0].split(" ");
     const next = normalize(claim.slice(run.index + run[0].length)).split(" ")[0]!;
     const opens = (raw: string, i: number) => run.index === 0 && i === 0
-      && (OPENER.test(normalize(raw)) || PREPOSITION.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw) || AFTER_OPENER.test(next))));
+      && ((locale === "en" && /^(?:the|an?|in|on|at|by|from|during|since|after|before|under|over|according|about|nearly|more|less|there)$/i.test(raw))
+        || OPENER.test(normalize(raw)) || PREPOSITION.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw) || AFTER_OPENER.test(next))));
     const names = parts.filter((raw, i) => {
       const w = normalize(raw);
       return w && !/\d/.test(raw) && !ROMAN.test(raw) && !FUNCTION_WORD.test(w) && !GENERIC.has(w) && !opens(raw, i) && !(spain && w === "espana");

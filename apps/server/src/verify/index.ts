@@ -275,10 +275,10 @@ async function checkWithEngine(input: VerifyInput, signal: AbortSignal, opts: Go
     if (denied) {
       return {
         ...fallback,
-        switchedReason: "La búsqueda de Google no está disponible. De momento consultaré Wikipedia.",
+        switchedReason: input.locale === "en" ? "Google Search is unavailable. I’ll use Wikipedia for now." : "La búsqueda de Google no está disponible. De momento consultaré Wikipedia.",
       };
     }
-    return { ...fallback, note: "No he podido consultar Google. Esta respuesta se basa en Wikipedia." };
+    return { ...fallback, note: input.locale === "en" ? "I couldn’t reach Google. This answer is based on Wikipedia." : "No he podido consultar Google. Esta respuesta se basa en Wikipedia." };
   }
 }
 

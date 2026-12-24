@@ -1,5 +1,5 @@
 import { ThinkingLevel, Type, type Schema } from "@google/genai";
-import type { ClaimHold, ClaimKind, SessionBrief, Speaker } from "@fcl/shared";
+import type { ClaimHold, ClaimKind, SessionBrief, Speaker, UiLocale } from "@fcl/shared";
 import { briefData } from "./brief.ts";
 import { config } from "./config.ts";
 import { gemini, parseJsonObject } from "./gemini.ts";
@@ -28,6 +28,7 @@ export type Gate = "falsable" | "vaga" | "valoracion" | "mezcla" | "no_afirma";
 const GATES: Gate[] = ["falsable", "vaga", "valoracion", "mezcla", "no_afirma"];
 
 export interface DetectInput {
+  locale?: UiLocale;
   /** Earlier transcript, only to resolve references. Claims are NOT taken from here. */
   context: string;
   /** New text to scan for claims. */
@@ -142,10 +143,14 @@ MODO LLAMADA. Esto es una videollamada, no una sobremesa. El CONTEXTO lleva una 
 - No atribuyas a un lado lo que dijo el otro. Si un lado niega o corrige el dato del otro, es una afirmación nueva: repite = 0.
 - «YO» y «LLAMADA» no son nombres: no los escribas en claim ni en quote. Dicen qué lado habla, no quién es: si hace falta saberlo y no se sabe, sujeto es desconocido.`;
 
+const ENGLISH_NOTE = `\n\nWrite every claim in clear, concise, natural English, even if the speaker used another language. Keep quote verbatim in the original language, exactly as spoken. Preserve names, numbers, dates and meaning. Keep all schema keys and enum values unchanged. Do not infer a country from the language.`;
+
 /** The rules that apply to this call. Without a brief, a call or the filter, their notes are left out. */
 function systemPrompt(input: DetectInput, style: string, interest: boolean): string {
-  return DETECTOR_SYSTEM + (interest ? INTEREST_NOTE : "") + style
-    + (input.speaker ? callNote(input.speaker) : "") + (input.brief ? BRIEF_NOTE : "");
+  const system = input.locale === "en" ? DETECTOR_SYSTEM.replace("una sobremesa familiar en España", "una conversación") : DETECTOR_SYSTEM;
+  return system + (interest ? INTEREST_NOTE : "") + style
+    + (input.speaker ? callNote(input.speaker) : "") + (input.brief ? BRIEF_NOTE : "")
+    + (input.locale === "en" ? ENGLISH_NOTE : "");
 }
 
 function buildPrompt({ context, fresh, following, today, checkedClaims, brief }: DetectInput): string {
@@ -292,6 +297,10 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
       if (typeof c.claim !== "string" || !c.claim.trim() || !passesGate(c)) continue;
       let quote = String(c.quote ?? "").trim();
       let score = clamp01(Number(c.score));
+      if (input.locale === "en") {
+        quote = originalQuote(quote, input.fresh) || sentence;
+        if (!quote) continue;
+      }
       if (!quoteInText(quote, sentence)) {
         if (quoteInText(quote, input.fresh)) {
           // Quote from another sentence: keep it, it is still literal.
@@ -333,7 +342,11 @@ Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes 
   const found: DetectedClaim[] = (parsed?.claims ?? [])
     .filter((c) => typeof c.claim === "string" && c.claim.trim().length > 0 && passesGate(c))
     .flatMap((c) => {
-      const quote = String(c.quote ?? "").trim();
+      let quote = String(c.quote ?? "").trim();
+      if (input.locale === "en") {
+        quote = originalQuote(quote, input.fresh) || (input.fresh.length <= 320 ? input.fresh.trim() : "");
+        if (!quote) return [];
+      }
       let score = clamp01(Number(c.score));
       // The quote must really be in what was heard; if the model paraphrased it, trust the claim less.
       if (!quoteInText(quote, input.fresh)) score = Math.max(0, score - 0.25);
@@ -348,7 +361,7 @@ Devuelve hasta ${maxClaims} afirmaciones, dando prioridad a las más relevantes 
  * automatic path such a claim stays a candidate below the automatic threshold, so the button can still check it.
  */
 function demoteAutomatic(found: DetectedClaim[], input: DetectInput): DetectedClaim[] {
-  if (input.forced) return found;
+  if (input.forced || input.locale === "en") return found;
   return demoteHousekeeping(found, input.fresh, { button: config.buttonThreshold, detect: config.detectThreshold });
 }
 
@@ -368,11 +381,14 @@ const passesGate = (c: RawClaim) => c.gate === "falsable" || (c.gate === "no_afi
 /** A claim of the model's answer, with its wording settled and the reason to hold it, if any. */
 function readClaim(c: RawClaim, quote: string, score: number, input: DetectInput): DetectedClaim | undefined {
   const kind = KINDS.includes(c.kind as ClaimKind) ? (c.kind as ClaimKind) : "otro";
-  const { claim, about } = settleWording(c.claim!.trim(), c.comprueba, input.speaker);
-  const ironic = soundsIronic(claim, quote, input.fresh, c.reserva === "ironia");
+  const english = input.locale === "en";
+  const { claim, about }: Pick<DetectedClaim, "claim" | "about"> = english
+    ? { claim: c.claim!.trim(), about: c.comprueba === "dicho" || c.comprueba === "hecho" ? c.comprueba : undefined }
+    : settleWording(c.claim!.trim(), c.comprueba, input.speaker);
+  const ironic = english ? c.reserva === "ironia" : soundsIronic(claim, quote, input.fresh, c.reserva === "ironia");
   // "Not meant" without words that show it: only what the model also judged falsifiable goes on, and it is checked.
   if (c.gate !== "falsable" && !ironic) return undefined;
-  const hold = input.forced ? undefined : ironic ? "ironia" : holdReason(claim, quote, kind, c, input.speaker);
+  const hold = input.forced ? undefined : ironic ? "ironia" : holdReason(claim, quote, kind, c, input);
   const corrects = repeatIndex(c.corrige, input.checkedClaims);
   return {
     quote,
@@ -443,7 +459,14 @@ function saysSomething(claim: string): boolean {
 /** "El paro bajó…" says what it is about, whatever the model answers; "Votó en contra…" does not. */
 const HAS_SUBJECT = /^(?:el|la|los|las|lo|un|una|unos|unas|este|esta|estos|estas|cada|todos?|todas?|hay|\d\S*)(?= |$)/;
 
-function holdReason(claim: string, quote: string, kind: ClaimKind, c: RawClaim, speaker?: Speaker): ClaimHold | undefined {
+function holdReason(claim: string, quote: string, kind: ClaimKind, c: RawClaim, { speaker, locale }: DetectInput): ClaimHold | undefined {
+  // The local checks below recognise Spanish syntax. In English use the explicit model flags.
+  if (locale === "en") {
+    if (c.sujeto === "desconocido" || (speaker && /\b(?:YO|LLAMADA)\b/.test(claim))) return "identidad";
+    if (c.reserva === "referencia") return "referencia";
+    if (config.interestFilter && (c.interes === "obviedad" || c.interes === "biografia")) return c.interes;
+    return undefined;
+  }
   const nobody = anonymousSubject(claim);
   // "Alguien robó el códice" can be checked as it is; "El hablante votó a favor" cannot.
   if (nobody && !(c.sujeto === "no_hace_falta" && /^alguien\b/i.test(claim))) return "identidad";
@@ -467,6 +490,14 @@ function stripFillers(s: string): string {
     .replace(/\b(\w+)( \1\b)+/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Use the transcript’s spelling even when the model capitalized the quote or added punctuation. */
+function originalQuote(quote: string, fresh: string): string {
+  if (fresh.includes(quote)) return quote;
+  const words = quote.replace(/[.!?…]+$/, "");
+  const start = fresh.toLowerCase().indexOf(words.toLowerCase());
+  return start < 0 ? "" : fresh.slice(start, start + words.length);
 }
 
 function quoteInText(quote: string, text: string): boolean {
