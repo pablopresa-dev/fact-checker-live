@@ -4,5 +4,6 @@ dist/
 .chatgpt-auth.json
 .env.*
 !.env.example
+!apps/web/.env.vercel
 *.log
 eval/results/

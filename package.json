@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev -w apps/server\" \"npm:dev -w apps/web\"",
     "build": "npm run build -w apps/web",
+    "build:vercel": "npm run build:vercel -w apps/web",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/web",
     "test": "npm test -w apps/server && node --test apps/extension/test/*.test.js",
     "eval:detector": "npm run eval:detector -w apps/server",

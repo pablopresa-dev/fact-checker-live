@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
+    "build:vercel": "tsc -p . && vite build --mode vercel",
     "preview": "vite preview"
   },
   "dependencies": {
