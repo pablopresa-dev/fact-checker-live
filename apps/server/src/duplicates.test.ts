@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Claim } from "@fcl/shared";
 import type { DetectedClaim } from "./detector.ts";
 import { Session } from "./session.ts";
-import { couldBeSameClaim, coveringClaim, differentFacts, isSameClaim } from "./text.ts";
+import { couldBeSameClaim, coveringClaim, differentFacts, isNearRepeat, isSameClaim, oppositeQuotes } from "./text.ts";
 import type { VerifyOutcome } from "./verify/index.ts";
 
 const settle = async () => {
@@ -60,6 +60,81 @@ const changed: [string, string, string][] = [
 const changedWords: [string, string, string][] = [
   ["quantifier", "El partido votó en contra de la subida del salario mínimo en cuatro ocasiones.", "El partido se ha posicionado siempre en contra de la subida del salario mínimo."],
 ];
+
+const germany = "En Alemania se trabajan más horas que en España.";
+const spain = "En España se trabajan más horas que en Alemania.";
+
+test("una réplica contraria no hereda la tarjeta, ni con la misma cita o una pista de repetición", () => {
+  const pairs = [
+    [germany, spain],
+    [spain, "En España se trabajan menos horas que en Alemania."],
+    ["El tren de Vigo tarda menos que el tren de Lugo.", "El tren de Lugo tarda menos que el tren de Vigo."],
+    ["El AVE llega antes que el Alvia.", "El Alvia llega antes que el AVE."],
+    ["Llega antes el tren de Málaga que el de Cádiz.", "Llega antes el tren de Cádiz que el de Málaga."],
+    ["Produce más Italia que España.", "Produce más España que Italia."],
+    ["El tren A sale después que el tren B.", "El tren B sale después que el tren A."],
+    ["El precio del gas es mayor que el de la luz.", "El precio de la luz es mayor que el del gas."],
+    ["El alquiler es menor en León que en Burgos.", "El alquiler es menor en Burgos que en León."],
+    ["El café cuesta un 20 % más que el té en 2025.", "El té cuesta un 20 % más que el café en 2025."],
+    ["España defiende mejor que Italia.", "Italia defiende mejor que España."],
+    ["El Betis juega peor que el Sevilla.", "El Sevilla juega peor que el Betis."],
+    ["Ana va por delante de Eva.", "Eva va por delante de Ana."],
+    ["El Madrid va por delante del Barça.", "El Barça va por delante del Madrid."],
+    ["Francia supera a Portugal en puntos.", "Portugal supera a Francia en puntos."],
+    ["El Sevilla gana al Betis.", "El Betis gana al Sevilla."],
+    ["Ana gana a Eva.", "Eva gana a Ana."],
+    ["El tren sale antes que el autobús.", "El tren sale después que el autobús."],
+    ["El precio del gas es mayor que el del carbón.", "El precio del gas es menor que el del carbón."],
+    ["El equipo local juega mejor que el visitante.", "El equipo local juega peor que el visitante."],
+  ] as const;
+  for (const [a, b] of pairs) {
+    assert.ok(oppositeQuotes(a, b), b);
+    for (const sameQuote of [false, true]) {
+      assert.equal(isSameClaim(a, b, sameQuote), false, b);
+      assert.equal(couldBeSameClaim(a, b, sameQuote), false, b);
+    }
+    assert.equal(isNearRepeat(a, b), false, b);
+    assert.equal(coveringClaim(b, b, [{ claim: a, quote: a }]), undefined, b);
+  }
+});
+
+test("cambiar el orden de las palabras o invertir a la vez los términos y el sentido mantiene la comparación", () => {
+  const pairs = [
+    [spain, "Se trabajan más horas en España que en Alemania."],
+    [spain, "En Alemania se trabajan menos horas que en España."],
+    ["El tren de Vigo tarda menos que el de Lugo.", "El tren de Lugo tarda más que el de Vigo."],
+    ["El AVE llega antes que el Alvia.", "El Alvia llega después que el AVE."],
+    ["El gas es más caro que la luz.", "La luz es menos cara que el gas."],
+    ["El precio del café es mayor que el del té.", "El precio del té es menor que el del café."],
+    ["España juega mejor que Italia.", "Italia juega peor que España."],
+    ["Ana es mejor que Eva.", "Eva es peor que Ana."],
+    ["El Madrid va por delante del Barça.", "Va el Madrid por delante del Barça."],
+    ["Francia supera a Portugal en puntos.", "En puntos Francia supera a Portugal."],
+    ["En la final Ana gana a Eva.", "Ana gana a Eva en la final."],
+  ] as const;
+  for (const [a, b] of pairs) {
+    assert.equal(oppositeQuotes(a, b), false, b);
+    assert.ok(isSameClaim(a, b), b);
+    assert.ok(couldBeSameClaim(b, a), b);
+  }
+});
+
+test("al invertir el sentido también importan la base del porcentaje y lo que se mide", () => {
+  const a = "El gas cuesta un 20 % más que la luz.";
+  const b = "La luz cuesta un 20 % menos que el gas.";
+  assert.equal(isSameClaim(a, b), false);
+  assert.equal(coveringClaim(b, b, [{ claim: a, quote: a }]), undefined);
+  assert.equal(couldBeSameClaim(spain, "En Alemania se trabajan menos días que en España."), false);
+});
+
+test("la sesión comprueba la réplica en su propia tarjeta aunque el detector la marque como repetida", async () => {
+  for (const reply of [{}, { repeatOf: 1 }, { repeatOf: 1, claim: germany }]) {
+    const { checked, cards } = await play([germany, spain], (_, turn) => turn ? reply : {});
+    assert.equal(checked.length, 2);
+    assert.deepEqual(cards.map((c) => c.quote), [germany, spain]);
+    assert.ok(cards.every((c) => !c.repeats?.length));
+  }
+});
 
 test("a claim that changes place, time, subject, subgroup, magnitude, unit or direction is checked on its own", async () => {
   for (const [what, first, second] of [...changed, ...changedWords]) {

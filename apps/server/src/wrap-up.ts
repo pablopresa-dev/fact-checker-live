@@ -13,7 +13,7 @@ import { cleanText, nameWords } from "./brief.ts";
 import { config, type Thinking } from "./config.ts";
 import { Timeout, withDeadline } from "./deadline.ts";
 import { errorMessage, gemini, isOutOfCredit, OUT_OF_CREDIT_TEXT, parseJsonObject } from "./gemini.ts";
-import { contentTokens, isSameClaim, jaccard, normalize, oppositeQuotes, sameWord, spokenNumbers } from "./text.ts";
+import { contentTokens, isSameClaim, jaccard, normalize, oppositeQuotes, sameWord, speaksForTheOther, spokenNumbers } from "./text.ts";
 import { looksTechnical, thinkingLevel } from "./verify/google.ts";
 
 export const MIN_CLAIMS = 2;
@@ -284,10 +284,10 @@ function judge(input: GroundInput) {
     && !(s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => unplaced.has(normalize(w)));
   const deniesTruth = (s: string) => {
     const said = s.replace(/\b(?:es|era|resulta) (?:falso|mentira|incierto) que\b/gi, "no");
-    return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6 && oppositeQuotes(c.claim, said) && !turnedAround(c.claim, said));
+    return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6 && oppositeQuotes(c.claim, said) && !speaksForTheOther(c.claim, said));
   };
   const givesRefuted = (s: string) => amounts(s).some((n) => refuted.has(n));
-  const repeatsWrong = (s: string) => wrong.some((c) => isSameClaim(c.claim, s) && !turnedAround(c.claim, s));
+  const repeatsWrong = (s: string) => wrong.some((c) => isSameClaim(c.claim, s));
   const judgesAlone = (s: string) => (s.match(JUDGES) ?? []).some((w) => !mentioned.has(normalize(w)));
   return {
     clean,
@@ -313,17 +313,6 @@ function keep(value: unknown, max: number, passes: (s: string) => boolean): stri
   return out;
 }
 
-/** «Aquí más que allí» and «allí más que aquí» have the same words and say the opposite. */
-const against = (s: string) => /\b(?:mas|menos|mayor|menor|mejor)\b.* que (.+)$/.exec(normalize(s))?.[1];
-function turnedAround(a: string, b: string): boolean {
-  const x = against(a), y = against(b);
-  return !!x && !!y && [...contentTokens(x)].every((w) => !contentTokens(y).has(w));
-}
-
-/** «Aquí más horas que allí» and «allí cada hora rinde más que aquí»: the second speaks for the other side. */
-const speaksForTheOther = (position: string, extra: string) =>
-  turnedAround(position, extra) && [...contentTokens(against(extra)!)].every((w) => contentTokens(position).has(w));
-
 /** The same thing said twice, whatever the small words. With `alike` 0, also when one is a shorter version of the other. */
 function echoes(a: string, b: string, alike = 0.5): boolean {
   const x = contentTokens(a), y = contentTokens(b);
@@ -333,7 +322,7 @@ function echoes(a: string, b: string, alike = 0.5): boolean {
 
 /** Two claims that cannot be one position, even if the model did not say so. */
 const clash = (a: GroundClaim, b: GroundClaim) =>
-  jaccard(contentTokens(a.claim), contentTokens(b.claim)) >= 0.6 && (oppositeQuotes(a.claim, b.claim) || turnedAround(a.claim, b.claim));
+  jaccard(contentTokens(a.claim), contentTokens(b.claim)) >= 0.6 && oppositeQuotes(a.claim, b.claim);
 
 const HELD = "En lo que decía.";
 const UNHELD = "El dato no se sostiene.";
