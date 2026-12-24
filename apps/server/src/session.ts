@@ -1,4 +1,4 @@
-import { type Budget, dailyNotice, SearchLimit, searchBudget } from "./limits.ts";
+import { type Budget, SearchLimit, searchBudget } from "./limits.ts";
 import { randomUUID } from "node:crypto";
 import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, UiLocale, VerdictLane } from "@fcl/shared";
 import { cleanBrief, groundClaim, guessedParticipant } from "./brief.ts";
@@ -1023,9 +1023,10 @@ export class Session {
       const run = () => withDeadline(VERIFY_TIMEOUT_MS, ctl.signal, (signal) => this.deps.verify(input, signal, { onFirst }));
       const budget = this.options.budget;
       const r = await (budget ? searchBudget.run(() => {
-        if (budget.net.service.take("search")) return true;
-        this.limited(dailyNotice(this.locale));
-        return false;
+        const denied = budget.net.take("search", this.locale);
+        if (!denied) return true;
+        this.limited(denied);
+        throw new SearchLimit(denied);
       }, run) : run());
       if (stale()) return;
       if (!claim.completing) firstVerdict(laneOf(r));
@@ -1039,7 +1040,7 @@ export class Session {
         firstVerdict();
         claim.status = "error";
         if (!(err instanceof SearchLimit)) logFailure("verify", err);
-        claim.note = err instanceof SearchLimit ? this.text(err.message, dailyNotice("en")) : err instanceof Timeout
+        claim.note = err instanceof SearchLimit ? err.message : err instanceof Timeout
           ? this.text("La comprobación no respondió a tiempo. Pulsa el botón para reintentarla.", "The check timed out. Select Check to try again.")
           : this.text("No he podido comprobarlo. Vuelve a intentarlo más tarde.", "Could not check this claim. Please try again later.");
       }

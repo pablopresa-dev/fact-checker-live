@@ -26,12 +26,16 @@ export function settings(env = process.env) {
     detect: limit("DAILY_DETECT", 30000), token: limit("DAILY_TOKENS", 1500),
     sockets: limit("IP_CONNECTIONS", 12), tokens: limit("IP_TOKENS_PER_MIN", 30),
     tokensDaily: limit("IP_TOKENS_PER_DAY", 800), checks: limit("IP_CHECKS_PER_HOUR", 1500),
+    searchDaily: limit("IP_SEARCH_PER_DAY", 500), deepDaily: limit("IP_DEEP_PER_DAY", 15),
+    detectDaily: limit("IP_DETECT_PER_DAY", 5000),
     failures: limit("IP_FAILED_CODES_PER_MIN", 12), messages: limit("WS_MESSAGES_PER_SEC", 60),
     manual: limit("MAX_MANUAL_PER_SESSION", 300), deepSession: limit("MAX_DEEP_PER_SESSION", 30),
   };
 }
 
 type Daily = "search" | "deep" | "detect" | "token";
+const NETWORK_MAX = { search: "searchDaily", deep: "deepDaily", detect: "detectDaily", token: "tokensDaily" } as const;
+const noneUsed = (): Record<Daily, number> => ({ search: 0, deep: 0, detect: 0, token: 0 });
 
 export class WindowCount {
   private times: number[] = [];
@@ -56,7 +60,7 @@ export function networkKey(req: IncomingMessage, cloudRun = !!process.env.K_SERV
 
 export class Limits {
   private day = -1;
-  private totals = { search: 0, deep: 0, detect: 0, token: 0 };
+  private totals = noneUsed();
   private networks = new Map<string, Network>();
   private sweep = 0;
   constructor(readonly max = settings()) {}
@@ -65,7 +69,7 @@ export class Limits {
     const day = Math.floor(Date.now() / DAY);
     if (this.day !== day) {
       this.day = day;
-      this.totals = { search: 0, deep: 0, detect: 0, token: 0 };
+      this.totals = noneUsed();
     }
     return day;
   }
@@ -98,7 +102,7 @@ export class Network {
   open = 0;
   last = Date.now();
   private day = -1;
-  private issued = 0;
+  private used = noneUsed();
   private failures: WindowCount;
   private tokens: WindowCount;
   readonly checks: WindowCount;
@@ -113,13 +117,19 @@ export class Network {
     this.failures.add();
     return 401;
   }
-  token() {
+  /** Spends one from the network's share and the service's, or returns the notice of the one that ran out. */
+  take(kind: Daily, locale: UiLocale = "es"): string | undefined {
     const day = this.service.today();
-    if (day !== this.day) { this.day = day; this.issued = 0; }
-    if (this.tokens.full() || this.issued >= this.service.max.tokensDaily) return NETWORK_NOTICE;
-    if (!this.service.take("token")) return DAILY_NOTICE;
+    if (day !== this.day) { this.day = day; this.used = noneUsed(); }
+    if (this.used[kind] >= this.service.max[NETWORK_MAX[kind]]) return networkNotice(locale);
+    if (!this.service.take(kind)) return dailyNotice(locale);
+    this.used[kind]++;
+  }
+  token() {
+    if (this.tokens.full()) return NETWORK_NOTICE;
+    const denied = this.take("token");
+    if (denied) return denied;
     this.tokens.add();
-    this.issued++;
   }
 }
 
@@ -134,7 +144,8 @@ export class Budget {
     if (kind === "deep" && this.deep >= service.max.deepSession) return locale === "en" ? "You’ve used all the deep checks for this conversation." : "Ya has agotado las comprobaciones a fondo de esta conversación.";
     const check = manual || kind !== "detect";
     if (check && checks.full()) return networkNotice(locale);
-    if (kind !== "verify" && !service.take(kind)) return dailyNotice(locale);
+    const denied = kind === "verify" ? undefined : this.net.take(kind, locale);
+    if (denied) return denied;
     if (check) checks.add();
     if (manual) this.manual++;
     if (kind === "deep") this.deep++;
@@ -143,6 +154,7 @@ export class Budget {
 
 // A card can trigger several independent requests, including retries, fast and fallback.
 // Charge at the provider boundary, even when a lane absorbs the error.
+// The charge may throw its own SearchLimit to say which limit ran out.
 export const searchBudget = new AsyncLocalStorage<() => boolean>();
 export class SearchLimit extends Error {}
 export function chargeSearch() {

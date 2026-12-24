@@ -256,16 +256,19 @@ a las 00:00 UTC. Los periodos más cortos son móviles. Un fallo del proveedor t
 | A fondo | `DAILY_DEEP` | 100 | 100 llamadas |
 | Detección, temas y punto de encuentro | `DAILY_DETECT` | 30000 | 30 000 llamadas: hasta 4096 tokens de salida las de detección, 6000 las del punto de encuentro y 9000 las de temas |
 | Transcripción | `DAILY_TOKENS` | 1500 | 1500 solicitudes de acceso de un solo uso |
-| Conexiones por IP | `IP_CONNECTIONS` | 12 simultáneas | Rigen los topes del servicio |
+| Conexiones por IP | `IP_CONNECTIONS` | 12 simultáneas | Rigen los topes diarios por IP y los del servicio |
 | Transcripción por IP | `IP_TOKENS_PER_MIN`, `IP_TOKENS_PER_DAY` | 30/min, 800/día | 800 solicitudes |
-| Comprobaciones por IP | `IP_CHECKS_PER_HOUR` | 1500/h | 36 000 operaciones, sujetas a los topes del servicio |
+| Comprobaciones por IP | `IP_CHECKS_PER_HOUR` | 1500/h | 36 000 operaciones en teoría: antes rigen los topes diarios por IP y los del servicio |
+| Búsquedas y lecturas por IP | `IP_SEARCH_PER_DAY` | 500/día | 500 llamadas |
+| A fondo por IP | `IP_DEEP_PER_DAY` | 15/día | 15 llamadas |
+| Detección, temas y punto de encuentro por IP | `IP_DETECT_PER_DAY` | 5000/día | 5000 llamadas |
 | Códigos fallidos por IP | `IP_FAILED_CODES_PER_MIN` | 12/min | 17 280 fallos, sin llamadas de pago |
-| Mensajes por conexión | `WS_MESSAGES_PER_SEC` | 60/s, 64 KiB por mensaje | Rigen los topes del servicio |
-| Manuales por sesión | `MAX_MANUAL_PER_SESSION`, `MAX_DEEP_PER_SESSION` | 300, hasta 30 a fondo | Rigen los topes del servicio |
-| Automáticas por sesión | `MAX_VERIFY_PER_MIN`, `VERIFY_BURST`, `MAX_VERIFY_PER_SESSION` | 6/min, reserva 12, total 750 | Rigen los topes del servicio |
+| Mensajes por conexión | `WS_MESSAGES_PER_SEC` | 60/s, 64 KiB por mensaje | Rigen los topes diarios por IP y los del servicio |
+| Manuales por sesión | `MAX_MANUAL_PER_SESSION`, `MAX_DEEP_PER_SESSION` | 300, hasta 30 a fondo | Rigen los topes diarios por IP y los del servicio |
+| Automáticas por sesión | `MAX_VERIFY_PER_MIN`, `VERIFY_BURST`, `MAX_VERIFY_PER_SESSION` | 6/min, reserva 12, total 750 | Rigen los topes diarios por IP y los del servicio |
 
 Se cuentan las llamadas de la aplicación, incluidas las rápidas, reintentos, búsquedas auxiliares y Wikipedia.
-El proveedor puede hacer varias consultas internas por llamada. Profundizar tiene su propio contador diario.
+El proveedor puede hacer varias consultas internas por llamada. Profundizar tiene su propio contador diario, por IP y del servicio.
 Cada detección forzada por canal y cada tarjeta que se comprueba a petición consumen cupo manual. Hasta cinco
 comprobaciones simultáneas por sesión, una sola a fondo. Dos horas a seis automáticas por minuto más la reserva
 caben en 750. La red admite varios usuarios con dos canales y renovaciones frecuentes de la transcripción.
