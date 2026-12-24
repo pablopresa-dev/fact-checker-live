@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Claim, ClaimHold, ClientMsg, Label, Mode, ServerMsg, SessionBrief, Speaker, StageTimings, VerdictLane } from "@fcl/shared";
 import { cleanBrief, groundClaim, guessedParticipant } from "./brief.ts";
 import { config, publicConfig } from "./config.ts";
+import { Timeout, withDeadline } from "./deadline.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
 import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
@@ -25,6 +26,7 @@ import {
   textAroundQuote,
 } from "./text.ts";
 import { preferDeep, suggestQuestion, verify, verifyDeep, type VerifyOutcome } from "./verify/index.ts";
+import { WrapUp, type WrapUpDeps } from "./wrap-up.ts";
 
 interface Segment {
   seq: number;
@@ -103,6 +105,7 @@ export interface SessionDeps {
   detect: typeof detectClaims;
   verify: typeof verify;
   verifyDeep?: typeof verifyDeep;
+  wrapUp?: WrapUpDeps;
 }
 
 /** How long each stage of a checked card took. No text: it can be logged. */
@@ -181,37 +184,6 @@ function laneOf({ from }: VerifyOutcome): VerdictLane {
   return from === "fast" || from === "cache" || from === "factcheck" ? from : "usual";
 }
 
-class Timeout extends Error {
-  override name = "TimeoutError";
-}
-
-/** Runs a call with its own deadline on top of the session's abort signal; on timeout it rejects and aborts the call. */
-async function withDeadline<T>(ms: number, outer: AbortSignal, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const ctl = new AbortController();
-  let onAbort = () => {};
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    // Rejects by itself, so that a call that ignores the signal does not keep its slot.
-    onAbort = () => {
-      ctl.abort(outer.reason);
-      reject(outer.reason);
-    };
-    if (outer.aborted) return onAbort();
-    outer.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => {
-      const err = new Timeout(`sin respuesta en ${ms / 1000} s`);
-      ctl.abort(err);
-      reject(err);
-    }, ms);
-  });
-  try {
-    return await Promise.race([call(ctl.signal), deadline]);
-  } finally {
-    clearTimeout(timer);
-    outer.removeEventListener("abort", onAbort);
-  }
-}
-
 /**
  * One listening session (one WebSocket). Holds the transcript in memory only, schedules the detector,
  * deduplicates claims, rate-limits verifications and decides what interrupts the table.
@@ -256,12 +228,15 @@ export class Session {
   private backlogTimer: NodeJS.Timeout | undefined;
   private closed = false;
   private readonly abort = new AbortController();
+  private readonly wrapUp: WrapUp;
 
   constructor(
     private readonly send: (msg: ServerMsg) => void,
     private readonly deps: SessionDeps = { detect: detectClaims, verify },
     private readonly options: SessionOptions = {},
-  ) {}
+  ) {
+    this.wrapUp = new WrapUp(send, () => ({ claims: [...this.claims.values()], brief: this.brief }), deps.wrapUp);
+  }
 
   /** The session's date: the one given, or today's (read at each call, so a live session can cross midnight). */
   private today(): string {
@@ -324,7 +299,11 @@ export class Session {
         this.brief = cleanBrief(msg.brief);
         this.send({ type: "brief", brief: this.brief ?? null });
         return;
+      case "wrap_up":
+        this.wrapUp.request(msg.want);
+        return;
       case "reset":
+        this.wrapUp.reset();
         this.segments = [];
         if (this.brief) this.send({ type: "brief", brief: null });
         this.brief = undefined;
@@ -345,6 +324,7 @@ export class Session {
     for (const t of this.tracks.values()) clearTimeout(t.interimTimer);
     clearTimeout(this.backlogTimer);
     this.abort.abort();
+    this.wrapUp.close();
     for (const ctl of this.checks.values()) ctl.abort();
   }
 

@@ -1,4 +1,5 @@
 /** Shared types for the browser and the server. Everything crossing the WebSocket lives here. */
+import type { CommonGround, Topic, WrapUpWant } from "./cierre.ts";
 
 /** How the app decides what to show.
  * - radar: checks in the background; only claims the sources contradict or qualify get a big card. Default.
@@ -234,6 +235,8 @@ export type ClientMsg =
   | { type: "dismiss_claim"; claimId: string }
   /** Sets or replaces the whole brief; null removes it. Answered with "brief". */
   | { type: "set_brief"; brief: SessionBrief | null }
+  /** The close of the conversation. One at a time: each request gets exactly one "done" or "error", in the order they were sent. */
+  | { type: "wrap_up"; want: WrapUpWant[] }
   /** Forgets the transcript, the claims and the brief. */
   | { type: "reset" };
 
@@ -246,7 +249,9 @@ export type ServerMsg =
   | { type: "notice"; level: "info" | "warn" | "error"; text: string }
   | { type: "detector_state"; busy: boolean }
   /** The brief in use, already cut to BRIEF_LIMITS, or null: after set_brief, and after a reset that removed one. */
-  | { type: "brief"; brief: SessionBrief | null };
+  | { type: "brief"; brief: SessionBrief | null }
+  /** Answer to wrap_up. With "done", a part that was asked for and is missing failed, and `note` says why. */
+  | { type: "wrap_up"; status: "running" | "done" | "error"; topics?: Record<string, Topic>; ground?: CommonGround; note?: string };
 
 export const LABEL_TEXT: Record<Label, string> = {
   respaldado: "Verdadero",
@@ -254,3 +259,5 @@ export const LABEL_TEXT: Record<Label, string> = {
   contradicho: "Falso",
   sin_datos: "Sin datos",
 };
+
+export * from "./cierre.ts";

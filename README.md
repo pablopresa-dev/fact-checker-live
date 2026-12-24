@@ -317,6 +317,10 @@ transcripción vive en memoria y se pierde al cerrar. No se guarda nada en disco
 La ficha de la conversación tampoco se guarda en disco, pero sus datos van a Google con cada lectura del detector, y
 los nombres y el vocabulario, también con la transcripción.
 
+El «Punto de encuentro» y los temas solo se piden a mano. El primero envía a Google las afirmaciones comprobadas, su
+veredicto y su resumen, quién las dijo si es una llamada y está claro, y los nombres y descripciones de la ficha. Los temas
+envían solo el texto de las afirmaciones. Ninguno envía la transcripción, y el resultado no se guarda en disco.
+
 En el modo llamada también va a Google el audio de las demás personas (y, si compartes todo el sistema, el de cualquier
 otra aplicación). El navegador obliga a pedir vídeo para dar el audio: la aplicación no lo lee, guarda ni envía. Al
 compartir una pestaña, el vídeo se para en cuanto empieza; con una ventana o una pantalla se deja activo pero en negro,
