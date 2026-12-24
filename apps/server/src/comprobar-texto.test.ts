@@ -2,10 +2,11 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import type { Claim, ClientMsg, ServerMsg } from "@fcl/shared";
+import type { Claim, ClientMsg, ServerMsg, UiLocale } from "@fcl/shared";
 import { inputIssue, lengthOf, onlyLink, sentences } from "../../web/src/features/texto/texto.ts";
 import { checkText, type Connect, type Progress } from "../../web/src/features/texto/comprobacion.ts";
 import { receiveShare } from "../../web/src/features/texto/compartir.ts";
+import { networkNotice } from "./limits.ts";
 import { Session } from "./session.ts";
 
 test("frases en español, cifras, siglas, abreviaturas, comillas y enlaces", () => {
@@ -48,7 +49,7 @@ function row(id: string, patch: Partial<Claim> = {}): Claim {
   };
 }
 
-function harness(t: TestContext, text = "Un dato.", rate = 6) {
+function harness(t: TestContext, text = "Un dato.", rate = 6, locale?: UiLocale) {
   const sent: ClientMsg[] = [];
   let state: Progress;
   let receive!: Parameters<Connect>[0];
@@ -56,7 +57,7 @@ function harness(t: TestContext, text = "Un dato.", rate = 6) {
   const run = checkText(text, (s) => { state = s; }, (onMessage) => {
     receive = onMessage;
     return { send: (msg) => sent.push(msg), close: () => { closed = true; } };
-  });
+  }, locale);
   t.after(run.cancel);
   assert.equal(sent.length, 0);
   receive({ type: "ready", mode: "auto", config: {
@@ -207,6 +208,28 @@ test("la frase que sigue sin dar nada sale al terminar; las cortadas por límite
     assert.deepEqual([cut.state().phase, cut.sent.length, cut.state().empty], ["failed", 1, []]);
   }
 });
+
+for (const locale of ["es", "en"] as const) {
+  test(`el tope de la red (${locale}) para, cierra la conexión y conserva las tarjetas`, (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+    const h = harness(t, "Uno. Dos. Tres.", 6, locale);
+    h.busy(true);
+    h.claim("a", { status: "done", label: "respaldado" });
+    h.busy(false);
+    t.mock.timers.tick(300);
+    t.mock.timers.tick(10_000);
+    assert.equal(h.sent.length, 2);
+    h.busy(true);
+    h.receive({ type: "notice", level: "warn", text: networkNotice(locale) });
+    h.busy(false);
+    t.mock.timers.tick(60_000);
+    assert.equal(h.state().phase, "failed");
+    assert.equal(h.state().problem, networkNotice(locale));
+    assert.equal(h.sent.length, 2);
+    assert.equal(h.closed(), true);
+    assert.deepEqual(h.state().claims.map((c) => [c.id, c.status, c.label]), [["a", "done", "respaldado"]]);
+  });
+}
 
 test("una sola ficha por id, con reserva explícita y segunda comprobación", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });

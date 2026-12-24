@@ -191,8 +191,8 @@ export function checkText(text: string, update: (state: Progress) => void, conne
         }
         // Today's limit: nothing else is going to be checked.
         if (/límite de hoy|today's limit|daily limit/i.test(msg.text)) return fail(msg.text);
-        // It comes with the end of the connection, and here nobody waits to try again.
-        if (/límite de esta red|network has reached its limit/i.test(msg.text)) {
+        // From a check, or with the end of the connection. Here nobody waits to try again.
+        if (/límite de esta red|esta red ha alcanzado su límite|network has reached its limit/i.test(msg.text)) {
           return fail(en ? "This network has reached its limit. Try again later." : "Esta red ha alcanzado su límite. Prueba de nuevo más tarde.");
         }
         if (/muchas peticiones|too many requests/i.test(msg.text)) {

@@ -27,3 +27,27 @@ export async function startMic(
     throw err;
   }
 }
+
+export interface MicBrowser {
+  readonly userAgent: string;
+  readonly mediaDevices?: { readonly getUserMedia?: unknown };
+  /** Only on iOS: true in the app added to the home screen. */
+  readonly standalone?: boolean;
+}
+
+/** A browser opened inside another app. If in doubt, it isn't one. */
+function insideApp({ userAgent, standalone }: MicBrowser): boolean {
+  // The installed app has no "Safari/" either, but the person can allow the microphone there.
+  if (standalone === true) return false;
+  return (
+    userAgent.includes("; wv)") ||
+    (userAgent.includes("AppleWebKit") && !userAgent.includes("Safari/")) ||
+    /Twitter|FBAN|FBAV|Instagram/.test(userAgent)
+  );
+}
+
+/** The microphone can't be allowed here: only another browser will do. */
+export function micBlocked(errorName: string, browser: MicBrowser): boolean {
+  if (!browser.mediaDevices?.getUserMedia) return true;
+  return errorName === "NotAllowedError" && insideApp(browser);
+}

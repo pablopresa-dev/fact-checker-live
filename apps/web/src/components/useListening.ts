@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Speaker, UiLocale } from "@fcl/shared";
 import { CallAudioError, startCallAudio } from "../lib/call-audio";
-import { startMic, type Mic } from "../lib/mic";
+import { micBlocked, startMic, type Mic, type MicBrowser } from "../lib/mic";
 import { prepareAudio, type AudioInput } from "../lib/pcm";
 import { Transcriber, TranscriptionLimit } from "../lib/transcriber";
 import { speakerName, type Channel, type ListenStatus, type Place } from "./model";
@@ -35,7 +35,12 @@ type ChannelStatus = Exclude<ListenStatus, "paused">;
 const speakerOf = (channel: Channel): Speaker | undefined => (channel === "mesa" ? undefined : channel);
 
 /** What went wrong and what to do about it, in the person's words. */
-function explain(err: unknown, step: "call" | "mic" | Channel, locale: UiLocale = "es"): string {
+export function explain(
+  err: unknown,
+  step: "call" | "mic" | Channel,
+  locale: UiLocale = "es",
+  browser: MicBrowser = navigator,
+): string {
   const en = locale === "en";
   if (err instanceof CallAudioError) {
     // These messages already say what to do.
@@ -47,6 +52,11 @@ function explain(err: unknown, step: "call" | "mic" | Channel, locale: UiLocale 
   if (err instanceof TranscriptionLimit) return err.message;
   if (step === "mic") {
     const name = err instanceof DOMException ? err.name : "";
+    if (micBlocked(name, browser)) {
+      return en
+        ? "This browser doesn't allow the microphone. Open dehecho.vercel.app in Safari or Chrome."
+        : "Este navegador no deja usar el micrófono. Abre dehecho.vercel.app en Safari o Chrome.";
+    }
     if (name === "NotAllowedError") {
       return en
         ? "The browser doesn't have permission to use the microphone. Allow it from the icon next to the address bar and try again."
