@@ -92,10 +92,12 @@ export function Ordered({ claims, who: whoOf, details, ...rest }: EntriesProps) 
             <div className="entry-text">
               <VerdictWord claim={c} />
               <EntryText claim={c} all={rest.all} />
-              <EntryMore {...entry(c)}>{details?.(c)}</EntryMore>
             </div>
-            <div>
+            <div className="entry-sources">
               <EntrySources claim={c} />
+            </div>
+            <div className="entry-more">
+              <EntryMore {...entry(c)}>{details?.(c)}</EntryMore>
             </div>
           </li>
         );
