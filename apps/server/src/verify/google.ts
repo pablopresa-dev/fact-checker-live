@@ -1,3 +1,4 @@
+import { isPublicUrl } from "./safe-url.ts";
 import { chargeSearch } from "../limits.ts";
 import { ThinkingLevel, type GenerateContentParameters, type GenerateContentResponse, type GroundingMetadata } from "@google/genai";
 import type { Label, Source } from "@fcl/shared";
@@ -401,7 +402,7 @@ function citedLinks(meta: GroundingMetadata | undefined): SourceCandidate[] {
   const candidates: SourceCandidate[] = [];
   for (const i of cited) {
     const web = chunks[i]?.web;
-    if (!web?.uri || !/^https?:\/\//i.test(web.uri) || !URL.canParse(web.uri)) continue;
+    if (!web?.uri || !isPublicUrl(web.uri)) continue;
     candidates.push({ title: web.title ?? web.domain ?? "fuente", url: web.uri, domain: web.domain });
   }
   return candidates;
@@ -441,6 +442,7 @@ export function selectSources(candidates: SourceCandidate[], max = 4): Source[] 
   const urls = new Set<string>();
   const hosts = new Set<string>();
   for (const c of candidates) {
+    if (!isPublicUrl(c.url)) continue;
     const host = candidateHost(c);
     if (isBlockedSource(host) || isBlockedSource(c.title)) continue;
     if (titles.has(c.title) || urls.has(c.url) || (host && hosts.has(host))) continue;

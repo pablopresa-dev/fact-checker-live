@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Speaker } from "@fcl/shared";
 import { CallAudioError, startCallAudio } from "../lib/call-audio";
 import { startMic, type Mic } from "../lib/mic";
-import { Transcriber } from "../lib/transcriber";
+import { prepareAudio, type AudioInput } from "../lib/pcm";
+import { Transcriber, TranscriptionLimit } from "../lib/transcriber";
 import { SPEAKER_NAME, type Channel, type ListenStatus, type Place } from "./model";
 
 /** Sound level per channel, outside React: ten updates a second must not redraw the page. */
@@ -38,17 +39,17 @@ function explain(err: unknown, step: "call" | "mic" | Channel): string {
     // These messages already say what to do.
     return err.code === "unsupported" ? `${err.message} También puedes usar «En persona».` : err.message;
   }
-  const detail = err instanceof Error ? err.message : String(err);
+  if (err instanceof TranscriptionLimit) return err.message;
   if (step === "mic") {
     const name = err instanceof DOMException ? err.name : "";
     if (name === "NotAllowedError") return "El navegador no tiene permiso para usar el micrófono. Actívalo en el icono junto a la dirección y vuelve a intentarlo.";
     if (name === "NotFoundError") return "No encuentro ningún micrófono. Conecta uno y vuelve a intentarlo.";
     if (name === "NotReadableError") return "Otra aplicación está usando el micrófono. Ciérrala o elige otro micrófono y vuelve a intentarlo.";
-    return `No se pudo abrir el micrófono: ${detail}`;
+    return "No se pudo abrir el micrófono. Vuelve a intentarlo.";
   }
-  if (step === "call") return `No se pudo escuchar la llamada: ${detail} Vuelve a compartirla.`;
+  if (step === "call") return "No se pudo escuchar la llamada. Vuelve a compartirla.";
   const what = step === "mesa" ? "la transcripción" : step === "yo" ? "la transcripción de tu voz" : "la transcripción de la llamada";
-  return `No se pudo empezar ${what}: ${detail} Comprueba la conexión y vuelve a intentarlo.`;
+  return `No se pudo empezar ${what}. Comprueba la conexión y vuelve a intentarlo.`;
 }
 
 class StepError extends Error {}
@@ -72,7 +73,9 @@ export function useListening(options: Options) {
   opt.current = options;
   const transcribers = useRef(new Map<Channel, Transcriber>());
   const mic = useRef<Mic>(undefined);
-  const share = useRef<{ stop(): void }>(undefined);
+  const share = useRef<AudioInput>(undefined);
+  const [micLive, setMicLive] = useState(false);
+  const [shareLive, setShareLive] = useState(false);
   const wakeLock = useRef<WakeLockSentinel>(undefined);
   /** Changes on every start, pause or end, so that whatever was still opening gives up. */
   const attempt = useRef(0);
@@ -101,6 +104,8 @@ export function useListening(options: Options) {
     [levels],
   );
 
+  /** Stop capturing as soon as a quota prevents further transcription. */
+  const quotaStop = useRef<() => void>(() => {});
   const openChannel = useCallback(async (channel: Channel) => {
     const from = session.current;
     const speaker = speakerOf(channel);
@@ -123,7 +128,9 @@ export function useListening(options: Options) {
           if (languageCode) setHeardLanguage(languageCode);
         },
         onStatus: (s) => {
-          if (current() && s !== "stopped") setChannels((c) => ({ ...c, [channel]: s }));
+          if (!current()) return;
+          if (s === "stopped") return quotaStop.current();
+          setChannels((c) => ({ ...c, [channel]: s }));
         },
         onError: (m) => from === session.current && opt.current.onError(prefix + m),
       },
@@ -140,7 +147,7 @@ export function useListening(options: Options) {
 
   const openShare = useCallback(async () => {
     let ended = false;
-    let handle: { stop(): void } | undefined;
+    let handle: AudioInput | undefined;
     try {
       handle = await startCallAudio(
         (b64, rms) => {
@@ -156,6 +163,7 @@ export function useListening(options: Options) {
           closeChannel("llamada");
           setShareLost(true);
         },
+        setShareLive,
       );
     } catch (err) {
       throw new StepError(explain(err, "call"));
@@ -170,6 +178,7 @@ export function useListening(options: Options) {
     for (const channel of [...transcribers.current.keys()]) closeChannel(channel);
     mic.current?.stop();
     mic.current = undefined;
+    setMicLive(false);
     void wakeLock.current?.release();
     wakeLock.current = undefined;
     setActive(false);
@@ -183,6 +192,31 @@ export function useListening(options: Options) {
     setShareLost(false);
   }, []);
 
+  quotaStop.current = () => { halt(); unshare(); };
+
+  const keepAwake = useCallback(async () => {
+    const mine = attempt.current;
+    if (!mic.current || document.hidden || (wakeLock.current && !wakeLock.current.released)) return;
+    const lock = await navigator.wakeLock?.request("screen").catch(() => undefined);
+    if (mine !== attempt.current || document.hidden || (wakeLock.current && !wakeLock.current.released)) void lock?.release();
+    else wakeLock.current = lock;
+  }, []);
+
+  useEffect(() => {
+    const recover = () => {
+      if (document.hidden || !mic.current) return;
+      mic.current.recover();
+      share.current?.recover();
+      void keepAwake();
+    };
+    document.addEventListener("visibilitychange", recover);
+    window.addEventListener("pageshow", recover);
+    return () => {
+      document.removeEventListener("visibilitychange", recover);
+      window.removeEventListener("pageshow", recover);
+    };
+  }, [keepAwake]);
+
   /**
    * Start or resume. In a call it must run straight from a click in the page, before anything else
    * is awaited: the browser only lets a page ask what to share right after one.
@@ -195,10 +229,13 @@ export function useListening(options: Options) {
       setFailure(undefined);
       setActive(true);
       setOpening(true);
+      let ctx: AudioContext | undefined;
       try {
+        ctx = prepareAudio();
+        share.current?.recover();
         if (place === "llamada" && !share.current) {
           const handle = await openShare();
-          if (stale()) return handle.stop(), false;
+          if (stale()) return handle.stop(), void ctx.close(), false;
           share.current = handle;
           setShareLost(false);
         }
@@ -210,7 +247,7 @@ export function useListening(options: Options) {
             if (!t) return;
             t.sendAudio(b64);
             levels.push(micChannel, rms);
-          });
+          }, ctx, running => { if (!stale()) setMicLive(running); });
         } catch (err) {
           throw new StepError(explain(err, "mic"));
         }
@@ -219,19 +256,18 @@ export function useListening(options: Options) {
         await Promise.all([openChannel(micChannel), ...(share.current && place === "llamada" ? [openChannel("llamada")] : [])]);
         if (stale()) return false;
         setOpening(false);
-        const lock = await navigator.wakeLock?.request("screen").catch(() => undefined);
-        if (stale()) void lock?.release();
-        else wakeLock.current = lock;
+        void keepAwake();
         return true;
       } catch (err) {
+        if (ctx && !mic.current && ctx.state !== "closed") void ctx.close();
         if (stale()) return false;
         halt();
         if (!hadShare) unshare();
-        setFailure(err instanceof Error ? err.message : String(err));
+        setFailure(err instanceof StepError ? err.message : "No se pudo iniciar la escucha. Vuelve a intentarlo.");
         return false;
       }
     },
-    [halt, levels, openChannel, openShare, unshare],
+    [halt, keepAwake, levels, openChannel, openShare, unshare],
   );
 
   /** The share ended halfway: ask again. The user's own voice is never interrupted. */
@@ -251,7 +287,7 @@ export function useListening(options: Options) {
         unshare();
         setShareLost(true);
       }
-      setFailure(err instanceof Error ? err.message : String(err));
+      setFailure(err instanceof StepError ? err.message : "No se pudo iniciar la escucha. Vuelve a intentarlo.");
     }
   }, [closeChannel, openChannel, openShare, unshare]);
 
@@ -273,7 +309,7 @@ export function useListening(options: Options) {
     ? "paused"
     : opening || statuses.includes("connecting")
       ? "connecting"
-      : statuses.includes("reconnecting")
+      : !micLive || (share.current && !shareLive) || statuses.includes("reconnecting")
         ? "reconnecting"
         : "live";
 

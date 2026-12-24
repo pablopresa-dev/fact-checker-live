@@ -58,7 +58,7 @@ export function recibir(e: EstadoCierre, msg: Reply, claims: Claim[]): EstadoCie
   return { ...estado, error: msg.note ?? SIN_RESPUESTA };
 }
 
-/** The connection is gone, and the server's memory of the conversation with it. What was found stays. */
+/** The connection is gone: what was asked through it will not be answered. What was found stays. */
 export function cortar(e: EstadoCierre): EstadoCierre {
   if (!e.pedidos.length) return e;
   return { ...e, pedidos: [], ...(buscando(e, "ground") && { error: CORTADO }) };

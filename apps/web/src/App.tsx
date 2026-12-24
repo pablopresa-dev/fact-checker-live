@@ -84,9 +84,13 @@ export function App() {
   );
   const asked = useRef("");
   useEffect(() => {
-    if (screen !== "summary" || !keeps || !untold || fc.server !== "open" || asked.current === untold) return;
-    asked.current = untold;
-    wrapUp("topics");
+    // After a cut nobody answers what was asked before it.
+    if (fc.server !== "open") asked.current = "";
+    else if (screen !== "summary" || !keeps || !untold || asked.current === untold) return;
+    else {
+      asked.current = untold;
+      wrapUp("topics");
+    }
   }, [screen, keeps, untold, fc.server, wrapUp]);
 
   /** «En números» goes over the screen it was opened from, which stays as it was. */
@@ -140,7 +144,7 @@ export function App() {
       {fc.server === "lost" ? (
         <Banner level="error" role="alert">
           <strong>Sin conexión.</strong> {navigator.onLine ? "El servidor no responde." : "Tu dispositivo no tiene internet."} Vuelvo a
-          intentarlo solo{idle ? "." : "; lo que se diga ahora no se comprobará."}
+          intentarlo solo{idle ? "." : " y comprobaré las frases pendientes."}
         </Banner>
       ) : null}
     </>

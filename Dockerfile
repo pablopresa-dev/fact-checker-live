@@ -27,4 +27,4 @@ COPY --from=build /app/apps/server ./apps/server
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 USER node
 EXPOSE 8080
-CMD ["npm", "run", "start", "-w", "apps/server"]
+CMD ["node", "--import", "tsx", "apps/server/src/index.ts"]

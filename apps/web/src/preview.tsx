@@ -479,7 +479,7 @@ function SessionScreen({ fc, listening }: { fc: FactCheck; listening: Listening 
       alerts={
         fc.server === "lost" ? (
           <Banner level="error" role="alert">
-            <strong>Sin conexión.</strong> El servidor no responde. Vuelvo a intentarlo solo; lo que se diga ahora no se comprobará.
+            <strong>Sin conexión.</strong> El servidor no responde. Vuelvo a intentarlo solo y comprobaré las frases pendientes.
           </Banner>
         ) : null
       }

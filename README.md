@@ -282,8 +282,25 @@ docker run --rm -p 127.0.0.1:8080:8080 --env-file apps/server/.env fact-checker-
 
 Para Cloud Run, publica la imagen en Artifact Registry y despliega un único servicio en el puerto 8080 con HTTPS
 y acceso público a la pantalla de entrada. Inyecta `GEMINI_API_KEY` y `ACCESS_CODE` desde Secret Manager al ejecutar
-el contenedor. Configura un tiempo de espera suficiente para las sesiones WebSocket. Comprueba que `/api/health`
-devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
+el contenedor. Usa `--timeout=3600 --max-instances=1 --concurrency=80` y una sola revisión con tráfico.
+Cada [WebSocket de Cloud Run](https://docs.cloud.google.com/run/docs/triggering/websockets) ocupa una petición.
+El máximo de una hora evita cortes frecuentes. Las 80 plazas admiten varias conversaciones y solicitudes HTTP
+simultáneas. Antes de ampliar la beta mide la memoria con esa carga. Cada instancia tendría sus propios contadores
+y sesiones. Un reinicio, una revisión nueva o dos instancias solapadas pueden reiniciar o multiplicar el cupo.
+Si necesitas un techo estricto entre reinicios o escalar, usa contadores compartidos y atómicos antes de hacerlo.
+
+La web renueva la conexión a los 55 minutos. Ante un corte breve, vuelve a presentar la invitación y una clave
+aleatoria de reanudación, solo en memoria. Conserva hasta 32 frases finales pendientes de confirmación, en orden.
+La misma instancia mantiene la sesión hasta 60 segundos tras el corte (máximo 32 sesiones en espera), devuelve
+los cambios de tarjetas y descarta las frases ya recibidas. Si la sesión caduca o cambia la instancia, las tarjetas
+siguen a la vista pero se pierde el contexto para reintentarlas. Al cerrar normalmente o reiniciar la conversación
+se descarta su contenido. Un 429 de Google solo afecta a esa comprobación. Si falta permiso se vuelve a probar
+a los cinco minutos.
+
+Al integrar la nueva interfaz, cambia el aviso de desconexión que da por perdidas todas las frases. Texto
+recomendado para el corte breve, «Sin conexión. Volveré a intentarlo y comprobaré las frases pendientes».
+
+Comprueba que `/api/health` devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
 `/ws`. El frontend compilado se sirve desde `apps/web/dist` salvo que definas `STATIC_DIR`.
 
 ## Comprobaciones
@@ -347,7 +364,7 @@ licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 ## Privacidad
 
 El audio va directo del navegador a Google con un token de un solo uso. La API key se queda en el servidor. La
-transcripción vive en memoria y se pierde al cerrar. No se guarda nada en disco.
+transcripción vive en memoria y se pierde al cerrar normalmente o al caducar el plazo de reconexión. No se guarda nada en disco.
 
 La ficha de la conversación tampoco se guarda en disco, pero sus datos van a Google con cada lectura del detector, y
 los nombres y el vocabulario, también con la transcripción.

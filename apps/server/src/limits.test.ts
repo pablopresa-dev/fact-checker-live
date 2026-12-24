@@ -178,3 +178,50 @@ test("the detector has an output ceiling and both search lanes and retries share
   await assert.rejects(check(), /límite/);
   assert.equal(calls.length, 2);
 });
+
+test("manual checks share the five slots, and only one deep check runs and consumes its allowance", async t => {
+  withConfig(t, { verifyDeep: true });
+  const budget = new Budget(new Limits({ ...production, deepSession: 1 }).network("office"));
+  const ids = new Set<string>();
+  const notes: string[] = [];
+  const finish: (() => void)[] = [];
+  let deepCalls = 0;
+  let endDeep!: () => void;
+  const session = new Session(m => {
+    if (m.type === "claim") ids.add(m.claim.id);
+    if (m.type === "notice") notes.push(m.text);
+  }, {
+    detect: async ({ fresh }) => [{ claim: fresh, quote: fresh, score: .99, kind: "cifra" }],
+    verify: async () => {
+      await new Promise<void>(done => finish.push(done));
+      return { label: "sin_datos", verifier: "google", summary: "Sin datos", sources: [] };
+    },
+    verifyDeep: async () => {
+      deepCalls++;
+      await new Promise<void>(done => { endDeep = done; });
+      return { label: "sin_datos", verifier: "google", summary: "Sin datos", sources: [], pagesRead: 0 };
+    },
+  }, { budget });
+  t.after(() => session.close());
+  session.handle({ type: "hello", mode: "manual" });
+  for (let seq = 1; seq <= 6; seq++) {
+    session.handle({ type: "text_input", text: `Hubo ${40 + seq} visitantes.`, seq });
+    await tick();
+  }
+  for (const claimId of ids) session.handle({ type: "check_claim", claimId });
+  assert.equal(finish.length, 5);
+  finish[0]!();
+  await tick();
+  assert.equal(finish.length, 6);
+  for (const done of finish) done();
+  await tick();
+  const deepen = (i: number) => session.handle({ type: "check_deep", claimId: [...ids][i]! });
+  deepen(0);
+  deepen(1);
+  assert.equal(deepCalls, 1);
+  endDeep();
+  await tick();
+  deepen(1);
+  assert.equal(deepCalls, 1);
+  assert.match(notes.join(), /en marcha.*agotado/);
+});

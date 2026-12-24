@@ -6,7 +6,7 @@ import { config, publicConfig } from "./config.ts";
 import { Timeout, withDeadline } from "./deadline.ts";
 import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput } from "./detector.ts";
 import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
-import { errorMessage, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
+import { errorMessage, logFailure, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
   changesOneFact,
   completedInterimText,
@@ -212,6 +212,7 @@ export class Session {
   }
   private detectTurn = 0;
   private detectorCooldownUntil = 0;
+  private cooldownTimer?: NodeJS.Timeout;
   private outOfCreditNoticed = false;
   private claims = new Map<string, Claim>();
   private readonly verificationContext = new WeakMap<Claim, string>();
@@ -265,7 +266,11 @@ export class Session {
       this.limited(denied);
       throw new SearchLimit(denied);
     }
-    const found = await this.deps.detect({ ...input, today, ...(brief && { brief }) }, signal);
+    const found = await this.deps.detect({
+      ...input, today, ...(brief && { brief }),
+      // Several large but individually valid messages may arrive while the detector is busy.
+      context: input.context.slice(-12000), fresh: input.fresh.slice(-24000),
+    }, signal);
     const heard = [input.context, input.fresh, input.following].filter(Boolean).join(" ");
     return found.map((d) => {
       const claim = stripInjectedDate(d.claim, `${heard} ${d.quote}`, today);
@@ -339,8 +344,15 @@ export class Session {
     }
   }
 
+  /** Replace cards by id after a short outage, including any checks that ended during it. */
+  refresh(changed: (id: string) => boolean): void {
+    this.send({ type: "detector_state", busy: this.detecting });
+    for (const claim of this.claims.values()) if (changed(claim.id)) this.emit(claim);
+  }
+
   close(): void {
     this.closed = true;
+    clearTimeout(this.cooldownTimer);
     for (const t of this.tracks.values()) clearTimeout(t.interimTimer);
     clearTimeout(this.backlogTimer);
     this.abort.abort();
@@ -580,7 +592,7 @@ export class Session {
     const wait = this.detectorCooldownUntil - Date.now();
     if (wait > 0) {
       this.detecting = true;
-      setTimeout(() => {
+      this.cooldownTimer = setTimeout(() => {
         this.detecting = false;
         void this.runDetect();
       }, wait);
@@ -655,6 +667,7 @@ export class Session {
       // A final that arrived meanwhile took this interim text as scanned; it was not, so read the final whole.
       for (const s of this.segments) if (s.speaker === speaker && (finalsBefore === undefined || s.seq > finalsBefore)) s.scanned = 0;
       const msg = errorMessage(err);
+      if (!(err instanceof SearchLimit)) logFailure("detect", err);
       if (err instanceof SearchLimit) {
         track.lastScannedSeq = scannedUpTo;
       } else if (err instanceof Timeout) {
@@ -672,10 +685,10 @@ export class Session {
         this.outOfCreditNoticed = true;
       } else if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
         this.detectorCooldownUntil = Date.now() + 15_000;
-        this.send({ type: "notice", level: "warn", text: "Límite de peticiones del detector alcanzado; pauso 15 s." });
+        this.send({ type: "notice", level: "warn", text: "Hay muchas peticiones. Volveré a intentarlo en 15 segundos." });
       } else {
         track.lastScannedSeq = scannedUpTo; // don't retry the same text forever
-        this.send({ type: "notice", level: "error", text: `Detector: ${msg.slice(0, 200)}` });
+        this.send({ type: "notice", level: "error", text: "No he podido revisar esta parte de la conversación. Sigo con la siguiente." });
       }
     } finally {
       this.detecting = false;
@@ -936,7 +949,7 @@ export class Session {
     }
   }
 
-  /** `release` frees the slot. The fast lane ending behind the usual check must not keep other claims waiting. */
+  /** Live sessions count a slot until both lanes finish. */
   private async runVerify(claim: Claim, release: () => void): Promise<void> {
     const ctl = this.beginCheck(claim);
     const { timings } = claim;
@@ -968,7 +981,7 @@ export class Session {
       firstVerdict(laneOf(r));
       claim.surface = this.surfaceWhenDone(claim);
       this.emit(claim);
-      if (r.from !== "fast") release();
+      if (r.from !== "fast" && !this.options.budget) release();
     };
     let switched = false;
     let agreed: boolean | undefined;
@@ -992,9 +1005,10 @@ export class Session {
       else {
         firstVerdict();
         claim.status = "error";
-        claim.note = err instanceof Timeout
+        if (!(err instanceof SearchLimit)) logFailure("verify", err);
+        claim.note = err instanceof SearchLimit ? err.message : err instanceof Timeout
           ? "La comprobación no respondió a tiempo. Pulsa el botón para reintentarla."
-          : errorMessage(err).slice(0, 200);
+          : "No he podido comprobarlo. Vuelve a intentarlo más tarde.";
       }
     } finally {
       if (this.checks.get(claim) === ctl) this.checks.delete(claim);
@@ -1073,6 +1087,7 @@ export class Session {
     } catch (err) {
       if (stale()) return;
       const msg = errorMessage(err);
+      logFailure("deep", err);
       const why = isOutOfCredit(msg) ? OUT_OF_CREDIT_TEXT
         : err instanceof Timeout || /no terminó a tiempo/.test(msg) ? "Profundizar ha tardado demasiado."
         : "No se pudo profundizar.";
@@ -1207,7 +1222,10 @@ export class Session {
     } catch (err) {
       if (this.closed) return;
       if (err instanceof SearchLimit) this.send({ type: "focus", claimIds: [], message: err.message });
-      else this.send({ type: "notice", level: "error", text: "No he podido revisar el último minuto." });
+      else {
+        logFailure("recent", err);
+        this.send({ type: "notice", level: "error", text: "No he podido revisar el último minuto." });
+      }
     }
   }
 

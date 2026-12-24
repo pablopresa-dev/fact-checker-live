@@ -21,13 +21,15 @@ function brief(v: unknown) {
       && vocabulary.every(t => text(t, max.term))));
 }
 
-type WireMessage = (ClientMsg & { code?: string }) | { type: "wrap_up"; want: ("topics" | "ground")[] };
+type WireMessage = ClientMsg & { code?: string; resume?: string; since?: number };
 export function validMessage(v: unknown): v is WireMessage {
   if (!object(v)) return false;
   switch (v.type) {
     case "hello":
     case "set_mode":
       return (v.mode === "manual" || v.mode === "auto" || v.mode === "radar")
+        && (v.since === undefined || (v.type === "hello" && number(v.since, Number.MAX_SAFE_INTEGER)))
+        && (v.resume === undefined || (v.type === "hello" && typeof v.resume === "string" && /^(?:[a-f0-9]{64})?$/.test(v.resume)))
         && (v.code === undefined || (v.type === "hello" && text(v.code, 512)));
     case "transcript":
     case "text_input":

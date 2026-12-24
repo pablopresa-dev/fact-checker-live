@@ -123,7 +123,7 @@ export class Network {
 export class Budget {
   private manual = 0;
   private deep = 0;
-  constructor(readonly net: Network) {}
+  constructor(public net: Network) {}
 
   reserve(kind: "detect" | "verify" | "deep", manual: boolean): string | undefined {
     const { service, checks } = this.net;
