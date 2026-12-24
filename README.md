@@ -301,6 +301,34 @@ a los cinco minutos.
 Comprueba que `/api/health` devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
 `/ws`. El frontend compilado se sirve desde `apps/web/dist` salvo que definas `STATIC_DIR`.
 
+### Web en Vercel, servidor en Cloud Run
+
+La web pública es `https://dehecho.vercel.app`. Vercel solo sirve los archivos: no admite WebSocket, así que el navegador
+pide el token y abre `/ws` directamente en Cloud Run, que es otro origen. Las invitaciones son
+`https://dehecho.vercel.app/#code=CODIGO`. La web que sirve Cloud Run sigue funcionando igual.
+
+1. **Primero, Cloud Run.** Despliega este código con `ALLOWED_ORIGINS=https://dehecho.vercel.app`: orígenes exactos, separados
+   por comas, sin barra final. Si uno está mal escrito, el servidor no arranca. Vacío, solo vale el origen del servicio.
+2. **Después, Vercel.** Importa el repositorio con la raíz como «Root Directory». `vercel.json` ya fija la instalación
+   (`npm ci`), la compilación (`npm run build:vercel`), la carpeta (`apps/web/dist`), las cabeceras y la reescritura a
+   `index.html`. No hace falta ninguna variable.
+3. **Comprueba** en `https://dehecho.vercel.app` que se puede escuchar y que no hay errores de CORS ni de CSP en la consola.
+
+El origen del servidor está en `apps/web/.env.vercel` (`VITE_API_ORIGIN`) y en `connect-src` de `vercel.json`. Si cambia,
+cambia los dos: una prueba avisa si no coinciden, o si las cabeceras se separan de las de `http-policy.ts`. Una variable
+`VITE_API_ORIGIN` definida en Vercel ganaría a la del archivo: no la definas. Con `npm run build`, sin variable, la web usa su mismo origen.
+
+Las vistas previas de Vercel tienen otra dirección y el servidor las rechaza (403 y cierre 4403) salvo que las añadas a
+`ALLOWED_ORIGINS`. Los códigos y resultados guardados, y la aplicación instalada, son de cada dirección: no pasan de la
+de Cloud Run a la nueva.
+
+Para probarlo en local, en dos terminales y con la web en otro puerto (sintaxis de bash):
+
+```bash
+npm run build && NODE_ENV=production ALLOW_OPEN_ACCESS=true ALLOWED_ORIGINS=http://localhost:4173 npm start -w apps/server
+VITE_API_ORIGIN=http://127.0.0.1:8787 npm run build && npm run preview -w apps/web -- --host localhost --port 4173
+```
+
 ## Comprobaciones
 
 ```bash
@@ -373,7 +401,8 @@ Nunca el audio, la transcripción, las citas, las explicaciones, las fuentes ni 
 descargan y se borran en «En números».
 
 «Comprobar un texto» envía al servidor y a Google el texto que pegas o compartes desde Android, por una conexión aparte que
-se cierra al salir. «Compartir» hace la imagen en el dispositivo y no la envía a ningún sitio.
+se cierra al salir. «Compartir» hace la imagen en el dispositivo y no la envía a ningún sitio. La imagen y su texto llevan la
+frase, el veredicto y las fuentes, no el dato que sale de los resultados de la búsqueda.
 
 El sonido está apagado hasta que se enciende en Ajustes; cuando está activo, suena también con el micrófono abierto.
 
