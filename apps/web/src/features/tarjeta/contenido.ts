@@ -7,7 +7,7 @@ import { APP_NAME } from "../../name";
  * Si lo que se comparte, imagen o texto, lleva el dato, que sale del texto de los resultados de la búsqueda. Las condiciones de Google limitan a
  * quién se enseña ese texto: con `false`, solo salen la frase, el veredicto y la fuente.
  */
-export const DATO_EN_LA_IMAGEN = true;
+export const DATO_EN_LA_IMAGEN = false;
 
 export const PIE = "Comprobado automáticamente. Mira las fuentes.";
 export const AVISO_NOMBRE = "Nombra a alguien: comprueba que quieres compartirlo.";
@@ -96,8 +96,8 @@ const PARTICULAS = new Set(["del", "las", "los", "san", "santa", "don", "dona", 
  * Si lo que se va a compartir nombra a alguien del contexto previo, entero o por una parte («Sánchez»). Solo busca los
  * nombres que recibe: no adivina otros.
  */
-export function nombraAAlguien(c: Claim, names: readonly string[]): boolean {
-  const texto = palabras([c.claim, c.summary ?? "", ...fuentesDe(c).map((f) => f.nombre)].join(" \n "));
+export function nombraAAlguien(c: Claim, names: readonly string[], conDato: boolean = DATO_EN_LA_IMAGEN): boolean {
+  const texto = palabras([c.claim, conDato ? c.summary ?? "" : "", ...fuentesDe(c).map((f) => f.nombre)].join(" \n "));
   const sueltas = new Set(texto);
   const seguido = ` ${texto.join(" ")} `;
   return names.some((name) => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Claim } from "@fcl/shared";
 import { closed, factOf } from "../../web/src/components/model.ts";
 import { FORMATOS, componer, enLineas, type Composicion, type Formato, type Medir } from "../../web/src/features/tarjeta/composicion.ts";
-import { PIE, contenidoDe, enPalabras, nombraAAlguien, porQueNo, textoConEnlaces, type Contenido } from "../../web/src/features/tarjeta/contenido.ts";
+import { DATO_EN_LA_IMAGEN, PIE, contenidoDe, enPalabras, nombraAAlguien, porQueNo, textoConEnlaces, type Contenido } from "../../web/src/features/tarjeta/contenido.ts";
 
 const claim = (extra: Partial<Claim> = {}): Claim => ({
   id: "a", claim: "Solo usamos el 10 % del cerebro.", quote: "LITERAL OÍDO", score: 1, kind: "hecho", status: "done", label: "contradicho",
@@ -47,14 +47,16 @@ test("el dato se cierra igual en pantalla, en la tarjeta y en el texto compartid
     const c = claim({ summary });
     const expected = `La muralla no se distingue${final || "."}`;
     assert.equal(factOf(c), expected);
-    assert.equal(contenidoDe(c)!.dato, expected);
-    assert.equal(textoConEnlaces(c)!.split("\n")[2], expected);
+    assert.equal(contenidoDe(c, true)!.dato, expected);
+    assert.equal(textoConEnlaces(c, true)!.split("\n")[2], expected);
     assert.equal(c.summary, summary);
   }
 });
 
-test("sin el dato quedan la frase, el veredicto y la fuente", () => {
-  const c = contenidoDe(claim(), false)!;
+test("lo que se comparte no lleva el dato: quedan la frase, el veredicto y la fuente", () => {
+  assert.equal(DATO_EN_LA_IMAGEN, false);
+  assert.equal(textoConEnlaces(claim()), `Solo usamos el 10 % del cerebro.\nDe hecho: falso.\n\nFuente:\nScientific American: https://example.com/a\n\n${PIE}`);
+  const c = contenidoDe(claim())!;
   assert.deepEqual(Object.keys(c), ["frase", "label", "fuente"]);
   for (const f of FORMATO) {
     const hecha = componer(c, f, medir)!;
@@ -69,7 +71,7 @@ test("ni quién lo dijo, ni la frase literal, ni nada interno", () => {
     speaker: "yo", attribution: "dudosa", explanation: "EXPLICACIÓN", note: "NOTA", consensus: "CONSENSO", searchSuggestions: "<b>SUGERENCIA</b>",
     sources: [{ title: "Página", url: "https://example.com/a", quote: "PASAJE" }], repeats: [{ quote: "REPETIDO", segSeq: 2, at: 1, speaker: "llamada" }],
   });
-  for (const texto of [enPalabras(contenidoDe(c, true)!), textoConEnlaces(c)!]) {
+  for (const texto of [enPalabras(contenidoDe(c, true)!), textoConEnlaces(c, true)!]) {
     assert.doesNotMatch(texto, /LITERAL|EXPLICACIÓN|NOTA|CONSENSO|SUGERENCIA|PASAJE|REPETIDO|\bTú\b|llamada/);
   }
 });
@@ -116,7 +118,9 @@ test("avisa con los nombres del contexto previo, y solo con esos", () => {
   const nombra = (frase: string, names: string[], extra: Partial<Claim> = {}) => nombraAAlguien(claim({ claim: frase, ...extra }), names);
   assert.ok(nombra("Pedro Sánchez subió los impuestos.", ["Pedro Sánchez"]));
   assert.ok(nombra("Sanchez subió los impuestos.", ["Pedro Sánchez"]), "por una parte y sin tilde");
-  assert.ok(nombra("Subió los impuestos.", ["Lagarde"], { summary: "Fue Christine Lagarde." }), "también en el dato");
+  const enElDato = claim({ claim: "Subió los impuestos.", summary: "Fue Christine Lagarde." });
+  assert.ok(nombraAAlguien(enElDato, ["Lagarde"], true), "también en el dato");
+  assert.ok(!nombraAAlguien(enElDato, ["Lagarde"]), "salvo que el dato no se comparta");
   assert.ok(nombra("Subió.", ["Lagarde"], { sources: [{ title: "Web de Lagarde", url: "https://example.com" }] }), "y en las fuentes");
   assert.ok(nombra("Lo dijo Li en 2020.", ["Li"]));
   assert.ok(!nombra("Lo liaron en 2020.", ["Li"]), "palabras enteras");
