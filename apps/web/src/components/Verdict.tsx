@@ -6,9 +6,8 @@ import type { Pronostico as Pronosticos } from "../features/pronostico/usePronos
 import { BotonCompartir } from "../features/tarjeta/Compartir";
 import { porQueNo } from "../features/tarjeta/contenido";
 import { labelText, localeTag, quote, useLocale } from "../lib/i18n";
-import { Copy } from "./Copy";
 import { Joining, Logo } from "./Logo";
-import { closed, deepText, factOf, gapText, labelOf, pendingText, rectifiedText, unconfirmedText, whoSaid } from "./model";
+import { closed, deepText, factOf, gapText, labelOf, pendingText, perplexityUrl, rectifiedText, unconfirmedText, whoSaid } from "./model";
 import { SearchSuggestions, SourcesList, kindsOf } from "./Sources";
 
 const timeByLocale: Record<UiLocale, Intl.DateTimeFormat> = {
@@ -80,14 +79,24 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** A question to ask at the table. */
-export function Question({ text }: { text: string }) {
-  const en = useLocale() === "en";
+export function Question({ claim, text }: { claim: string; text: string }) {
+  const locale = useLocale();
+  const en = locale === "en";
+  const label = en ? "Ask Perplexity" : "Preguntar en Perplexity";
   return (
     <Block title={en ? "To clarify" : "Para aclararlo"}>
       <p>{text}</p>
-      <Copy text={text} done={en ? "Copied" : "Copiada"} label={en ? `Copy question: ${text}` : `Copiar la pregunta: ${text}`}>
-        {en ? "Copy" : "Copiar"}
-      </Copy>
+      <div className="row">
+        <a
+          className="btn"
+          href={perplexityUrl(claim, text, locale)}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${label} (${en ? "opens in a new tab" : "se abre en una pestaña nueva"})`}
+        >
+          {label}
+        </a>
+      </div>
     </Block>
   );
 }
@@ -319,7 +328,7 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
           <CheckButton {...props} />
           {c.question ? (
             <div className="more">
-              <Question text={c.question} />
+              <Question claim={c.claim} text={c.question} />
             </div>
           ) : null}
         </div>
@@ -345,7 +354,7 @@ export function Fact({ pronostico, ...props }: ClaimProps & { pronostico?: Prono
                     </Block>
                   ) : null}
                   {c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
-                  {c.question ? <Question text={c.question} /> : null}
+                  {c.question ? <Question claim={c.claim} text={c.question} /> : null}
                   <Related claim={c} />
                 </div>
               ) : null}
@@ -447,7 +456,7 @@ export function EntryMore({ open, onOpen, children, ...props }: EntryMoreProps) 
               <SecondCheck claim={c} />
             </Block>
           ) : null}
-          {c.question ? <Question text={c.question} /> : null}
+          {c.question ? <Question claim={c.claim} text={c.question} /> : null}
           <Related claim={c} />
           <Completing claim={c} />
           <Deep {...props} />

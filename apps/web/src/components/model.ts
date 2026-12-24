@@ -182,6 +182,20 @@ export function closed(text: string): string {
   return !t || /[.!?…]$/.test(t) ? t : `${t.replace(/[,;:]$/, "")}.`;
 }
 
+/** Only the speaker's claim and the question may leave the page, never the search summary or suggestions. */
+export function perplexityUrl(claim: string, question: string, locale: UiLocale): string {
+  const budget = 400 - 3; // Two quotation marks and a space.
+  const statement = [...closed(claim)];
+  // Reserve up to half for the claim so even a long question has context.
+  const reserved = Math.min(statement.length, Math.floor(budget / 2));
+  const ask = [...question.trim()].slice(0, budget - reserved);
+  const limit = budget - ask.length;
+  const excerpt = statement.length > limit ? statement.slice(0, limit - 1).join("") + "…" : statement.join("");
+  const quoted = locale === "en" ? `"${excerpt}"` : `«${excerpt}»`;
+  const query = `${quoted} ${ask.join("")}`;
+  return `https://www.perplexity.ai/search?q=${encodeURIComponent(query)}`;
+}
+
 /** A claim without a verdict, in words. */
 export function pendingText(c: Claim, locale: UiLocale = "es"): string {
   const queued = !!c.note && (c.note.startsWith("En cola") || c.note.startsWith("Queued"));

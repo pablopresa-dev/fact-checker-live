@@ -57,6 +57,7 @@ q { quotes: "«" "»"; }
 .quiet { min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: transparent; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
 .quiet:hover { background: var(--deep); }
 .btn { min-height: 44px; padding: 8px 18px; border: 0; border-radius: 12px; background: var(--deep); font-weight: 600; line-height: 1.25; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
 .btn:hover { background: var(--line); }
 .main { min-height: 60px; padding: 0 30px; border: 0; border-radius: 16px; background: var(--ink); color: var(--bg); font-size: 20px; font-weight: 700; white-space: nowrap; }
 .main:hover { background: color-mix(in srgb, var(--ink) 84%, var(--bg)); }
