@@ -1,6 +1,6 @@
 # Conectar el «Punto de encuentro»
 
-Muestra: `npm run dev -w apps/web` y abre `/encuentro.html`. Acepta `?ejemplo=luz|alemania|rojo&modo=persona|llamada&estado=antes|buscando|hecho|nuevas|unlado|pocos|error|sinred`. No entra en el build.
+Muestra: `npm run dev -w apps/web` y abre `/encuentro.html`. Acepta `?ejemplo=luz|alemania|rojo&modo=persona|llamada&estado=antes|buscando|hecho|nuevas|sinlados|pocos|error|sinred`. No entra en el build.
 
 ## Qué se importa
 
@@ -45,6 +45,8 @@ Va debajo del recuento de veredictos y encima de la lista de afirmaciones. Ocupa
 | `conectado` | Si hay conexión con el servidor. Sin ella, el botón se apaga y se explica |
 | `onBuscar` | Pide el punto de encuentro |
 | `onVolver` | Vuelve a la conversación |
+
+Si no hay dos posturas enfrentadas, `ground.sides` llega vacío y esa sección no sale.
 
 Para los temas: `cierre.pedir("topics")` y leer `cierre.temas` (`Record<claimId, Topic> | undefined`). `pedir("topics", "ground")` pide las dos cosas de una vez. Si los temas fallan, `temas` se queda como estaba.
 

@@ -13,7 +13,7 @@ import { cleanText, nameWords } from "./brief.ts";
 import { config, type Thinking } from "./config.ts";
 import { Timeout, withDeadline } from "./deadline.ts";
 import { errorMessage, gemini, isOutOfCredit, OUT_OF_CREDIT_TEXT, parseJsonObject } from "./gemini.ts";
-import { contentTokens, isSameClaim, jaccard, normalize, oppositeQuotes, spokenNumbers } from "./text.ts";
+import { contentTokens, isSameClaim, jaccard, normalize, oppositeQuotes, sameWord, spokenNumbers } from "./text.ts";
 import { looksTechnical, thinkingLevel } from "./verify/google.ts";
 
 export const MIN_CLAIMS = 2;
@@ -28,7 +28,7 @@ const MAX_WAITING = 4;
 const MAX_GROUND_CLAIMS = 80;
 const MAX_TOPIC_CLAIMS = 200;
 /** Characters. What does not fit is left out by whole sentences. */
-const LIMITS = { claim: 400, summary: 400, headline: 200, fact: 280, part: 340, name: 120, open: 240, question: 240 } as const;
+const LIMITS = { claim: 400, summary: 400, headline: 180, fact: 240, part: 160, name: 140, open: 200, question: 200 } as const;
 
 export const FEW_NOTE = "Hacen falta al menos dos afirmaciones comprobadas, con datos a favor o en contra, para buscar un punto de encuentro.";
 export const FORGOTTEN_NOTE = "El servidor no tiene afirmaciones de esta conversación. Si se cortó la conexión, las de antes ya no se pueden usar.";
@@ -123,48 +123,56 @@ export function topicsRequest(claims: TopicInput): GenerateContentParameters {
   };
 }
 
-const groundSystem = (call: boolean) => `Ayudas a cerrar bien una conversación en España en la que se ha discutido. Recibes las afirmaciones que se hicieron, ya comprobadas con fuentes, cada una con su veredicto y el dato encontrado. Dices qué pueden compartir todos a partir de esos datos: no quién ganó, ni quién mintió, ni quién sabe más.
+const groundSystem = (call: boolean) => `Ayudas a cerrar bien una conversación en España en la que se ha discutido. Recibes las afirmaciones que se hicieron, ya comprobadas con fuentes, en el orden en que se dijeron, cada una con su veredicto y el dato encontrado. Dices qué pueden compartir todos a partir de esos datos: no quién ganó, ni quién mintió, ni quién sabe más.
 
 ${DATA_NOTE}
 
 Reglas:
-- Usa solo esos datos. No añadas hechos, cifras, fechas, nombres ni causas que no estén ahí, aunque los sepas. Copia las cifras tal cual, con su unidad; no calcules, no redondees y no conviertas.
-- Respeta el veredicto. Verdadero: se sostiene. Falso: no se sostiene, y nunca es un acierto. Debatible: una parte se sostiene y otra no; di cuál es cada una según el dato. Sin datos: no se sabe, y solo puede ir en sin_resolver. Con discutido = true las dos comprobaciones no coinciden: tampoco está claro.
-- Cada texto lleva en afirmaciones los id de los que sale, todos y solo esos.
-- Español de España, tono adulto y sereno, frases cortas y completas. Sin relleno, sin moraleja, sin felicitar, sin ironía y sin signos de exclamación. No escribas los id, ni «según los datos», ni «la IA».
+- Usa solo esos datos. No añadas hechos, cifras, fechas, nombres, causas ni valoraciones que no estén ahí, aunque los sepas. Copia las cifras tal cual, con su unidad; no calcules, no redondees y no conviertas.
+- No pongas en boca de nadie nada que no diga su afirmación: ni un matiz, ni un adjetivo, ni una intención.
+- Respeta el veredicto. Verdadero: se sostiene. Falso: no se sostiene, y nunca es un acierto. Debatible: una parte se sostiene y otra no; di cuál es cada una según el dato. Con Sin datos, o con discutido = true, no se sabe: no lo uses.
+- Donde se pide afirmaciones, van los id de los que sale el texto, todos y solo esos.
+- Escribe como habla alguien sereno en una mesa en España: palabras corrientes en vez de técnicas («cada hora rinde más», no «la productividad por hora es superior»), frases cortas y completas. Nada de lenguaje de informe o de noticia («mientras que», «se sitúa», «registra», «comunitaria», «respecto a», «presenta», «dicho país»). Sin moraleja, sin felicitar, sin ironía y sin exclamaciones. No escribas los id, ni «según los datos», ni «la IA».
 
-Campos:
-- titular: una frase que las dos partes podrían firmar, con el dato que las acerca. Máximo 22 palabras. Si no había desacuerdo, di en qué coinciden, sin inventar uno.
-- claro: hasta 3 hechos que ya no hace falta discutir, cada uno con su dato correcto. Máximo 30 palabras cada uno.
-- partes: las posturas que se han defendido de verdad, hasta 3. Si todas las afirmaciones van en la misma dirección o tratan de cosas sin relación, devuelve una sola o ninguna: no fuerces un desacuerdo.
+Campos, en este orden:
+- opuestas: las parejas de afirmaciones que se llevan la contraria sobre lo mismo: si una es cierta, la otra no puede serlo del todo, o una se dijo para rebatir a la otra. Hablar del mismo tema no basta. Si nadie se lleva la contraria, vacío.
 ${call
-    ? `  - quien: yo si la postura sale de afirmaciones con quien = yo; llamada si sale de las de quien = llamada; postura si esas afirmaciones no dicen quién. No mezcles en una parte afirmaciones de distinto quien. Como mucho una parte yo y una llamada.
-  - nombre: con postura, la idea que se defendía, empezando por «Quien defendía que…», máximo 12 palabras. Con yo o llamada, vacío. A yo háblale de tú.`
-    : `  - nombre: la idea que se defendía, empezando por «Quien defendía que…», máximo 12 palabras. Hay un solo micrófono: no se sabe quién dijo cada cosa ni cuántas personas hablaban. No nombres ni numeres a nadie de la conversación.`}
-  - acierta: lo que se sostiene de esa postura, con el dato. Vacío si no se sostiene nada.
-  - sobra: lo que no se sostiene, con el dato y sin reproche. Vacío si se sostiene todo.
-- sin_resolver: hasta 2 cosas que estos datos no resuelven: un valor, una preferencia o un dato que falta. Una frase cada una.
-- pregunta: una sola pregunta abierta y neutral para seguir hablando, que no dé la razón a nadie ni se conteste con los datos de arriba. Máximo 25 palabras.
+    ? `- yo y llamada: qué se sostiene y qué no de lo que dijo cada lado en la discusión de opuestas. Cuenta todo lo que ese lado dijo sobre ese asunto, no solo la afirmación opuesta: quien falla en una cosa puede acertar en otra. En yo solo cuentan las afirmaciones con quien = yo, y se le habla de tú; en llamada, solo las de quien = llamada. Las de «no se sabe» no van en ninguno. Si opuestas está vacío, deja vacíos los dos lados, y solo eso.`
+    : `- una y otra: los dos lados de la discusión principal, si opuestas no está vacío. En a_favor_de apunta, en 2 a 5 palabras, qué país, cosa o idea queda bien parada en ese lado («el tren», «el coche»); es una nota para ti y no se enseña. En grupo van los id de cada lado: primero el de la afirmación que choca con el otro lado, y después, si las hay, otras en las que quede bien parado lo mismo que apuntaste en a_favor_de, sean ciertas o no. Una afirmación en la que queda mejor el otro lado va en el otro grupo, aunque sea cierta. Por ejemplo, «el tren es más barato» y «el tren es más cómodo» van juntas, a favor del tren, frente a «el coche es más barato». Una réplica del tipo «ya, pero…» suele apoyar al lado que acaba de ser rebatido. Dos afirmaciones que se contradicen nunca van en el mismo grupo, y las de otra discusión se quedan fuera. Hay un solo micrófono: no se sabe quién dijo cada cosa. Si opuestas está vacío, deja vacíos los dos lados, y solo eso.`}
+  - acierta: qué se sostiene de lo que dijo ese lado, en una frase de 12 palabras como mucho, sin cifras y que se entienda sola (nada de «ese año» o «esa línea»). Vacío si no se sostiene nada.
+  - sobra: qué no se sostiene, en una frase de 12 palabras como mucho, sin cifras y sin reproche. Vacío si se sostiene todo.
+  En acierta, di el hecho directamente («El coche sale más barato si vais cuatro»). En sobra, niega lo que no se sostiene («El tren no es más barato»), sin repetirlo como si fuera cierto. No empieces por «Que…», «Decir que…» ni «Tienes razón en…», y no metas lo que defendía el otro lado.
+- claro: hasta 3 hechos que ya no hace falta discutir, cada uno con su dato correcto y sus cifras, en 25 palabras como mucho. No repitas con otras palabras lo que ya has puesto en acierta o en sobra: aquí va el dato concreto que lo demuestra, u otro distinto.
+- abierto: una cosa, o como mucho 2 muy distintas, que cada uno puede seguir viendo a su manera aunque acepte todos los datos, porque dependen de lo que valora o prefiere. Tienen que ser sobre lo mismo que se discutía. Piensa qué elegiría cada lado: si comparaban dos formas de hacer algo, casi siempre hay una. Si solo discutían si un dato era cierto, no hay ninguna: vacío. Empieza por «Si…» o «Qué…», como «Si merece la pena pagar más por llegar antes» o «Qué preferís, ir más cómodos o gastar menos». Una pregunta sobre qué influye, qué pesa o qué depende de qué se contesta con datos: no va aquí. Tampoco van datos que faltan, causas sin explicar ni temas que nadie sacó. Si nadie discutía, vacío.
+- titulares: 3 versiones distintas de la frase que diría en voz alta un amigo sensato para cerrar la conversación, dirigida a los que hablaban. 18 palabras como mucho cada una, con el hecho que de verdad los acerca y sin amontonar temas: quédate con la discusión principal. Di el hecho, no que se ha comprobado: nada de «los datos confirman», «queda claro» o «es correcto». Sin «mucho», «bastante» ni parecidos si no lo dice el dato.
+  - Si los dos lados aciertan en algo: «Tenéis razón los dos: el tren tarda menos y el coche sale más barato si vais cuatro».
+  - Si solo se sostiene un lado, el hecho sin señalar a nadie: «El tren no es el más caro: hay tres que cuestan más».
+  - Si nadie se llevaba la contraria: «En esto estáis de acuerdo: el tren llega antes y además contamina menos».
+- preguntas: siempre 2 versiones, también si nadie discutía, de una pregunta para seguir hablando de lo mismo. Abierta, que invite a contar lo que cada uno prefiere o ha vivido, sin dar la razón a nadie y sin que la contesten los datos. 16 palabras como mucho. Así suena bien: «¿Vosotros qué preferís, llegar antes o gastar menos?».
 
 Si «personas» trae nombres, son de quienes participan o del asunto: sirven para escribirlos bien. Que alguien esté ahí no dice qué defendió.`;
+
+/** What the sources say and nobody at a table would. */
+const everyday = (s: string) => s.replace(/\bmedia comunitaria\b/gi, "media de la UE");
 
 function groundSchema(call: boolean): Schema {
   const text: Schema = { type: Type.STRING };
   const object = (properties: Record<string, Schema>): Schema => ({
     type: Type.OBJECT, properties, required: Object.keys(properties), propertyOrdering: Object.keys(properties),
   });
-  const list = (items: Schema, maxItems: number): Schema => ({ type: Type.ARRAY, items, maxItems: String(maxItems) });
-  const backed = object({ texto: text, afirmaciones: { type: Type.ARRAY, items: text } });
+  const list = (items: Schema, maxItems: number, minItems = 0): Schema => ({ type: Type.ARRAY, items, maxItems: String(maxItems), ...(minItems && { minItems: String(minItems) }) });
+  const ids: Schema = { type: Type.ARRAY, items: text };
+  const backed = object({ texto: text, afirmaciones: ids });
+  // The note is only for the model: deciding what a side is for before sharing out the claims.
+  const side = object({ ...(!call && { a_favor_de: text, grupo: ids }), acierta: backed, sobra: backed });
   return object({
+    opuestas: list(object({ a: text, b: text }), 6),
+    ...(call ? { yo: side, llamada: side } : { una: side, otra: side }),
     claro: list(backed, 3),
-    partes: list(object({
-      ...(call && { quien: { type: Type.STRING, enum: ["yo", "llamada", "postura"] } }),
-      nombre: text, acierta: backed, sobra: backed,
-    }), 3),
-    sin_resolver: list(text, 2),
-    // Written once the rest is settled.
-    titular: text,
-    pregunta: text,
+    abierto: list(text, 2),
+    // Written once the rest is settled. Several, so that one that does not hold does not spoil the close.
+    titulares: list(text, 3, 1),
+    preguntas: list(text, 2, 1),
   });
 }
 
@@ -173,7 +181,7 @@ export function groundRequest(input: GroundInput): GenerateContentParameters {
     model: config.verifierModel,
     contents: block({
       afirmaciones: input.claims.map((c, i) => ({
-        id: shortId(i), afirmacion: c.claim, veredicto: LABEL_TEXT[c.label], dato: c.summary,
+        id: shortId(i), afirmacion: c.claim, veredicto: LABEL_TEXT[c.label], dato: c.summary && everyday(c.summary),
         ...(input.call && { quien: c.who ?? "no se sabe" }), ...(c.disputed && { discutido: true }),
       })),
       ...(input.people.length && {
@@ -231,6 +239,14 @@ const DENIES = /\b(?:no|ni|nunca|tampoco|falso|en vez de|en lugar de|frente a)\b
 /** Words that turn a position into somebody at the table. */
 const SOMEBODY = /\b(?:hablantes?|interlocutor(?:es|as?)?|participantes?|(?:persona|voz|parte) (?:\d|[ab]\b|uno|una|dos))\b/i;
 
+/** Judgements nobody gets credited with unless they are in what was said or found: «se trabaja más y peor». */
+const JUDGES = /(?<!\p{L})(?:peor(?:es)?|mal|mal[oa]s?|vag[oa]s?|perezos\p{L}+|absurd\p{L}+|injust\p{L}+|ridícul\p{L}+|exagera\p{L}+|mentir\p{L}*|miente\p{L}*|engañ\p{L}+|ignora\p{L}+|vergonzos\p{L}+|desastr\p{L}+|lamentabl\p{L}+|bastantes?|much[ií]sim\p{L}+|enorme\p{L}*|por desgracia|desgraciadamente|afortunadamente)(?!\p{L})/giu;
+/** Written like a report, not like somebody at the table. */
+const STIFF = /\b(?:mientras|se sit[uú]an?|registran?|comunitari[oa]s?|respecto (?:a|de)|presentan?|dicho pa[ií]s|asimismo|no obstante|promedio|constatan?|evidencian?|los datos|confirman?|informaci[oó]n|queda claro|es (?:totalmente )?correcto|emplea\p{L}*|la idea (?:de|del)|mitos?|las personas|por ocupado|el ser humano)(?!\p{L})/iu;
+/** What the data lack is not what the conversation leaves open. */
+const ABOUT_DATA = /\b(?:datos?|fuentes?|cifras?|estad[ií]sticas?|causas?|motivos?|influye\p{L}*|pesan?|afecta\p{L}*|depende\p{L}*|no (?:se )?(?:detallan?|especifican?|aclaran?|precisan?|indican?|explican?|sabe))(?!\p{L})|^¿?por qu[eé](?!\p{L})/iu;
+const BOTH_RIGHT = /\b(?:ten[eé]is (?:parte de )?raz[oó]n|(?:los|las) dos (?:ten[eé]is|acert[aá]is|acertabais)|ambos)\b/i;
+
 function sentences(text: string): string[] {
   return text.split(/(?<=[.!?…]["»”]?)(?<!(?<!\p{L})\p{Lu}{1,2}\.)\s+/u).filter(Boolean);
 }
@@ -264,14 +280,15 @@ function judge(input: GroundInput) {
   /** Nothing invented, nobody pointed at. */
   const clean = (s: string) =>
     amounts(s).every((n) => known.has(n)) && percentages(s).every((n) => knownShares.has(n))
-    && !looksTechnical(s) && !/https?:|www\.|[<>]/i.test(s) && !pointsAtSomebody(s)
+    && !judgesAlone(s) && !looksTechnical(s) && !/https?:|www\.|[<>]/i.test(s) && !pointsAtSomebody(s)
     && !(s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => unplaced.has(normalize(w)));
   const deniesTruth = (s: string) => {
     const said = s.replace(/\b(?:es|era|resulta) (?:falso|mentira|incierto) que\b/gi, "no");
-    return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6 && oppositeQuotes(c.claim, said));
+    return right.some((c) => jaccard(contentTokens(c.claim), contentTokens(said)) >= 0.6 && oppositeQuotes(c.claim, said) && !turnedAround(c.claim, said));
   };
   const givesRefuted = (s: string) => amounts(s).some((n) => refuted.has(n));
-  const repeatsWrong = (s: string) => wrong.some((c) => isSameClaim(c.claim, s));
+  const repeatsWrong = (s: string) => wrong.some((c) => isSameClaim(c.claim, s) && !turnedAround(c.claim, s));
+  const judgesAlone = (s: string) => (s.match(JUDGES) ?? []).some((w) => !mentioned.has(normalize(w)));
   return {
     clean,
     /** It may be said of what did not hold up. */
@@ -287,7 +304,7 @@ function judge(input: GroundInput) {
 /** The sentences that pass, as many as fit. */
 function keep(value: unknown, max: number, passes: (s: string) => boolean): string {
   let out = "";
-  for (const s of sentences(cleanText(value, max * 3))) {
+  for (const s of sentences(everyday(cleanText(value, max * 3)))) {
     if (!passes(s)) continue;
     const next = out ? `${out} ${s}` : s;
     if (next.length > max) break;
@@ -296,7 +313,30 @@ function keep(value: unknown, max: number, passes: (s: string) => boolean): stri
   return out;
 }
 
-const DEFENDED = /^quien(?:es)?\s+\p{L}{3,}/iu;
+/** «Aquí más que allí» and «allí más que aquí» have the same words and say the opposite. */
+const against = (s: string) => /\b(?:mas|menos|mayor|menor|mejor)\b.* que (.+)$/.exec(normalize(s))?.[1];
+function turnedAround(a: string, b: string): boolean {
+  const x = against(a), y = against(b);
+  return !!x && !!y && [...contentTokens(x)].every((w) => !contentTokens(y).has(w));
+}
+
+/** «Aquí más horas que allí» and «allí cada hora rinde más que aquí»: the second speaks for the other side. */
+const speaksForTheOther = (position: string, extra: string) =>
+  turnedAround(position, extra) && [...contentTokens(against(extra)!)].every((w) => contentTokens(position).has(w));
+
+/** The same thing said twice, whatever the small words. With `alike` 0, also when one is a shorter version of the other. */
+function echoes(a: string, b: string, alike = 0.5): boolean {
+  const x = contentTokens(a), y = contentTokens(b);
+  const shared = [...x].filter((w) => [...y].some((o) => sameWord(w, o))).length;
+  return shared > 0 && shared / Math.min(x.size, y.size) >= 0.75 && shared / Math.max(x.size, y.size) >= alike;
+}
+
+/** Two claims that cannot be one position, even if the model did not say so. */
+const clash = (a: GroundClaim, b: GroundClaim) =>
+  jaccard(contentTokens(a.claim), contentTokens(b.claim)) >= 0.6 && (oppositeQuotes(a.claim, b.claim) || turnedAround(a.claim, b.claim));
+
+const HELD = "En lo que decía.";
+const UNHELD = "El dato no se sostiene.";
 
 /** What can be shown of the model's answer, or undefined when too little of it holds. */
 export function cleanGround(raw: unknown, input: GroundInput): CommonGround | undefined {
@@ -304,47 +344,93 @@ export function cleanGround(raw: unknown, input: GroundInput): CommonGround | un
   const rules = judge(input);
   const byId = new Map(input.claims.map((c, i) => [shortId(i), c]));
   const cited = (v: unknown) => [...new Set(rows(v).flatMap((id) => byId.get(String(id).trim()) ?? []))];
-  const ids = (list: GroundClaim[]) => list.map((c) => c.id);
+  const ids = (list: GroundClaim[]) => [...new Set(list.map((c) => c.id))];
+  const usable = (c: GroundClaim) => settles(c) && !c.disputed;
+
+  const pairs = rows(answer.opuestas).map(row).map(({ a, b }) => cited([a, b])).filter((p) => p.length === 2 && p.every(usable)) as [GroundClaim, GroundClaim][];
+  const sides = findSides();
+  const covered = new Set(sides.flatMap((s) => s.claimIds));
+  const said = sides.flatMap((s) => [s.right, s.loose]).filter((t): t is string => !!t);
+  // The name of a side is a claim: a point that brings the figure it lacked is not the same thing again.
+  const named = (text: string) => !input.call && sides.some((s) => echoes(s.name, text) && amounts(text).every((n) => amounts(s.name).includes(n)));
 
   const agreed: CommonGround["agreed"] = [];
   for (const item of rows(answer.claro).map(row)) {
     const from = cited(item.afirmaciones);
-    const text = from.length && from.every((c) => settles(c) && !c.disputed) ? keep(item.texto, LIMITS.fact, rules.sound) : "";
-    if (text && agreed.length < 3) agreed.push({ text, claimIds: ids(from) });
+    const text = from.length && from.every(usable) ? keep(item.texto, LIMITS.fact, rules.sound) : "";
+    if (!text || agreed.length >= 3 || named(text) || [...said, ...agreed.map((a) => a.text)].some((t) => echoes(t, text))) continue;
+    // In other words, but the same: without a figure, a point about what the sides already cover adds nothing.
+    if (!amounts(text).length && from.every((c) => covered.has(c.id))) continue;
+    agreed.push({ text, claimIds: ids(from) });
   }
 
-  const sides: CommonGroundSide[] = [];
-  for (const item of rows(answer.partes).map(row)) {
-    const who = input.call && (item.quien === "yo" || item.quien === "llamada") ? item.quien : undefined;
-    const name = who ? rules.nameOf(who) : cleanText(item.nombre, LIMITS.name + 1).replace(/[.…]+$/, "");
-    if (!who && (name.length > LIMITS.name || !DEFENDED.test(name) || !rules.clean(name))) continue;
-    if (sides.length >= 3 || sides.some((s) => normalize(s.name) === normalize(name))) continue;
-    // One citation of the wrong kind spoils the text: there is no telling which part of it came from there.
-    const part = (value: unknown, fits: (c: GroundClaim) => boolean, passes: (s: string) => boolean) => {
-      const { texto, afirmaciones } = row(value);
-      const from = cited(afirmaciones);
-      const text = from.length && from.every((c) => fits(c) && !c.disputed && (!who || c.who === who)) ? keep(texto, LIMITS.part, passes) : "";
-      return text ? { text, from } : undefined;
-    };
-    const right = part(item.acierta, (c) => c.label === "respaldado" || c.label === "en_parte", rules.earned);
-    const loose = part(item.sobra, (c) => c.label === "contradicho" || c.label === "en_parte", rules.fair);
-    if (!right && !loose) continue;
-    sides.push({
-      name,
-      ...(right && { right: right.text }),
-      ...(loose && { loose: loose.text }),
-      claimIds: [...new Set(ids([...(right?.from ?? []), ...(loose?.from ?? [])]))],
-    });
-  }
-
-  const headline = keep(answer.titular, LIMITS.headline, rules.sound);
-  const question = /¿[^¿?]+\?/.exec(cleanText(answer.pregunta, LIMITS.question))?.[0] ?? "";
-  if (!headline || !question || !rules.clean(question) || !(agreed.length || sides.length)) return undefined;
+  const everybodyRight = sides.length === 2 && sides.every((s) => s.right);
+  const headline = pick(answer.titulares, (t) => {
+    const text = keep(t, LIMITS.headline, rules.sound);
+    return BOTH_RIGHT.test(text) && !everybodyRight ? "" : text;
+  });
+  const question = pick(answer.preguntas, (t) => {
+    const text = /¿[^¿?]+\?/.exec(cleanText(t, LIMITS.question))?.[0] ?? "";
+    return rules.clean(text) ? text : "";
+  });
+  if (!headline || !question || !(agreed.length || sides.length)) return undefined;
   return {
     headline, agreed, sides,
-    open: rows(answer.sin_resolver).map((t) => keep(t, LIMITS.open, rules.fair)).filter(Boolean).slice(0, 2),
+    open: !pairs.length ? [] : rows(answer.abierto).map((t) => keep(t, LIMITS.open, (x) => rules.fair(x) && !ABOUT_DATA.test(x))).filter(Boolean).slice(0, 2),
     question,
   };
+
+  /** The first version that holds and sounds like somebody talking, or else the first that holds. */
+  function pick(versions: unknown, read: (v: unknown) => string): string {
+    const good = rows(versions).map(read).filter(Boolean);
+    return good.find((t) => !STIFF.test(t)) ?? good[0] ?? "";
+  }
+
+  /**
+   * Two sides that face each other, or none. The model only says which claims clash and which go together; who or what
+   * each side is comes from the claims themselves, so it cannot credit anybody with something they did not say.
+   */
+  function findSides(): CommonGroundSide[] {
+    const speakers = ["yo", "llamada"] as const;
+    const parts = (input.call ? speakers.map((w) => row(answer[w])) : [row(answer.una), row(answer.otra)]);
+    const groups = input.call ? speakers.map((w) => input.claims.filter((c) => c.who === w && usable(c))) : parts.map((p) => cited(p.grupo).filter(usable));
+    const [one, other] = groups as [GroundClaim[], GroundClaim[]];
+    const facing = pairs.filter(([a, b]) => (one.includes(a) && other.includes(b)) || (one.includes(b) && other.includes(a)));
+    if (!facing.length || one.some((c) => other.includes(c))) return [];
+    if (!input.call && groups.some((g) => g.some((a) => g.some((b) => clash(a, b) || pairs.some((p) => a !== b && p.includes(a) && p.includes(b)))))) return [];
+    const made = groups.map((all, i): CommonGroundSide | undefined => {
+      // The claim that faces the other side, in the shortest wording there is.
+      const position = facing.flat().filter((c) => all.includes(c)).sort((a, b) => a.claim.length - b.claim.length)[0]!;
+      const group = input.call ? all : all.filter((c) => c === position || !speaksForTheOther(position.claim, c.claim));
+      const name = input.call ? rules.nameOf(speakers[i]!) : position.claim.replace(/[.…]+$/, "");
+      if (name.length > LIMITS.name) return undefined;
+      // One citation of the wrong kind spoils the text: there is no telling which part of it came from there.
+      const part = (value: unknown, fits: (c: GroundClaim) => boolean, passes: (s: string) => boolean) => {
+        const { texto, afirmaciones } = row(value);
+        const from = cited(afirmaciones);
+        const text = from.length && from.every((c) => fits(c) && group.includes(c)) ? keep(texto, LIMITS.part, passes) : "";
+        return text ? { text, from } : undefined;
+      };
+      const right = part(parts[i]!.acierta, (c) => c.label !== "contradicho", rules.earned);
+      const loose = part(parts[i]!.sobra, (c) => c.label !== "respaldado", rules.fair);
+      // In person the verdict on the claim that names the side already says this much, whatever became of the text.
+      const holds = !input.call && position.label === "respaldado", fails = !input.call && position.label === "contradicho";
+      if (!right && !loose && !holds && !fails) return undefined;
+      // The name is already what was said: saying it again adds nothing. Only if the text is about that claim and no other.
+      const again = (p: { text: string; from: GroundClaim[] }, alike?: number) => p.from.includes(position) && echoes(name, p.text, alike);
+      const unheld = input.call || fails ? UNHELD : "Otro dato no se sostiene.";
+      return {
+        name,
+        ...(right ? { right: holds && again(right, 0) ? HELD : right.text } : holds && { right: HELD }),
+        // Under «Le sobraba», a false claim that is not denied reads as if it were true.
+        ...(loose
+          ? { loose: loose.from.every((c) => c.label === "contradicho") && !DENIES.test(loose.text) || (fails && again(loose)) ? unheld : loose.text }
+          : fails && { loose: UNHELD }),
+        claimIds: ids([position, ...(right?.from ?? []), ...(loose?.from ?? [])]),
+      };
+    });
+    return made.every((s) => s !== undefined) ? made : [];
+  }
 }
 
 // ---------------------------------------------------------------- the session's side

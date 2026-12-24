@@ -42,7 +42,6 @@
 .enc-claro > ul > li > p { max-width: 38em; font-size: clamp(19px, 1.5vw, 25px); font-weight: 600; line-height: 1.32; text-wrap: pretty; }
 
 /* las partes comparten una sola superficie y pesan lo mismo */
-.enc-partes > .enc-suave { margin-top: 8px; }
 .enc-lados { display: grid; margin-top: 16px; border-radius: 26px; background: var(--papel); }
 .enc-lados > li { min-width: 0; padding: clamp(20px, 2.2vw, 36px); }
 .enc-lados > li + li { border-top: 1px solid var(--raya); }

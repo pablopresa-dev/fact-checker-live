@@ -8,7 +8,7 @@ import { useCierre } from "./useCierre";
 import "./muestra.css";
 
 const ESTADOS = {
-  antes: "Antes", buscando: "Buscando", hecho: "Hecho", nuevas: "Hecho, con datos nuevos", unlado: "Sin dos posturas", pocos: "Pocos datos",
+  antes: "Antes", buscando: "Buscando", hecho: "Hecho", nuevas: "Hecho, con datos nuevos", sinlados: "Sin posturas enfrentadas", pocos: "Pocos datos",
   error: "Error", sinred: "Sin conexión",
 } as const;
 type Estado = keyof typeof ESTADOS;
@@ -33,7 +33,7 @@ function Vista({ ejemplo, lugar, estado }: { ejemplo: Clave; lugar: Lugar; estad
   const enviar = (msg: ClientMsg) => {
     if (msg.type !== "wrap_up" || estado === "buscando") return;
     const base = EJEMPLOS[ejemplo][lugar];
-    const ground: CommonGround = estado === "unlado" ? { ...base, sides: base.sides.slice(0, 1) } : base;
+    const ground: CommonGround = estado === "sinlados" ? { ...base, sides: [], open: [] } : base;
     const respuesta: Extract<ServerMsg, { type: "wrap_up" }> = estado === "error"
       ? { type: "wrap_up", status: "error", note: "Ha tardado demasiado. Vuelve a intentarlo." }
       : { type: "wrap_up", status: "done", ground };

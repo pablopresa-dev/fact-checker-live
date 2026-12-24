@@ -18,14 +18,6 @@ export function conFiguras(g: CommonGround): CommonGround {
 export const palabrasDe = (side: CommonGroundSide) =>
   side.name === "Tú" ? { right: "Acertabas", loose: "Te sobraba" } : { right: "Acertaba", loose: "Le sobraba" };
 
-/** What to say when there are not two sides to compare. */
-export function sinDosLados(sides: CommonGroundSide[]): string | undefined {
-  if (sides.length > 1) return undefined;
-  return sides.length
-    ? "En lo comprobado solo se distingue una postura: no hay dos enfrentadas."
-    : "En lo comprobado no se distinguen posturas enfrentadas.";
-}
-
 /** The claims behind a point, in the order it cites them. */
 export function deDonde(ids: string[], claims: Claim[]): Claim[] {
   return ids.flatMap((id) => claims.find((c) => c.id === id) ?? []);
@@ -34,7 +26,6 @@ export function deDonde(ids: string[], claims: Claim[]): Claim[] {
 /** The whole close as plain text. Nothing that was said literally goes in. */
 export function textoPlano(g: CommonGround): string {
   const lista = (titulo: string, lineas: string[]) => (lineas.length ? [`${titulo}\n${lineas.map((l) => `- ${l}`).join("\n")}`] : []);
-  const nota = sinDosLados(g.sides);
   const lados = g.sides.map((s) => {
     const p = palabrasDe(s);
     return [s.name, ...(s.right ? [`${p.right}: ${s.right}`] : []), ...(s.loose ? [`${p.loose}: ${s.loose}`] : [])].join("\n");
@@ -42,7 +33,7 @@ export function textoPlano(g: CommonGround): string {
   return `${[
     g.headline,
     ...lista("Lo que queda claro", g.agreed.map((a) => a.text)),
-    ["En qué acertaba cada parte", ...(nota ? [nota] : []), lados.join("\n\n")].filter(Boolean).join("\n"),
+    ...(lados.length ? [`En qué acertaba cada parte\n${lados.join("\n\n")}`] : []),
     ...lista("Lo que no resuelven los datos", g.open),
     `Para seguir hablando\n${g.question}`,
     AVISO,
