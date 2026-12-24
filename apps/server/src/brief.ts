@@ -6,7 +6,7 @@ import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief, type Speaker } 
 import { normalize, sameWord, spokenNumbers } from "./text.ts";
 
 /** One line of plain text: no control or invisible characters, no line breaks that could imitate a prompt section. */
-function cleanText(value: unknown, max: number): string {
+export function cleanText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
   const line = value.slice(0, max * 4).replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
   return [...line].slice(0, max).join("").trim();
@@ -55,7 +55,7 @@ export function briefData(brief: SessionBrief): string {
 
 const PARTICLES = new Set(["del", "los", "las", "san", "don", "dona", "van", "von"]);
 
-function nameWords(name: string): string[] {
+export function nameWords(name: string): string[] {
   return normalize(name).split(" ").filter((w) => w.length >= 3 && !PARTICLES.has(w));
 }
 
