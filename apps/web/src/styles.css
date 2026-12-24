@@ -365,7 +365,7 @@ dialog .actions .btn { margin-top: 0; }
 .ground { overflow-wrap: break-word; }
 .ground h3 { font-size: clamp(20px, 1.6vw, 26px); font-weight: 800; line-height: 1.18; }
 .ground section { margin-top: clamp(30px, 3.4vw, 54px); }
-.ground-before { display: grid; justify-items: start; gap: 16px; margin-top: 8px; }
+.ground-before { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 16px; margin-top: 8px; }
 .ground-before .hint { max-width: 44em; margin: 0; }
 .ground-lemma { max-width: 32em; font-size: clamp(19px, 1.5vw, 25px); font-weight: 600; line-height: 1.32; text-wrap: pretty; }
 .ground .watching { min-height: 180px; }
@@ -395,7 +395,8 @@ dialog .actions .btn { margin-top: 0; }
 
 /* ---------- a guess, sharing and a text ---------- */
 .guess > p { margin-bottom: 8px; font-weight: 700; }
-.guess > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.guess > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 440px; }
+.guess .btn { min-height: 48px; padding: 8px 2px; font-size: 16px; }
 .guess .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .guessed { margin-top: .6em; color: var(--soft); font-weight: 600; }
 
@@ -461,6 +462,7 @@ dialog .actions .btn { margin-top: 0; }
 .num-suelta { min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--tone); font-size: 16px; font-weight: 700; }
 .num-suelta:hover { background: var(--deep); }
 .num-suelta[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 4px; }
+.num-grande .num-fuera { justify-content: flex-start; margin: 4px -10px 0; }
 .num-grande .num-tiras { font-size: clamp(16px, 1.5vw, 25px); }
 .num-grande .num-tira { height: clamp(84px, 13svh, 128px); padding: 0; }
 .num-grande .num-relleno { padding-left: clamp(10px, 1.3vw, 24px); }
@@ -604,6 +606,9 @@ pre.preview { overflow: auto; padding: 18px; font: 14px/1.5 ui-monospace, monosp
   .top { gap: 8px; padding-top: max(12px, env(safe-area-inset-top)); }
   .top-right { gap: 0; margin-right: -11px; }
   .top .quiet { padding: 0 11px; }
+  .summary .top-right { margin-right: -7px; }
+  .summary .top .quiet { padding: 0 7px; font-size: 16px; }
+  .page .main, dialog .main { padding: 0 16px; }
   .wide-only { display: none; }
   .shout { white-space: normal; }
   .shout span { transform: skewX(9deg); }
@@ -623,7 +628,7 @@ pre.preview { overflow: auto; padding: 18px; font: 14px/1.5 ui-monospace, monosp
   .foot .main { min-height: 58px; }
   .listen-notice { grid-column: auto; }
   .foot .listen-notice p { font-size: 15px; }
-  .foot-links { justify-content: space-around; margin: -8px 0; }
+  .foot-links { justify-content: space-around; margin: -10px 0 -6px; }
   .share-in { grid-template-columns: minmax(0, 1fr); }
   .share-view canvas { max-height: 46svh; }
   .num-fila { grid-template-columns: minmax(0, 1fr); padding: 8px 0 12px; }
@@ -633,8 +638,9 @@ pre.preview { overflow: auto; padding: 18px; font: 14px/1.5 ui-monospace, monosp
   .hear .btn { margin: 0 0 0 auto; padding-inline: 10px; }
   .dock .ask { min-width: 8.2em; padding: 0 20px; font-size: 19px; }
   .more { grid-template-columns: minmax(0, 1fr); }
+  .sheet .watching { min-height: 150px; }
 }
-@media (max-width: 800px) and (max-height: 700px) {
+@media (max-width: 800px) and (max-height: 780px) {
   .foot > p:not(.explained) { display: none; }
   .foot p.going { display: block; position: absolute; left: 0; right: 0; bottom: 100%; padding: 8px var(--side); background: var(--deep); }
   .cover .top { padding-top: max(8px, env(safe-area-inset-top)); }

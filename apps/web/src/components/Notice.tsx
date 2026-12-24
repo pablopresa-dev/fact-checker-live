@@ -32,8 +32,8 @@ export function ListenNotice({ id, verifier }: { id: string; verifier: Verifier 
               busca {where}. Lo borra cuando empiezas otra conversación o cierras la página.
             </li>
             <li>
-              <strong>En este dispositivo solo queda lo que tú guardes</strong> Son los veredictos, al terminar. Nunca el audio ni la
-              transcripción.
+              <strong>En este dispositivo solo queda lo que tú guardes</strong> De la conversación, los datos con su veredicto y los
+              nombres o temas que lleven. Nunca el audio ni la transcripción.
             </li>
             <li>
               <strong>Pide permiso antes de empezar</strong> Quienes hablen tienen que saberlo y estar de acuerdo.

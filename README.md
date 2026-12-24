@@ -56,8 +56,9 @@ npm run dev                                     # servidor :8787 + web :5173
 ```
 
 Abre <http://localhost:5173>. Para probar sin micro, abre <http://localhost:5173/?debug=1> y escribe frases en
-«Escribe una frase para probar sin micro…». Para ver las pantallas con datos inventados, sin micro ni servidor de modelos, abre
-<http://localhost:5173/?demo=1> (solo en desarrollo: no entra en la compilación).
+«Escribe una frase para probar sin micro…». Para ver las pantallas con datos de ejemplo, sin micro ni servidor, abre
+<http://localhost:5173/preview.html> (solo en desarrollo: no entra en la compilación). `?vista=` elige la pantalla:
+`portada`, `sesion`, `historial`, `resumen`, `numeros` (vacía, o con `&datos=ejemplo`), `texto` y `estados`.
 
 **En el móvil** (misma wifi): `LAN=1 npm run dev`. Abre `https://<ip-del-portátil>:5173` y acepta el certificado
 autofirmado: el navegador solo deja usar el micro con https. Ojo: así el servidor queda accesible para toda la red
@@ -297,9 +298,6 @@ siguen a la vista pero se pierde el contexto para reintentarlas. Al cerrar norma
 se descarta su contenido. Un 429 de Google solo afecta a esa comprobación. Si falta permiso se vuelve a probar
 a los cinco minutos.
 
-Al integrar la nueva interfaz, cambia el aviso de desconexión que da por perdidas todas las frases. Texto
-recomendado para el corte breve, «Sin conexión. Volveré a intentarlo y comprobaré las frases pendientes».
-
 Comprueba que `/api/health` devuelve `hasKey: true` e `inviteRequired: true` antes de compartir la URL. La invitación protege `/api/token` y
 `/ws`. El frontend compilado se sirve desde `apps/web/dist` salvo que definas `STATIC_DIR`.
 
@@ -364,14 +362,24 @@ licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 ## Privacidad
 
 El audio va directo del navegador a Google con un token de un solo uso. La API key se queda en el servidor. La
-transcripción vive en memoria y se pierde al cerrar normalmente o al caducar el plazo de reconexión. No se guarda nada en disco.
+transcripción vive en memoria y se pierde al cerrar normalmente o al caducar el plazo de reconexión. El servidor no guarda nada en disco.
 
 La ficha de la conversación tampoco se guarda en disco, pero sus datos van a Google con cada lectura del detector, y
 los nombres y el vocabulario, también con la transcripción.
 
-El «Punto de encuentro» y los temas solo se piden a mano. El primero envía a Google las afirmaciones comprobadas, su
+Los resultados se guardan solo en el dispositivo y solo con permiso: para una conversación o con «Guardar siempre». Son la
+fecha, el lugar, el título, y de cada afirmación su texto, el veredicto, el tema, el nombre que le pongas y tu pronóstico.
+Nunca el audio, la transcripción, las citas, las explicaciones, las fuentes ni las sugerencias de Google. Se ven, se
+descargan y se borran en «En números».
+
+«Comprobar un texto» envía al servidor y a Google el texto que pegas o compartes desde Android, por una conexión aparte que
+se cierra al salir. «Compartir» hace la imagen en el dispositivo y no la envía a ningún sitio.
+
+El sonido está apagado hasta que se enciende en Ajustes, y nunca suena con el micrófono abierto.
+
+El «Punto de encuentro» solo se pide a mano. Los temas, solo al terminar y si se guardan los resultados. El primero envía a Google las afirmaciones comprobadas, su
 veredicto y su resumen, quién las dijo si es una llamada y está claro, y los nombres y descripciones de la ficha. Los temas
-envían solo el texto de las afirmaciones. Ninguno envía la transcripción, y el resultado no se guarda en disco.
+envían solo el texto de las afirmaciones. Ninguno envía la transcripción. El punto de encuentro no se guarda.
 
 En el modo llamada también va a Google el audio de las demás personas (y, si compartes todo el sistema, el de cualquier
 otra aplicación). El navegador obliga a pedir vídeo para dar el audio: la aplicación no lo lee, guarda ni envía. Al
