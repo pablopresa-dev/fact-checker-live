@@ -8,6 +8,7 @@ import { detectClaims, stripInjectedDate, type DetectedClaim, type DetectInput }
 import { ECHO_WINDOW_MS, EchoFilter, sameEchoedClaim, without, type Range } from "./echo.ts";
 import { errorMessage, logFailure, isOutOfCredit, OUT_OF_CREDIT_TEXT } from "./gemini.ts";
 import {
+  addsTopic,
   changesOneFact,
   completedInterimText,
   conflictingDetails,
@@ -23,6 +24,7 @@ import {
   oppositeQuotes,
   sameUtterance,
   scannedPrefixEnd,
+  separateTopics,
   statesWithdrawn,
   textAroundQuote,
 } from "./text.ts";
@@ -92,6 +94,8 @@ interface DetectMeta {
   /** When the detector call that found it started. Missing when a button started it. */
   detectedFrom?: number;
   track?: Track;
+  /** Cards of the claims already taken from the same reading. */
+  siblings?: Set<Claim>;
 }
 
 const SPEAKER_NAME: Record<Speaker, string> = { yo: "YO", llamada: "LLAMADA" };
@@ -650,16 +654,18 @@ export class Session {
       // A fact taken back in this same text («eran cinco mil, perdón, tres mil») is kept but not checked on its own.
       const withdrawn = this.withdrawnIn(found, freshText);
       found.sort((a, b) => Number(withdrawn.has(b)) - Number(withdrawn.has(a)));
+      const siblings = new Set<Claim>();
       for (const d of found) {
         if (arrived && interim && normalize(interim.text).includes(normalize(d.quote)) && correctedQuote(d.quote, arrived.text)) {
           arrived.scanned = 0;
           continue;
         }
         const meta: DetectMeta = { speaker, trigger: "auto", segSeq, speculative, queueMs: t0 - triggerAt, detectMs,
-          detectedFrom: t0, track };
+          detectedFrom: t0, track, siblings };
         const repeated = d.repeatOf ? listed[d.repeatOf - 1] : undefined;
         const evidenceContext = textAroundQuote(transcript, d.quote, context.slice(-300).length);
         const claim = this.addClaim(d, meta, evidenceContext, repeated, withdrawn.has(d));
+        if (claim) siblings.add(claim);
         if (claim) this.linkCorrection(claim, d, correctionMarker(freshText, d.quote), d.corrects ? listed[d.corrects - 1] : undefined);
       }
     } catch (err) {
@@ -731,7 +737,11 @@ export class Session {
       if (conflictingDetails(c.quote, d.quote)) return false;
       // Both transcriptions of one sound must not make two claims.
       if (c.speaker === speaker && (echoed || this.echoed.has(c)) && sameEchoedClaim(c, d)) return true;
-      const sameQuote = quote.length >= 24 && quote === normalize(c.quote);
+      // The same words read twice may reword one fact. In one reading, or with two matters in those words
+      // («bajó el paro y la inflación lo mismo»), they hold two.
+      const sameQuote = quote.length >= 24 && quote === normalize(c.quote) && !meta.siblings?.has(c)
+        && !separateTopics(c.claim, d.claim, d.quote);
+      if (!sameQuote && addsTopic(c.claim, d.claim)) return false;
       const compare = c === hint ? couldBeSameClaim : isSameClaim;
       if (compare(c.claim, d.claim, sameQuote)) return true;
       const lastSaid = c.repeats?.at(-1)?.at ?? c.createdAt;

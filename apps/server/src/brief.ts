@@ -109,6 +109,8 @@ const GENERIC = new Set(("comunidad ministerio ministro ministra gobierno estado
 /** After the capitalized first word of a sentence: "Existe una ley", "Sube el paro". A name is followed by its verb. */
 const AFTER_OPENER = /^(?:el|la|los|las|un|una|unos|unas|en|de|del|a|al|por|que|mas|menos|\d\S*)$/;
 const OPENER = /^(?:[a-z]+(?:aron|ieron|mente)|hay|ha|han|hubo|es|era|fue|cada|segun|casi|ningun\w*|nadie|alguien|tod[oa]s?|much[oa]s?|poc[oa]s?|no|ya|tambien|gran|gente)$/;
+/** "En Francia", "Desde Trump": a preposition that opens the claim is not part of the name after it. */
+const PREPOSITION = /^(?:en|con|por|para|desde|durante|segun|tras|sin|sobre|entre|hasta|contra|ante)$/;
 const FUNCTION_WORD = /^(?:el|la|lo|un|una|de|del|al|a|y|e|o|u|su|se|le|que|este|esta|esto|ese|esa|eso|aquel|aquella|yo|llamada)$/;
 const ROMAN = /^[IVXLCDM]+$/;
 const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -185,7 +187,7 @@ export function groundClaim(claim: string, quote: string, heard: string, brief: 
     const parts = run[0].split(" ");
     const next = normalize(claim.slice(run.index + run[0].length)).split(" ")[0]!;
     const opens = (raw: string, i: number) => run.index === 0 && i === 0
-      && (OPENER.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw) || AFTER_OPENER.test(next))));
+      && (OPENER.test(normalize(raw)) || PREPOSITION.test(normalize(raw)) || /ó$/.test(raw) || (parts.length === 1 && (/^L[oa]s$/.test(raw) || AFTER_OPENER.test(next))));
     const names = parts.filter((raw, i) => {
       const w = normalize(raw);
       return w && !/\d/.test(raw) && !ROMAN.test(raw) && !FUNCTION_WORD.test(w) && !GENERIC.has(w) && !opens(raw, i) && !(spain && w === "espana");

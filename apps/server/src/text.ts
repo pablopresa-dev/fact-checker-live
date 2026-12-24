@@ -269,6 +269,64 @@ function changedWording(a: string, b: string, swaps: number): boolean {
   });
 }
 
+/** Nouns that only introduce the matter: in "la situación de la economía" and "la tasa de paro" it comes after them. */
+const CARRIER = /^(?:situacion|estado|tema|cuestion|problema|asunto|caso|numero|cifra|cantidad|total|nivel|tasa|indice|conjunto)(?:e?s)?$/;
+/** Acronyms everybody also says in words, beyond the initials ("PIB", "producto interior bruto"). */
+const SPOKEN_ACRONYM: Record<string, RegExp> = { smi: /\bsalario minimo\b/, ipc: /\binflacion\b/ };
+
+/** What a claim talks about: its nouns with an article and no preposition in front, and what each noun is "de". */
+function topics(s: string): { heads: Word[]; of: Map<string, Word> } {
+  const list = words(s);
+  const caps = s === s.toUpperCase() ? [] : (s.match(/(?<!\p{L})\p{Lu}{2,6}(?!\p{L})/gu) ?? []).map(normalize);
+  // "De Madrid" is a place, left to conflictingDetails; "el Ibex" and "del IVA" are matters like "la inflación".
+  const matter = (w: Word | undefined) => !!w && w.content && (!w.name || caps.includes(w.key));
+  const complement = (i: number) => {
+    if (!/^(?:de|del)$/.test(list[i + 1]?.key ?? "")) return undefined;
+    return ARTICLE.test(list[i + 2]?.key ?? "") ? i + 3 : i + 2;
+  };
+  const heads: Word[] = [];
+  const of = new Map<string, Word>();
+  list.forEach((w, i) => {
+    const c = w.content ? complement(i) : undefined;
+    if (c !== undefined && matter(list[c])) of.set(w.key, list[c]!);
+    if (!ARTICLE.test(w.key) || /^(?:en|de|desde|a|para|hacia|por|con|contra|segun|sobre|tras|durante|hasta|sin|entre|ante)$/.test(list[i - 1]?.key ?? "")) return;
+    let head = i + 1;
+    if (CARRIER.test(list[head]?.key ?? "")) head = complement(head) ?? head + 1;
+    if (list[head]?.content) heads.push(list[head]!);
+  });
+  return { heads, of };
+}
+
+/**
+ * Two parallel claims about different matters: "la economía empeoró desde 2020" and "la situación de la sanidad pública
+ * empeoró desde 2020". However many words each matter takes and whatever else they share, one is not a rewording of the
+ * other. With `quote`, the words both were taken from, only matters named in it count: another noun is wording that drifted.
+ */
+export function separateTopics(a: string, b: string, quote?: string): boolean {
+  const wa = words(a), wb = words(b);
+  const heard = quote === undefined ? undefined : words(quote);
+  const own = (w: Word, other: Word[], text: string) => {
+    if (other.some((o) => o.content && sameWord(w.key, o.key))) return false;
+    if (heard && !heard.some((o) => o.content && sameWord(w.key, o.key))) return false;
+    if (!w.name) return true;
+    const initials = normalize(text).split(" ").filter((t) => !STOPWORDS.has(t)).map((t) => t[0]).join("");
+    return !initials.includes(w.key) && !SPOKEN_ACRONYM[w.key]?.test(normalize(text));
+  };
+  const x = topics(a), y = topics(b);
+  const mine = x.heads.filter((w) => own(w, wb, b)), theirs = y.heads.filter((w) => own(w, wa, a));
+  if (mine.length && theirs.length) return true;
+  // "El precio de la luz" and "el precio del alquiler de vivienda".
+  return [...x.of].some(([noun, w]) => own(w, wb, b)
+    && [...y.of].some(([other, o]) => sameWord(noun, other) && own(o, wa, a)));
+}
+
+/** `later` repeats `earlier` and adds one more matter to it: "la economía empeoró" and "la economía y la sanidad empeoraron". */
+export function addsTopic(earlier: string, later: string): boolean {
+  const before = words(earlier), list = words(later);
+  return list.some((w, i) => w.content && ARTICLE.test(list[i - 1]?.key ?? "") && /^(?:y|e|ni)$/.test(list[i - 2]?.key ?? "")
+    && !before.some((o) => o.content && sameWord(w.key, o.key)));
+}
+
 /** What each number is a number of: "%", "millones|euros", "|viviendas". Years and lone numbers have nothing. */
 function units(s: string): Map<string, string[]> {
   const list = normalize(s.replace(/\s+por ciento\b/gi, "%")).split(" ").filter(Boolean);
@@ -342,8 +400,8 @@ function oppositeStance(a: string, b: string): boolean {
 
 /**
  * Whether two claims state different facts, so one cannot take the other's verdict: changed negation, direction,
- * figures, months, names or units (conflictingDetails and changedUnits) and, unless `swaps` is 0, a changed subject,
- * subgroup, place or quantifier (changedWording). A detector that already judged two claims the same allows 1 swapped
+ * figures, months, names or units (conflictingDetails and changedUnits) and, unless `swaps` is 0, another matter
+ * (separateTopics) or a changed subject, subgroup, place or quantifier (changedWording). A detector that already judged two claims the same allows 1 swapped
  * word; 0 is for two quotes of the same speech, where one misheard word must not split a card.
  */
 export function differentFacts(a: string, b: string, swaps = 2): boolean {
@@ -351,7 +409,7 @@ export function differentFacts(a: string, b: string, swaps = 2): boolean {
   // "Alguien robó dinero" must not pass its verdict to whoever is named next.
   if (otherStatement(a, b) || oppositeStance(a, b) || anonymousSubject(a) !== anonymousSubject(b)) return true;
   const x = normalize(a), y = normalize(b);
-  return swaps > 0 && x !== y && comparisonChange(x, y) !== "equivalent" && changedWording(a, b, swaps);
+  return swaps > 0 && x !== y && comparisonChange(x, y) !== "equivalent" && (separateTopics(a, b) || changedWording(a, b, swaps));
 }
 
 /** A combined claim in its parts: "comprar es un 76 % más caro", "alquilar un 45 %". Commas inside numbers stay. */
@@ -505,9 +563,13 @@ export function completedInterimText(text: string): string {
   return last ? text.slice(0, last.index + last[0].length).trim() : "";
 }
 
+/** A short piece that leans on the previous sentence: an answer, a correction or a figure on its own. */
+const LEANS = /^[¿¡"«]*(?:no|sí|perd[oó]na?|disculpa|digo|quiero decir|mejor dicho|corrijo|rectifico)[,. ]|^(?:un|una|en|de|del|y|e|o|pero|\d\S*)\s/iu;
+
 /**
- * Splits transcript text into sentences for per-sentence classification. Very short pieces
- * ("¿no?", "Vale.") are glued to the previous sentence; very long run-ons are cut at a comma.
+ * Splits transcript text into sentences for per-sentence classification. Fillers under 12 characters ("¿no?", "Vale.")
+ * and pieces under `min` that lean on their neighbour ("No, en abril.", "¿Cuánto? Un tres por ciento.") are glued; two
+ * short statements in a row ("El paro bajó. La inflación subió.") stay apart. Very long run-ons are cut at a comma.
  */
 export function splitSentences(text: string, min = 35, max = 320): string[] {
   const raw = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?…])\s+(?=[¿¡"«]?\p{Lu}|\d|[¿¡])/u);
@@ -516,7 +578,10 @@ export function splitSentences(text: string, min = 35, max = 320): string[] {
     const s = piece.trim();
     if (!s) continue;
     const prev = out.length - 1;
-    if (prev >= 0 && (s.length < min || out[prev]!.length < min)) out[prev] += " " + s;
+    const filler = Math.min(12, min);
+    const glued = prev >= 0 && (s.length < filler || (s.length < min && LEANS.test(s))
+      || out[prev]!.length < filler || (out[prev]!.length < min && out[prev]!.endsWith("?")));
+    if (glued) out[prev] += " " + s;
     else out.push(s);
   }
   return out.flatMap((s) => {
@@ -683,6 +748,8 @@ const ANYWHERE_REFERENCE: { pattern: RegExp; resolvedBy: RegExp }[] = [
 ];
 /** "El alquiler cuesta el doble": than what? */
 const BARE_MULTIPLE = /\b(?:el (?:doble|triple|cuadruple)|la mitad)\b(?! (?:de|del|que|mas|menos)\b)/;
+/** "La inmigración lo mismo", "El turismo también", "En Francia pasó igual": the predicate is in another sentence. */
+const NO_PREDICATE = /^(?:en )?(?:(?:el|la|los|las) )?\p{L}+(?: (?:de|del|en)(?: (?:el|la|los|las))? \p{L}+)*(?: (?:pasa|paso|ocurre|ocurrio|sucede|sucedio|ha pasado|ha ocurrido))? (?:lo mismo|igual|tambien|tampoco)$/u;
 const COMPARED = /\b(?:que|desde|respecto|frente|comparad[oa]s?|antes|hace|entre|ano|anos|mes|meses|siglo)\b|\d/;
 
 /**
@@ -691,7 +758,7 @@ const COMPARED = /\b(?:que|desde|respecto|frente|comparad[oa]s?|antes|hace|entre
  */
 export function openReference(claim: string): boolean {
   const c = normalize(claim);
-  if (OPENS_WITH_REFERENCE.test(c)) return true;
+  if (OPENS_WITH_REFERENCE.test(c) || NO_PREDICATE.test(c)) return true;
   for (const { pattern, resolvedBy } of ANYWHERE_REFERENCE) {
     const m = pattern.exec(c);
     if (m && !resolvedBy.test(c.slice(0, m.index))) return true;
