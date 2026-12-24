@@ -17,21 +17,23 @@ export function showNotice(key) {
   sheet.replaceSync(`
     :host { all: initial; }
     section { position: fixed; z-index: 2147483647; top: 16px; right: 16px; box-sizing: border-box;
-      width: min(340px, calc(100vw - 32px)); padding: 16px; border: 1px solid #475569; border-radius: 14px;
-      background: #141c2e; color: #f1f5f9; font: 14px/1.45 system-ui, sans-serif; box-shadow: 0 8px 24px rgb(0 0 0 / .4); }
+      width: min(340px, calc(100vw - 32px)); padding: 20px; border: 1px solid #17191c; border-radius: 20px;
+      background: #fff; color: #17191c; font: 15px/1.45 system-ui, sans-serif; }
     p { margin: 0 0 12px; }
-    strong { display: block; font-size: 15px; }
+    strong { display: block; font-size: 18px; line-height: 1.3; }
     div { display: flex; flex-wrap: wrap; gap: 8px; }
-    button { min-height: 36px; padding: 6px 12px; border: 1px solid #64748b; border-radius: 999px;
-      background: transparent; color: inherit; font: inherit; cursor: pointer; }
-    button.main { border-color: #facc15; background: #facc15; color: #0b0f19; font-weight: 700; }
-    button:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
+    button { min-height: 44px; padding: 8px 14px; border: 0; border-radius: 12px;
+      background: #e7e9e5; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+    button:hover { background: #cdd1cb; }
+    button.main { background: #17191c; color: #f3f4f2; font-weight: 700; }
+    button.main:hover { background: #3a3c3f; }
+    button:focus-visible { outline: 3px solid #1f45d1; outline-offset: 2px; }
   `);
   root.adoptedStyleSheets = [sheet];
 
   const box = document.createElement("section");
   box.lang = "es";
-  box.setAttribute("aria-label", "Aviso de ¿Es verdad?");
+  box.setAttribute("aria-label", "De hecho: aviso de reunión");
   const text = document.createElement("p");
   text.setAttribute("role", "status");
   const buttons = document.createElement("div");
@@ -41,7 +43,7 @@ export function showNotice(key) {
     host.remove();
     void send(action);
   };
-  for (const [action, label] of [["open", "Abrir ¿Es verdad?"], ["later", "Ahora no"], ["never", "No avisar en este sitio"]]) {
+  for (const [action, label] of [["open", "Abrir De hecho"], ["later", "Ahora no"], ["never", "No avisar en este sitio"]]) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
@@ -62,7 +64,7 @@ export function showNotice(key) {
   setTimeout(() => {
     const title = document.createElement("strong");
     title.textContent = "¿Estás en una reunión?";
-    text.append(title, "Puedes abrir ¿Es verdad? para comprobar lo que se diga. Todavía no escucha nada.");
+    text.append(title, "Puedes abrir De hecho para comprobar lo que se diga. Todavía no escucha nada.");
   }, 100);
   // Some services redirect at once. Only a notice that stayed on screen counts as shown.
   const timer = setTimeout(() => void send("shown"), 2000);

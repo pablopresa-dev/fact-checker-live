@@ -26,7 +26,6 @@ export function DebugPanel({ fc, onTyped }: { fc: FactCheck; onTyped: (text: str
     <details className="debug" open>
       <summary>Depuración</summary>
       <form
-        className="simulate"
         onSubmit={(e) => {
           e.preventDefault();
           if (text.trim()) onTyped(text.trim());
@@ -39,11 +38,11 @@ export function DebugPanel({ fc, onTyped }: { fc: FactCheck; onTyped: (text: str
           aria-label="Frase de prueba"
           placeholder="Escribe una frase para probar sin micro…"
         />
-        <button type="submit" disabled={fc.server !== "open"}>
+        <button type="submit" className="btn" disabled={fc.server !== "open"}>
           Probar
         </button>
       </form>
-      <p className="small">
+      <p className="hint">
         Voz a texto: {average(done.map((c) => c.timings.transcribeMs))} · Espera al detector:{" "}
         {average(done.map((c) => c.timings.settleMs))} · Detección: {average(done.map((c) => c.timings.detectMs))} · Espera a comprobar:{" "}
         {average(done.map((c) => c.timings.waitMs))} · Primer veredicto: {average(done.map((c) => c.timings.verifyMs))}
@@ -51,7 +50,7 @@ export function DebugPanel({ fc, onTyped }: { fc: FactCheck; onTyped: (text: str
         Total visible: {average(done.map(fc.latencyOf))} · Detector: {fc.detecting ? "ocupado" : "libre"}
       </p>
       {fc.config ? (
-        <p className="small">
+        <p className="hint">
           {fc.config.transcribeModel} · {fc.config.detectorModel} · {fc.config.verifier} ({fc.config.verifierModel})
           {fc.config.fastModel ? ` · rápido: ${fc.config.fastModel}` : ""}
           {engines.length ? ` · Usado: ${engines.join(", ")}` : ""}

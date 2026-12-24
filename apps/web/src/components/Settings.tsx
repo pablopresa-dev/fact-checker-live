@@ -1,4 +1,6 @@
+import { useState, type ReactNode } from "react";
 import type { Mode } from "@fcl/shared";
+import { Dialog } from "./Dialog";
 import { LANGUAGES, MODES, type Language } from "./model";
 
 export interface SettingsProps {
@@ -8,58 +10,60 @@ export interface SettingsProps {
   onLanguage: (language: Language) => void;
 }
 
-export function ModePicker({ mode, onMode }: Pick<SettingsProps, "mode" | "onMode">) {
+/** Out of the way until somebody asks for it. */
+export function SettingsMenu({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="modes" role="group" aria-label="Cuándo avisar">
-      {(Object.keys(MODES) as Mode[]).map((m) => (
-        <button
-          key={m}
-          type="button"
-          className={mode === m ? "active" : ""}
-          aria-pressed={mode === m}
-          onClick={() => onMode(m)}
-          title={MODES[m].hint}
-        >
-          {MODES[m].name}
+    <>
+      <button type="button" className="quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        Ajustes
+      </button>
+      {open ? (
+        <Dialog title="Ajustes" onClose={() => setOpen(false)}>
+          {children}
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
+
+interface ChoiceProps<T extends string> {
+  name: string;
+  options: readonly (readonly [T, string])[];
+  value: T;
+  onChange: (value: T) => void;
+  className?: string;
+}
+
+/** One option among a few, all of them in sight. */
+export function Choice<T extends string>({ name, options, value, onChange, className = "" }: ChoiceProps<T>) {
+  return (
+    <div className={`choice ${className}`} role="group" aria-label={name}>
+      {options.map(([key, text]) => (
+        <button key={key} type="button" aria-pressed={key === value} onClick={() => onChange(key)}>
+          {text}
         </button>
       ))}
     </div>
   );
 }
 
-export function LanguagePicker({ language, onLanguage }: Pick<SettingsProps, "language" | "onLanguage">) {
-  return (
-    <div className="modes languages" role="group" aria-label="Idioma de la conversación">
-      {(Object.keys(LANGUAGES) as Language[]).map((key) => (
-        <button
-          key={key}
-          type="button"
-          className={language === key ? "active" : ""}
-          aria-pressed={language === key}
-          onClick={() => onLanguage(key)}
-          title={LANGUAGES[key].name}
-        >
-          {key}
-        </button>
-      ))}
-    </div>
-  );
-}
+const MODE_OPTIONS = (Object.keys(MODES) as Mode[]).map((m) => [m, MODES[m].name] as const);
+const LANGUAGE_OPTIONS = (Object.keys(LANGUAGES) as Language[]).map((l) => [l, l] as const);
 
-/** The same choices with room to explain them, before starting. */
-export function Settings(props: SettingsProps) {
+/** `heard`: the language it is hearing, when it finds out by itself. */
+export function Settings({ heard, mode, onMode, language, onLanguage }: SettingsProps & { heard?: string }) {
   return (
-    <div className="settings">
-      <div>
-        <span className="field-label">Cuándo avisar</span>
-        <ModePicker {...props} />
-        <p className="hint">{MODES[props.mode].hint}</p>
-      </div>
-      <div>
-        <span className="field-label">Idioma</span>
-        <LanguagePicker {...props} />
-        <p className="hint">{LANGUAGES[props.language].name}</p>
-      </div>
-    </div>
+    <>
+      <span className="field-label">Cuándo avisar</span>
+      <Choice name="Cuándo avisar" options={MODE_OPTIONS} value={mode} onChange={onMode} />
+      <p className="hint two">{MODES[mode].hint}</p>
+      <span className="field-label">Idioma</span>
+      <Choice name="Idioma de la conversación" options={LANGUAGE_OPTIONS} value={language} onChange={onLanguage} />
+      <p className="hint">
+        {LANGUAGES[language].name}
+        {language === "Auto" && heard ? `: ahora oye ${heard}` : ""}
+      </p>
+    </>
   );
 }

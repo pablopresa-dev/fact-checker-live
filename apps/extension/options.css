@@ -1,16 +1,18 @@
-:root { color-scheme: dark; }
-body { margin: 0; background: #070a12; color: #f1f5f9; font: 16px/1.5 system-ui, sans-serif; }
-main { max-width: 620px; margin: 0 auto; padding: 32px 20px; }
-h1 { font-size: 24px; }
-h2 { margin-top: 32px; font-size: 18px; }
-p { color: #cbd5e1; }
-fieldset, form { margin: 24px 0; padding: 16px 20px; border: 1px solid #475569; border-radius: 14px; }
-legend, form label { font-weight: 700; }
-#services label { display: flex; gap: 10px; align-items: center; min-height: 40px; }
-input[type="checkbox"] { width: 20px; height: 20px; }
-input[type="text"] { box-sizing: border-box; width: 100%; margin-bottom: 10px; padding: 10px; border: 1px solid #64748b; border-radius: 8px;
-  background: #141c2e; color: inherit; font: inherit; }
-button { min-height: 40px; padding: 8px 18px; border: 0; border-radius: 999px; background: #facc15; color: #0b0f19; font: inherit;
-  font-weight: 700; cursor: pointer; }
-:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
-#status { min-height: 1.5em; color: #fde68a; }
+:root { color-scheme: light; }
+body { margin: 0; background: #f3f4f2; color: #17191c; font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 620px; margin: 0 auto; padding: 40px 20px; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { margin-top: 36px; font-size: 22px; line-height: 1.2; }
+p { color: #5b6167; }
+fieldset, form { margin: 24px 0; padding: 20px 24px; border: 0; border-radius: 24px; background: #fff; }
+legend { float: left; width: 100%; padding: 0; }
+legend, form label { font-size: 19px; font-weight: 700; }
+#services label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+input[type="checkbox"] { width: 22px; height: 22px; accent-color: #1f45d1; }
+input[type="text"] { box-sizing: border-box; width: 100%; min-height: 48px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid #858b87;
+  border-radius: 12px; background: #fff; color: inherit; font: inherit; }
+button { min-height: 48px; padding: 8px 22px; border: 0; border-radius: 14px; background: #17191c; color: #f3f4f2; font: inherit; font-weight: 700;
+  cursor: pointer; }
+button:hover { background: #3a3c3f; }
+:focus-visible { outline: 3px solid #1f45d1; outline-offset: 3px; }
+#status { min-height: 1.5em; color: #17191c; font-weight: 600; }

@@ -1,47 +1,42 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { LABEL_TEXT, type Claim, type VerdictFrom } from "@fcl/shared";
-import { GAP_TEXT, LABEL_ICON, UNCONFIRMED_TEXT, beforeText, factOf, labelOf, pendingText, rectifiedText, whoSaid } from "./model";
-import { SearchSuggestions, SourcesList, SpectrumBar } from "./Sources";
+import { Joining, Logo } from "./Logo";
+import { GAP_TEXT, UNCONFIRMED_TEXT, deepText, factOf, labelOf, pendingText, rectifiedText, whoSaid } from "./model";
+import { SearchSuggestions, SourcesList, kindsOf } from "./Sources";
 
 const time = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
 
-/** The verdict in words. Color only repeats what the word already says. */
-export function VerdictWord({ claim: c, size = "" }: { claim: Claim; size?: "sm" | "lg" | "" }) {
-  const done = c.status === "done";
-  const label = labelOf(c);
+/** The class that gives the word of the verdict its color. */
+export const toneOf = (c: Claim) => (c.status === "done" ? labelOf(c) : "pending");
+
+export const Time = ({ claim: c }: { claim: Claim }) => (
+  <time dateTime={new Date(c.createdAt).toISOString()}>{time.format(c.createdAt)}</time>
+);
+
+export const Cite = ({ claim: c, as: Tag = "p" }: { claim: Claim; as?: "p" | "h2" | "span" }) => <Tag className="cite">«{c.claim}»</Tag>;
+
+/** The verdict as the end of the name of the app: «De hecho: falso.» Without a verdict there is no fact to announce. */
+export function Verdict({ claim: c }: { claim: Claim }) {
+  if (c.status !== "done") return <p className="verdict plain">{pendingText(c)}</p>;
   return (
-    <span className={`verdict-badge ${size} ${done ? label : c.status}`}>
-      {c.status === "checking" ? <span className="spinner sm" aria-hidden="true" /> : null}
-      {done ? <span aria-hidden="true">{LABEL_ICON[label]}</span> : null}
-      {done ? LABEL_TEXT[label] : pendingText(c)}
-    </span>
+    <p className="verdict">
+      <Logo /> {LABEL_TEXT[labelOf(c)].toLowerCase()}.
+    </p>
   );
 }
 
-export function Who({ claim: c, withTime = false }: { claim: Claim; withTime?: boolean }) {
-  const who = whoSaid(c);
-  return (
-    <span className="who">
-      {who ? <span className={`speaker ${c.attribution ?? c.speaker}`}>{who}</span> : null}
-      {withTime ? <time dateTime={new Date(c.createdAt).toISOString()}>{time.format(c.createdAt)}</time> : null}
-    </span>
-  );
-}
-
-const FROM_TEXT: Record<VerdictFrom, string> = {
-  fast: "Veredicto de la comprobación rápida.",
-  deep: "Veredicto tras leer páginas completas.",
-  factcheck: "Veredicto de un verificador humano.",
-  cache: "Veredicto de una comprobación anterior de hoy.",
-};
+/** Only the word, for the lists. */
+export const VerdictWord = ({ claim: c, as: Tag = "p" }: { claim: Claim; as?: "p" | "span" }) => (
+  <Tag className="verdict">{c.status === "done" ? LABEL_TEXT[labelOf(c)] : pendingText(c)}</Tag>
+);
 
 /** The short form of a disagreement, for the views that have no room for its reasons. It is never left out. */
-export function Disagreement({ claim: c }: { claim: Claim }) {
+export function Disagreement({ claim: c, as: Tag = "p" }: { claim: Claim; as?: "p" | "span" }) {
   if (!c.second) return null;
   return (
-    <p className="disagrees">
-      <span aria-hidden="true">⚠</span> Una segunda comprobación no coincide: {LABEL_TEXT[c.second.label]}
-    </p>
+    <Tag className="disagrees">
+      Una segunda comprobación no coincide: <b className={c.second.label}>{LABEL_TEXT[c.second.label].toLowerCase()}</b>
+    </Tag>
   );
 }
 
@@ -50,9 +45,18 @@ export function Rectified({ claim: c, all }: { claim: Claim; all: Claim[] }) {
   const later = rectifiedText(c, all);
   return (
     <>
-      {later ? <p className="rectified">{later}</p> : null}
-      {c.corrects ? <p className="rectified">Corrige lo dicho antes</p> : null}
+      {later ? <p className="who rectified">{later}</p> : null}
+      {c.corrects ? <p className="who rectified">Corrige lo dicho antes.</p> : null}
     </>
+  );
+}
+
+function Block({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="block">
+      <h3>{title}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -68,91 +72,122 @@ export function Question({ text }: { text: string }) {
     }
   };
   return (
-    <div className="question">
-      <p>Para aclararlo: {text}</p>
-      <button type="button" onClick={() => void copy()} aria-label={`Copiar la pregunta: ${text}`}>
-        Copiar
-      </button>
-      <span className="small" role="status">
-        {copied === "yes" ? "Copiada" : copied === "failed" ? "El navegador no deja copiar: selecciónala tú." : ""}
-      </span>
+    <Block title="Para aclararlo">
+      <p>{text}</p>
+      <div className="question">
+        <button type="button" className="btn" onClick={() => void copy()} aria-label={`Copiar la pregunta: ${text}`}>
+          Copiar
+        </button>
+        <span role="status">{copied === "yes" ? "Copiada" : copied === "failed" ? "El navegador no deja copiar: selecciónala tú." : ""}</span>
+      </div>
+    </Block>
+  );
+}
+
+function SecondCheck({ claim: c }: { claim: Claim }) {
+  if (!c.second) return null;
+  return (
+    <>
+      <p>{c.second.summary}</p>
+      <SourcesList sources={c.second.sources} name="Fuentes de la segunda comprobación" />
+    </>
+  );
+}
+
+function Related({ claim: c }: { claim: Claim }) {
+  if (!c.related?.length) return null;
+  return (
+    <Block title="Verificadores que han tratado el tema">
+      <SourcesList sources={c.related} name="Artículos de verificadores" />
+    </Block>
+  );
+}
+
+/** «Profundizar» and what comes of it, always in the same place and without letting go of the focus. */
+function Deep({ claim: c, canDeepen, onDeepen }: Pick<ClaimProps, "claim" | "canDeepen" | "onDeepen">) {
+  const box = useRef<HTMLDivElement>(null);
+  const { deep } = c;
+  const again = deep?.status === "error" || deep?.status === "kept";
+  if (c.status !== "done" || (!deep && !canDeepen)) return null;
+  return (
+    <div className="deep" ref={box} tabIndex={-1}>
+      <div role="status">
+        {deep?.status === "running" ? (
+          <p className="reading">
+            <Joining />
+            Leyendo páginas completas… Puede tardar hasta 40 segundos.
+          </p>
+        ) : deep?.status === "done" ? (
+          <Block title="Comprobado a fondo">
+            <p>{deepText(c)}</p>
+          </Block>
+        ) : deep?.note ? (
+          <p>{deep.note}</p>
+        ) : c.doubtful && !c.second ? (
+          <p>Las fuentes no lo dejan del todo claro.</p>
+        ) : null}
+      </div>
+      {canDeepen ? (
+        <button
+          type="button"
+          className="btn"
+          title="Lee páginas completas. Puede tardar hasta 40 segundos."
+          onClick={() => {
+            // The button is about to go: the focus waits for the result here.
+            box.current?.focus({ preventScroll: true });
+            onDeepen();
+          }}
+        >
+          {again ? "Profundizar otra vez" : "Profundizar"}
+        </button>
+      ) : null}
     </div>
   );
 }
 
-/** What is known besides the verdict: whether the second check agrees, human reviews and the deep check. */
-function MoreChecks({ claim: c, canDeepen, onDeepen }: Pick<Props, "claim" | "canDeepen" | "onDeepen">) {
-  const before = beforeText(c);
+/** Whether the other check has anything to add. */
+function Completing({ claim: c }: { claim: Claim }) {
+  if (c.completing)
+    return (
+      <p className="reading" role="status">
+        <Joining />
+        Segunda comprobación en marcha…
+      </p>
+    );
+  return c.unconfirmed ? <p>{UNCONFIRMED_TEXT[c.unconfirmed]}</p> : null;
+}
+
+const FROM_TEXT: Record<VerdictFrom, string> = {
+  fast: "Veredicto de la comprobación rápida.",
+  deep: "Veredicto tras leer páginas completas.",
+  factcheck: "Veredicto de un verificador humano.",
+  cache: "Veredicto de una comprobación anterior de hoy.",
+};
+
+/** For whoever wants to know more: it must not compete with the verdict. */
+function Small({ claim: c }: { claim: Claim }) {
+  const repeats = c.repeats ?? [];
+  const last = repeats.at(-1);
+  const kinds = kindsOf(c.sources);
   return (
     <>
-      {c.completing ? (
-        <p className="working" role="status">
-          <span className="spinner sm" aria-hidden="true" /> Segunda comprobación en marcha…
+      {c.second?.explanation ? <p>Segunda comprobación: {c.second.explanation}</p> : null}
+      {c.passageGap ? <p>{GAP_TEXT[c.passageGap]}</p> : null}
+      {kinds ? <p>Tipos de fuente: {kinds}.</p> : null}
+      {c.from ? <p>{FROM_TEXT[c.from]}</p> : null}
+      {c.note ? <p>{c.note}</p> : null}
+      <p>Se ha oído: «{c.quote}»</p>
+      {last ? (
+        <p>
+          Repetido {repeats.length === 1 ? "una vez" : `${repeats.length} veces`}
+          {last.speaker ? `, la última por ${last.speaker === "yo" ? "ti" : "la llamada"}` : ""}: «{last.quote}»
         </p>
-      ) : null}
-      {c.unconfirmed ? <p className="small">{UNCONFIRMED_TEXT[c.unconfirmed]}</p> : null}
-      {c.second ? (
-        <section className="second" aria-label="Segunda comprobación">
-          <Disagreement claim={c} />
-          <p>{c.second.summary}</p>
-          <SourcesList sources={c.second.sources} name="Fuentes de la segunda comprobación" />
-        </section>
-      ) : null}
-      {c.related?.length ? (
-        <section className="related" aria-label="Verificadores que han tratado el tema">
-          <span className="field-label">Verificadores que han tratado el tema</span>
-          <SourcesList sources={c.related} name="Artículos de verificadores" />
-        </section>
-      ) : null}
-      {c.deep?.status === "running" ? (
-        <p className="working" role="status">
-          <span className="spinner sm" aria-hidden="true" /> Leyendo páginas completas… Puede tardar hasta 40 segundos.
-        </p>
-      ) : null}
-      {c.deep?.note ? (
-        <p className="small" role="status">
-          {c.deep.note}
-        </p>
-      ) : null}
-      {before ? <p className="small">{before}</p> : null}
-      {canDeepen ? (
-        <div className="deepen">
-          <button type="button" className="check-btn" onClick={onDeepen} title="Lee páginas completas. Puede tardar hasta 40 segundos.">
-            {c.deep?.status === "error" || c.deep?.status === "kept" ? "Profundizar otra vez" : "Profundizar"}
-          </button>
-          {c.doubtful && !c.second && !c.deep ? <span className="small">Las fuentes no lo dejan del todo claro.</span> : null}
-        </div>
       ) : null}
     </>
   );
 }
 
-/** Why, for whoever wants to know more: it must not compete with the verdict. */
-function Details({ claim: c }: { claim: Claim }) {
-  const repeats = c.repeats ?? [];
-  const last = repeats.at(-1);
-  return (
-    <details className="details">
-      <summary>Más detalles</summary>
-      {c.explanation ? <p>{c.explanation}</p> : null}
-      {c.consensus ? <p>{c.consensus}</p> : null}
-      {c.second?.explanation ? <p>Segunda comprobación: {c.second.explanation}</p> : null}
-      {c.passageGap ? <p className="small">{GAP_TEXT[c.passageGap]}</p> : null}
-      <SpectrumBar sources={c.sources} />
-      {c.from ? <p className="small">{FROM_TEXT[c.from]}</p> : null}
-      {c.note ? <p className="small">{c.note}</p> : null}
-      <p className="small">Se ha oído: «{c.quote}»</p>
-      {last ? (
-        <p className="small">
-          Repetido {repeats.length === 1 ? "una vez" : `${repeats.length} veces`}
-          {last.speaker ? `, la última por ${last.speaker === "yo" ? "ti" : "la llamada"}` : ""}: «{last.quote}»
-        </p>
-      ) : null}
-    </details>
-  );
-}
-
-interface Props {
+export interface ClaimProps {
   claim: Claim;
   /** Every claim of the session, to find the one that corrects this. */
   all: Claim[];
@@ -162,43 +197,176 @@ interface Props {
   onDeepen: () => void;
 }
 
-/** Sentence, correct fact, sources: the same order everywhere. */
-export function VerdictBody({ claim: c, all, canCheck, onCheck, canDeepen, onDeepen }: Props) {
+const CheckButton = ({ claim: c, canCheck, onCheck }: Pick<ClaimProps, "claim" | "canCheck" | "onCheck">) =>
+  canCheck ? (
+    <button type="button" className="btn" onClick={onCheck}>
+      {c.status === "error" ? "Reintentar" : "Comprobar"}
+    </button>
+  ) : null;
+
+/** An explanation longer than this waits in «Más detalles». */
+const SHORT = 240;
+
+/** The one to read from across the table. */
+export function Lead({ onDismiss, ...props }: ClaimProps & { onDismiss: () => void }) {
+  const { claim: c, all } = props;
+  const who = whoSaid(c);
+  const done = c.status === "done";
+  const long = (c.explanation?.length ?? 0) > SHORT;
+  const left = c.sources.length > 0 || c.searchSuggestions || c.question || c.related?.length;
+  const right = c.consensus || c.completing || c.unconfirmed || c.deep || props.canDeepen;
+  return (
+    <article className={toneOf(c)}>
+      <div className="who-line">
+        <p className="who">
+          {who ? `${who}, ` : null}
+          <Time claim={c} />
+        </p>
+        <button type="button" className="quiet" onClick={onDismiss} aria-label={`Quitar de la pantalla: ${c.claim}`}>
+          Quitar
+        </button>
+      </div>
+      <Cite claim={c} as="h2" />
+      <Rectified claim={c} all={all} />
+      {c.status === "checking" ? (
+        <div className="sheet">
+          <p className="watching">
+            <Joining />
+            Comprobando…
+          </p>
+        </div>
+      ) : !done ? (
+        <div className="sheet">
+          <Verdict claim={c} />
+          {c.note && c.note !== pendingText(c) ? <p className="why">{c.note}</p> : null}
+          <CheckButton {...props} />
+          {c.question ? (
+            <div className="more">
+              <Question text={c.question} />
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div className="sheet arrive">
+          <Verdict claim={c} />
+          <p className="why">{factOf(c)}</p>
+          {c.explanation && !long ? <p className="explains">{c.explanation}</p> : null}
+          {c.second ? (
+            <section className="second" aria-label="Segunda comprobación">
+              <Disagreement claim={c} />
+              <SecondCheck claim={c} />
+            </section>
+          ) : null}
+          {left || right ? (
+            <div className="more">
+              {left ? (
+                <div>
+                  {c.sources.length ? (
+                    <Block title="Fuentes">
+                      <SourcesList sources={c.sources} />
+                    </Block>
+                  ) : null}
+                  {c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
+                  {c.question ? <Question text={c.question} /> : null}
+                  <Related claim={c} />
+                </div>
+              ) : null}
+              {right ? (
+                <div>
+                  {c.consensus ? (
+                    <Block title="Qué dicen">
+                      <p>{c.consensus}</p>
+                    </Block>
+                  ) : null}
+                  <Completing claim={c} />
+                  <Deep {...props} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <details className="details">
+            <summary>Más detalles</summary>
+            <div className="details-in">
+              {long ? <p>{c.explanation}</p> : null}
+              <Small claim={c} />
+            </div>
+          </details>
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** The other cards, in short. Each one is a button that takes the big place. */
+export function Short({ claim: c, onPick }: { claim: Claim; onPick: () => void }) {
+  const fact = factOf(c);
+  return (
+    <li className={toneOf(c)}>
+      <button type="button" id={`short-${c.id}`} onClick={onPick}>
+        <Cite claim={c} as="span" />
+        <VerdictWord claim={c} as="span" />
+        {fact ? <span className="why">{fact}</span> : null}
+        <Disagreement claim={c} as="span" />
+        {c.deep?.status === "running" ? <span className="why">Leyendo páginas completas…</span> : null}
+      </button>
+    </li>
+  );
+}
+
+/** What an entry of the history says of a claim. */
+export function EntryText({ claim: c, all }: Pick<ClaimProps, "claim" | "all">) {
   const fact = factOf(c);
   return (
     <>
-      <p className="claim-quote">{c.claim}</p>
       <Rectified claim={c} all={all} />
-      {fact ? <p className="verdict-summary">{fact}</p> : null}
-      {c.status === "candidate" && c.note ? <p className="small">{c.note}</p> : null}
-      <SourcesList sources={c.sources} />
-      {c.status === "done" && c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
-      {c.question ? <Question text={c.question} /> : null}
-      {c.status === "done" ? <MoreChecks claim={c} canDeepen={canDeepen} onDeepen={onDeepen} /> : null}
-      {canCheck ? (
-        <button type="button" className="check-btn" onClick={onCheck}>
-          {c.status === "error" ? "Reintentar" : "Comprobar"}
-        </button>
-      ) : null}
-      {c.status === "done" ? <Details claim={c} /> : null}
+      {fact ? <p className="why">{fact}</p> : null}
+      {c.explanation ? <p className="explains">{c.explanation}</p> : null}
+      {c.status === "candidate" && c.note ? <p className="explains">{c.note}</p> : null}
+      <Disagreement claim={c} />
     </>
   );
 }
 
-export function Card({ onDismiss, ...props }: Props & { onDismiss: () => void }) {
-  const c = props.claim;
+export function EntrySources({ claim: c }: { claim: Claim }) {
   return (
-    <article className={`card ${c.status === "done" ? labelOf(c) : c.status}`}>
-      <div className="card-head">
-        <VerdictWord claim={c} size="lg" />
-        <div className="card-head-right">
-          <Who claim={c} withTime />
-          <button type="button" className="x" onClick={onDismiss} aria-label={`Quitar de la pantalla: ${c.claim}`}>
-            ✕
-          </button>
+    <>
+      <SourcesList sources={c.sources} />
+      {c.status === "done" && c.searchSuggestions ? <SearchSuggestions html={c.searchSuggestions} /> : null}
+    </>
+  );
+}
+
+interface EntryMoreProps extends ClaimProps {
+  open: boolean;
+  onOpen: (open: boolean) => void;
+}
+
+/** The rest, and what can still be done about it. */
+export function EntryMore({ open, onOpen, ...props }: EntryMoreProps) {
+  const { claim: c } = props;
+  return (
+    <>
+      <CheckButton {...props} />
+      <details className="details" open={open} onToggle={(e) => onOpen(e.currentTarget.open)}>
+        <summary>Más detalles</summary>
+        <div className="details-in">
+          {c.consensus ? (
+            <Block title="Qué dicen">
+              <p>{c.consensus}</p>
+            </Block>
+          ) : null}
+          {c.second ? (
+            <Block title="Segunda comprobación">
+              <SecondCheck claim={c} />
+            </Block>
+          ) : null}
+          {c.question ? <Question text={c.question} /> : null}
+          <Related claim={c} />
+          <Completing claim={c} />
+          <Deep {...props} />
+          <Small claim={c} />
         </div>
-      </div>
-      <VerdictBody {...props} />
-    </article>
+      </details>
+    </>
   );
 }

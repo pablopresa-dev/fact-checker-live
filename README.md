@@ -1,4 +1,4 @@
-# ¿Es verdad? — fact-checker de sobremesa
+# De hecho — fact-checker de sobremesa
 
 Una web para el móvil que escucha la conversación de la mesa, detecta los datos que se pueden comprobar y los contrasta
 con fuentes. Las opiniones las deja en paz.
@@ -109,8 +109,8 @@ Con `?debug=1`, la web enseña las medias.
 
 ## Ficha de la conversación (opcional)
 
-Se rellena con **Añadir ficha** antes de empezar y se cambia con **Ficha** durante la sesión. Tema, participantes (nombre, quién es y, en una llamada, en qué lado está) y vocabulario. Sin ficha, los nombres
-funcionan como siempre. Con ella:
+Se rellena en **Ajustes**, con **Añadir ficha**, antes de empezar o durante la sesión, y ahí mismo se cambia. Tema,
+participantes (nombre, quién es y, en una llamada, en qué lado está) y vocabulario. Sin ficha, los nombres funcionan como siempre. Con ella:
 
 - El detector corrige nombres mal oídos y atribuye frases, pero solo si lo que se ha oído lo confirma. Si pone un
   nombre de la ficha que nadie ha dicho, ni siquiera su cargo, la afirmación espera como candidata.
@@ -175,11 +175,12 @@ también las normas de tu empresa.
 Una web no puede ver otras pestañas ni aplicaciones. Por eso el aviso va en una extensión aparte para Chrome y Edge, en
 `apps/extension`. Sin ella todo funciona igual: se abre la web y se empieza a mano.
 
-Al entrar en una reunión de Meet, Zoom o Teams **en el navegador**, sale un aviso con «Abrir ¿Es verdad?», «Ahora no» y
+Al entrar en una reunión de Meet, Zoom o Teams **en el navegador**, sale un aviso con «Abrir De hecho», «Ahora no» y
 «No avisar en este sitio», una vez por reunión. Abrir la aplicación no empieza nada: llega con «En una llamada» elegido
-y el foco en el botón. Escuchar exige pulsar ahí y elegir qué compartir en la ventana del navegador.
+y «Antes de empezar» abierto, con el foco en «Elegir qué compartir». Escuchar exige pulsar ahí y elegir qué compartir en
+la ventana del navegador.
 
-**Cuántos clics son.** Desde el aviso hasta estar escuchando, cuatro: «Abrir ¿Es verdad?», «Elegir qué compartir», la
+**Cuántos clics son.** Desde el aviso hasta estar escuchando, cuatro: «Abrir De hecho», «Elegir qué compartir», la
 pestaña de la reunión y «Compartir». Uno más si el audio no viene activado en esa ventana, y otro la primera vez, para
 permitir el micrófono.
 
@@ -201,7 +202,7 @@ Solo compara la dirección de la página. No lee nombres, participantes, chat ni
 nada fuera.
 
 - **Aplicaciones de escritorio de Zoom y Teams: no se pueden detectar** desde el navegador. Pulsa el icono de la
-  extensión, o Alt+Mayús+V, para abrir ¿Es verdad?. El atajo no pide permisos y se cambia en `chrome://extensions/shortcuts`.
+  extensión, o Alt+Mayús+V, para abrir De hecho. El atajo no pide permisos y se cambia en `chrome://extensions/shortcuts`.
 - No distingue la sala de espera, la reunión en curso y la pantalla de «has salido»: comparten dirección.
 - **Meet:** solo direcciones con código (`/abc-defg-hij`), no la portada.
 - **Zoom:** solo `/wc/…` con número de reunión en `app.zoom.us` y `zoom.us`. No avisa en la página del enlace (`/j/…`), que
