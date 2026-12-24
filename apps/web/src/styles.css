@@ -47,6 +47,7 @@ legend { padding: 0; }
 :focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
 [tabindex="-1"]:focus { outline: none; }
 q { quotes: "«" "»"; }
+:lang(en) q { quotes: "“" "”"; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- pieces ---------- */

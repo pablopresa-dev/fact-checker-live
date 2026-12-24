@@ -1,4 +1,4 @@
-import type { Guess, Label, Topic } from "@fcl/shared";
+import type { Guess, Label, Topic, UiLocale } from "@fcl/shared";
 import type { Place } from "../../components/model";
 import type { SavedSession } from "./datos";
 
@@ -74,9 +74,78 @@ const CONVERSACIONES: { title?: string; place: Place; daysAgo: number; hour: num
   },
 ];
 
-export function sesionesDeEjemplo(now: number): SavedSession[] {
+const CONVERSACIONES_EN: { title?: string; place: Place; daysAgo: number; hour: number; said: Dicho[] }[] = [
+  {
+    title: "Example: Thursday dinner", place: "persona", daysAgo: 1, hour: 21,
+    said: [
+      ["historia", V, "Humans landed on the Moon in 1969.", "Ana", V],
+      ["historia", F, "Napoleon was much shorter than average for his time.", "Luis", V],
+      ["historia", F, "Columbus proved the Earth was round.", "Ana", F],
+      ["historia", V, "The Spanish Constitution was approved by referendum in 1978.", "Marta"],
+      ["ciencia", F, "The Great Wall of China is visible to the naked eye from the Moon.", "Luis", F],
+      ["ciencia", V, "Sunlight takes about eight minutes to reach Earth.", "Marta", V],
+      ["ciencia", D, "Water boils at 100 degrees Celsius.", "Ana", V],
+      ["economia", D, "With inflation, the same salary buys less than five years ago.", "Luis"],
+      ["economia", D, "Buying a home beats renting.", "Ana"],
+      ["economia", S, "Apartments on this street have gone up by a third.", "Marta"],
+    ],
+  },
+  {
+    title: "Example: budget meeting", place: "llamada", daysAgo: 2, hour: 10,
+    said: [
+      ["economia", V, "The standard VAT rate in Spain is 21%.", "The call", V],
+      ["economia", D, "Raising prices always reduces sales.", "You", D],
+      ["economia", D, "Small businesses create most jobs.", "The call"],
+      ["economia", F, "The European Central Bank is headquartered in Brussels.", "The call", V],
+      ["economia", D, "Working from home increases productivity.", "You"],
+      ["economia", V, "Croatia has used the euro since 2023.", "You"],
+      ["tecnologia", V, "The first iPhone came out in 2007.", "The call"],
+      ["tecnologia", D, "Closing phone apps saves battery."],
+    ],
+  },
+  {
+    title: "Example: Sunday lunch", place: "persona", daysAgo: 5, hour: 16,
+    said: [
+      ["salud", F, "We only use 10% of our brain."],
+      ["salud", D, "You have to drink two liters of water a day.", "Marta", V],
+      ["salud", F, "Antibiotics cure the flu.", "Luis", F],
+      ["salud", V, "Smoking increases the risk of lung cancer.", "Luis", V],
+      ["salud", D, "A glass of wine a day is good for your heart."],
+      ["geografia", F, "The capital of Australia is Sydney.", "Marta"],
+      ["geografia", V, "Mount Teide is the highest peak in Spain.", "Luis"],
+      ["geografia", V, "Portugal and mainland Spain are in different time zones."],
+    ],
+  },
+  {
+    place: "persona", daysAgo: 16, hour: 19,
+    said: [
+      ["ciencia", V, "Bats are mammals.", "Ana"],
+      ["ciencia", F, "Lightning never strikes the same place twice."],
+      ["ciencia", V, "Venus is the hottest planet in the solar system."],
+      ["historia", V, "The Berlin Wall fell in 1989.", "Ana"],
+      ["historia", V, "World War II ended in 1945."],
+      ["historia", D, "Gutenberg invented the printing press."],
+      ["cultura", V, "Cervantes published the first part of Don Quixote in 1605."],
+      ["deporte", V, "Spain won the 2010 men's World Cup.", "Ana"],
+    ],
+  },
+  {
+    title: "Example: family call", place: "llamada", daysAgo: 48, hour: 20,
+    said: [
+      ["politica", V, "Spain's Congress of Deputies has 350 seats.", "You"],
+      ["politica", D, "Higher turnout always changes the outcome.", "The call"],
+      ["sociedad", D, "People read less than they used to.", "The call"],
+      ["sociedad", S, "There are more dogs than kids in our neighborhood.", "You"],
+    ],
+  },
+];
+
+export function sesionesDeEjemplo(now: number, locale: UiLocale = "es"): SavedSession[] {
+  const en = locale === "en";
+  const source = en ? CONVERSACIONES_EN : CONVERSACIONES;
+  const fallbackTitle = en ? "Example: afternoon at home" : "Ejemplo: tarde en casa";
   const today = new Date(now);
-  return CONVERSACIONES.map(({ title, place, daysAgo, hour, said }, i) => {
+  return source.map(({ title, place, daysAgo, hour, said }, i) => {
     const startedAt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo, hour, 12).getTime();
     return {
       v: 1,
@@ -84,7 +153,7 @@ export function sesionesDeEjemplo(now: number): SavedSession[] {
       startedAt,
       endedAt: startedAt + said.length * 4 * 60_000,
       place,
-      title: title ?? "Ejemplo: tarde en casa",
+      title: title ?? fallbackTitle,
       claims: said.map(([topic, label, claim, who, guess], j) => ({
         id: `ejemplo-${i + 1}-${j + 1}`,
         claim,

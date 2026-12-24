@@ -24,6 +24,7 @@ import type { Pronosticos } from "./features/pronostico/logica";
 import { Compartir } from "./features/tarjeta/Compartir";
 import { ComprobarTexto } from "./features/texto/ComprobarTexto";
 import type { Connect } from "./features/texto/comprobacion";
+import { LocaleProvider, initialLanguageFromUrl, resolveLocale } from "./lib/i18n";
 import { APP_NAME } from "./name";
 import "./styles.css";
 
@@ -35,9 +36,15 @@ import "./styles.css";
  */
 const query = new URLSearchParams(window.location.search);
 const oneOf = <T extends string>(key: string, options: readonly T[], fallback: T) => options.find((o) => o === query.get(key)) ?? fallback;
+const previewLanguage = initialLanguageFromUrl(window.location.search) ?? "ES";
+const previewLocale = resolveLocale(previewLanguage);
+document.documentElement.lang = previewLocale;
+
 const go = (changes: Record<string, string>) => {
   const next = new URLSearchParams(changes);
   if (query.get("barra") === "0") next.set("barra", "0");
+  const lang = query.get("lang");
+  if (lang) next.set("lang", lang);
   return `?${next}`;
 };
 
@@ -348,7 +355,7 @@ function useSampleListening(status: Listening["status"], extra: Partial<Listenin
 
 function useSettings() {
   const [mode, onMode] = useState<Mode>("radar");
-  const [language, onLanguage] = useState<Language>("Auto");
+  const [language, onLanguage] = useState<Language>(previewLanguage);
   return { mode, onMode, language, onLanguage };
 }
 
@@ -370,38 +377,41 @@ function HomeView({ at: frozen, first = place, supported = window.innerWidth > 8
   const settings = useSettings();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   return (
-    <Home
-      place={where}
-      onPlace={(p) => {
-        setFailure(undefined);
-        setWhere(p);
-      }}
-      callSupported={supported}
-      disabled={false}
-      starting={starting}
-      failure={failure}
-      act={frozen}
-      focusStart={false}
-      onFocused={noop}
-      onNumbers={() => window.location.assign(go({ vista: "numeros" }))}
-      onStart={() => {
-        setFailure(undefined);
-        setStarting(true);
-        timer.current = setTimeout(() => window.location.assign(go({ vista: "sesion", modo: where })), 900);
-      }}
-      onCancel={() => {
-        clearTimeout(timer.current);
-        setStarting(false);
-      }}
-    >
-      <Settings {...settings} />
-      <BriefButton brief={brief} place={where} connected onSave={setBrief} />
-    </Home>
+    <LocaleProvider locale={resolveLocale(settings.language)}>
+      <Home
+        place={where}
+        onPlace={(p) => {
+          setFailure(undefined);
+          setWhere(p);
+        }}
+        callSupported={supported}
+        disabled={false}
+        starting={starting}
+        failure={failure}
+        act={frozen}
+        focusStart={false}
+        onFocused={noop}
+        onNumbers={() => window.location.assign(go({ vista: "numeros" }))}
+        onToggleLocale={() => settings.onLanguage(resolveLocale(settings.language) === "en" ? "ES" : "EN")}
+        onStart={() => {
+          setFailure(undefined);
+          setStarting(true);
+          timer.current = setTimeout(() => window.location.assign(go({ vista: "sesion", modo: where })), 900);
+        }}
+        onCancel={() => {
+          clearTimeout(timer.current);
+          setStarting(false);
+        }}
+      >
+        <Settings {...settings} />
+        <BriefButton brief={brief} place={where} connected onSave={setBrief} />
+      </Home>
+    </LocaleProvider>
   );
 }
 
 const memory = almacenEnMemoria();
-const examples = almacenEnMemoria(sesionesDeEjemplo(Date.now()));
+const examples = almacenEnMemoria(sesionesDeEjemplo(Date.now(), previewLocale));
 
 const initialGuesses = (): Pronosticos => {
   if (view !== "estados") return {};
@@ -643,8 +653,8 @@ const bar = query.get("barra") !== "0";
 document.title = `${APP_NAME}, vista previa`;
 document.documentElement.style.setProperty("--preview-bar", bar ? "44px" : "0px");
 createRoot(document.getElementById("root")!).render(
-  <>
+  <LocaleProvider locale={previewLocale}>
     {bar ? <Bar /> : null}
     <Screen />
-  </>,
+  </LocaleProvider>,
 );

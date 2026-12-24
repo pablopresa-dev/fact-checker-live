@@ -1,4 +1,4 @@
-import type { ClientMsg, ServerMsg, SessionBrief } from "@fcl/shared";
+import type { ClientMsg, ServerMsg, SessionBrief, UiLocale } from "@fcl/shared";
 import { socketUrl } from "./origin";
 
 const ACCESS_KEY = "fcl_access_code";
@@ -52,6 +52,7 @@ export class ServerLink {
     private readonly onOpen: () => void,
     private readonly onStatus: (connected: boolean, resumed?: boolean) => void,
     private readonly onAuthError: () => void,
+    private readonly getLocale: () => UiLocale = () => "es",
   ) {
     this.connect();
   }
@@ -76,7 +77,13 @@ export class ServerLink {
       this.pending.set(msg.seq, msg);
       if (this.pending.size > 32) {
         this.pending.delete(this.pending.keys().next().value!);
-        this.onMessage({ type: "notice", level: "warn", text: "El corte se ha alargado. Alguna frase se ha quedado sin comprobar." });
+        this.onMessage({
+          type: "notice",
+          level: "warn",
+          text: this.getLocale() === "en"
+            ? "The outage lasted too long. Some sentences weren't checked."
+            : "El corte se ha alargado. Alguna frase se ha quedado sin comprobar.",
+        });
       }
     }
     if (this.ws?.readyState !== window.WebSocket.OPEN) return;
@@ -159,7 +166,13 @@ export class ServerLink {
         return;
       }
       if (event.code === 4429) {
-        this.onMessage({ type: "notice", level: "warn", text: "Se ha alcanzado el límite de esta red. Volveremos a intentarlo en un minuto." });
+        this.onMessage({
+          type: "notice",
+          level: "warn",
+          text: this.getLocale() === "en"
+            ? "This network has reached its limit. Retrying in a minute."
+            : "Se ha alcanzado el límite de esta red. Volveremos a intentarlo en un minuto.",
+        });
         this.retryTimer = setTimeout(() => this.connect(), 60_000);
         return;
       }

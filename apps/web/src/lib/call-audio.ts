@@ -1,3 +1,4 @@
+import type { UiLocale } from "@fcl/shared";
 import { prepareAudio, streamPcm, type AudioInput } from "./pcm";
 
 /**
@@ -67,18 +68,36 @@ export function callAudioSupported(): boolean {
     && "AudioWorkletNode" in globalThis;
 }
 
-async function askToShare(): Promise<MediaStream> {
+async function askToShare(locale: UiLocale = "es"): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getDisplayMedia(displayOptions());
   } catch (cause) {
     const name = cause instanceof Error || cause instanceof DOMException ? cause.name : "";
     if (name === "NotAllowedError") {
-      throw new CallAudioError("cancelled", "No se ha compartido la llamada. Pulsa otra vez y elige dónde la tienes abierta.", { cause });
+      throw new CallAudioError(
+        "cancelled",
+        locale === "en"
+          ? "The call wasn't shared. Click again and choose where it's open."
+          : "No se ha compartido la llamada. Pulsa otra vez y elige dónde la tienes abierta.",
+        { cause },
+      );
     }
     if (name === "InvalidStateError") {
-      throw new CallAudioError("cancelled", "El navegador necesita un clic para compartir la llamada. Pulsa otra vez.", { cause });
+      throw new CallAudioError(
+        "cancelled",
+        locale === "en"
+          ? "The browser needs a click to share the call. Click again."
+          : "El navegador necesita un clic para compartir la llamada. Pulsa otra vez.",
+        { cause },
+      );
     }
-    throw new CallAudioError("unsupported", "El navegador o el sistema no ha podido capturar la llamada.", { cause });
+    throw new CallAudioError(
+      "unsupported",
+      locale === "en"
+        ? "Your browser or system couldn't capture the call."
+        : "El navegador o el sistema no ha podido capturar la llamada.",
+      { cause },
+    );
   }
 }
 
@@ -86,18 +105,29 @@ export async function startCallAudio(
   onChunk: (base64: string, rms: number) => void,
   onEnded: () => void,
   report?: (running: boolean) => void,
+  locale: UiLocale = "es",
 ): Promise<AudioInput> {
   if (!callAudioSupported()) {
-    throw new CallAudioError("unsupported", "Este navegador no puede escuchar la llamada. Usa Chrome o Edge en un ordenador.");
+    throw new CallAudioError(
+      "unsupported",
+      locale === "en"
+        ? "This browser can't listen to calls. Use Chrome or Edge on a computer."
+        : "Este navegador no puede escuchar la llamada. Usa Chrome o Edge en un ordenador.",
+    );
   }
   const ctx = prepareAudio();
-  const shared = await askToShare().catch(err => { void ctx.close(); throw err; });
+  const shared = await askToShare(locale).catch(err => { void ctx.close(); throw err; });
   const release = () => shared.getTracks().forEach((t) => t.stop());
   const [audio] = shared.getAudioTracks();
   if (!audio) {
     void ctx.close();
     release();
-    throw new CallAudioError("no_audio", "Has compartido sin sonido. Pulsa otra vez y activa la opción de compartir también el audio.");
+    throw new CallAudioError(
+      "no_audio",
+      locale === "en"
+        ? "You shared without audio. Click again and enable sharing audio too."
+        : "Has compartido sin sonido. Pulsa otra vez y activa la opción de compartir también el audio.",
+    );
   }
 
   let pcm: AudioInput | undefined;
@@ -137,8 +167,19 @@ export async function startCallAudio(
   } catch (cause) {
     void ctx.close();
     finish();
-    throw new CallAudioError("unsupported", "No se ha podido leer el audio de la llamada.", { cause });
+    throw new CallAudioError(
+      "unsupported",
+      locale === "en" ? "Couldn't read the call's audio." : "No se ha podido leer el audio de la llamada.",
+      { cause },
+    );
   }
-  if (!pcm) throw new CallAudioError("cancelled", "Se ha dejado de compartir la llamada antes de empezar. Pulsa otra vez.");
+  if (!pcm) {
+    throw new CallAudioError(
+      "cancelled",
+      locale === "en"
+        ? "Call sharing stopped before starting. Click again."
+        : "Se ha dejado de compartir la llamada antes de empezar. Pulsa otra vez.",
+    );
+  }
   return { stop: () => void finish(), recover: () => pcm?.recover() };
 }

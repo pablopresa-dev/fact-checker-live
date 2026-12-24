@@ -1,4 +1,4 @@
-import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief } from "@fcl/shared";
+import { BRIEF_LIMITS, type BriefParticipant, type SessionBrief, type UiLocale } from "@fcl/shared";
 
 export interface ParticipantDraft extends BriefParticipant {
   id: number;
@@ -35,9 +35,16 @@ export function briefFrom(topic: string, people: ParticipantDraft[], words: stri
 }
 
 /** The brief in one line. */
-export function briefSummary(brief: SessionBrief): string {
+export function briefSummary(brief: SessionBrief, locale: UiLocale = "es"): string {
   const people = brief.participants?.length ?? 0;
   const terms = brief.vocabulary?.length ?? 0;
+  if (locale === "en") {
+    return [
+      brief.topic,
+      people ? `${people} ${people === 1 ? "participant" : "participants"}` : "",
+      terms ? `${terms} ${terms === 1 ? "term" : "terms"}` : "",
+    ].filter(Boolean).join(" · ");
+  }
   return [
     brief.topic,
     people ? `${people} ${people === 1 ? "participante" : "participantes"}` : "",

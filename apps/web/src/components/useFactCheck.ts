@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { briefVocabulary, type Claim, type ClientMsg, type Mode, type PublicConfig, type ServerMsg, type SessionBrief, type Speaker } from "@fcl/shared";
+import { briefVocabulary, type Claim, type ClientMsg, type Mode, type PublicConfig, type ServerMsg, type SessionBrief, type Speaker, type UiLocale } from "@fcl/shared";
 import { useCierre } from "../features/encuentro/useCierre";
 import { ServerLink, storedCode } from "../lib/server";
 import { isQuiet, type Notice, type ServerStatus, type TranscriptLine } from "./model";
@@ -10,7 +10,7 @@ const BUTTON_WINDOW_MS = 60_000;
 const voicesOf = (c: Claim) => [c, ...(c.repeats ?? [])].map((x) => x.speaker ?? "");
 
 /** Everything that arrives from our server, kept in memory only. */
-export function useFactCheck(mode: Mode) {
+export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
   const [server, setServer] = useState<ServerStatus>("opening");
   const [invite, setInvite] = useState<"needed" | "invalid" | "checking">();
   const [config, setConfig] = useState<PublicConfig>();
@@ -43,6 +43,8 @@ export function useFactCheck(mode: Mode) {
   knownIds.current = Object.keys(claims);
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
 
   const notify = useCallback((level: Notice["level"], text: string) => {
     const id = Date.now() + Math.random();
@@ -52,7 +54,7 @@ export function useFactCheck(mode: Mode) {
 
   const all = useMemo(() => Object.values(claims).sort((a, b) => b.createdAt - a.createdAt), [claims]);
   /** The topics and the common ground, which are only asked for at the end. */
-  const { temas, encuentro, pedir, recibir, cortar, vaciar } = useCierre(all, useCallback((msg: ClientMsg) => link.current?.send(msg), []));
+  const { temas, encuentro, pedir, recibir, cortar, vaciar } = useCierre(all, useCallback((msg: ClientMsg) => link.current?.send(msg), []), locale);
 
   useEffect(() => {
     const onServer = (msg: ServerMsg) => {
@@ -114,16 +116,17 @@ export function useFactCheck(mode: Mode) {
       }
       if (resumed) return;
       // A fresh process or an expired session can no longer finish the old checks.
+      const en = localeRef.current === "en";
       setClaims((prev) =>
         Object.fromEntries(
           Object.entries(prev).map(([id, c]) => [
             id,
             c.status === "checking" || c.status === "candidate"
-              ? { ...c, status: "error", note: "Se cortó la conexión antes de comprobarlo." }
+              ? { ...c, status: "error", note: en ? "Connection dropped before this could be checked." : "Se cortó la conexión antes de comprobarlo." }
               : c.completing
-                ? { ...c, completing: undefined, note: "Se cortó la conexión antes de la segunda comprobación." }
+                ? { ...c, completing: undefined, note: en ? "Connection dropped before the second check." : "Se cortó la conexión antes de la segunda comprobación." }
                 : c.deep?.status === "running"
-                  ? { ...c, deep: { status: "error", note: "Se cortó la conexión. Se mantiene el veredicto." } }
+                  ? { ...c, deep: { status: "error", note: en ? "Connection dropped. The verdict stays." : "Se cortó la conexión. Se mantiene el veredicto." } }
                   : c,
           ]),
         ),
@@ -132,9 +135,10 @@ export function useFactCheck(mode: Mode) {
     };
     const l = new ServerLink(
       onServer,
-      () => l.send({ type: "hello", mode: modeRef.current }),
+      () => l.send({ type: "hello", mode: modeRef.current, locale: localeRef.current }),
       onStatus,
       () => rejectInvite.current(),
+      () => localeRef.current,
     );
     link.current = l;
     return () => l.close();
@@ -148,6 +152,7 @@ export function useFactCheck(mode: Mode) {
   };
 
   useEffect(() => link.current?.send({ type: "set_mode", mode }), [mode]);
+  useEffect(() => link.current?.send({ type: "set_locale", locale }), [locale]);
 
   const sendText = useCallback((msg: Extract<ClientMsg, { type: "transcript" | "text_input" }>) => {
     const now = Date.now();

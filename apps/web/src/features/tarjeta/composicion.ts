@@ -1,5 +1,6 @@
+import type { UiLocale } from "@fcl/shared";
 import { APP_NAME } from "../../name";
-import { PIE, enMinuscula, type Contenido, type Veredicto } from "./contenido";
+import { enMinuscula, pieDe, type Contenido, type Veredicto } from "./contenido";
 
 /** Dónde va cada cosa en la imagen. No toca el canvas: recibe cómo medir y devuelve una lista de trazos. */
 
@@ -8,6 +9,15 @@ export const FORMATOS: Record<Formato, { nombre: string; ancho: number; alto: nu
   vertical: { nombre: "Vertical", ancho: 1080, alto: 1350 },
   cuadrada: { nombre: "Cuadrada", ancho: 1080, alto: 1080 },
 };
+
+const FORMATO_EN: Record<Formato, string> = {
+  vertical: "Portrait",
+  cuadrada: "Square",
+};
+
+export function formatoNombre(formato: Formato, locale: UiLocale = "es"): string {
+  return locale === "en" ? FORMATO_EN[formato] : FORMATOS[formato].nombre;
+}
 
 /** Ancho de un texto en píxeles. */
 export type Medir = (texto: string, peso: number, cuerpo: number) => number;
@@ -46,11 +56,11 @@ const CUERPOS: Record<Formato, { frase: [number, number]; dato: [number, number]
 const INTERLINEA = { frase: 1.1, veredicto: 1, dato: 1.27, fuente: 1.3, pie: 1.3 };
 
 /** Una palabra más ancha que la línea se parte: es mejor que salirse. */
-function trocea(palabra: string, ancho: number, mide: (t: string) => number): string[] {
+function trocea(palabra: string, ancho: number, mide: (t: string) => number, locale: UiLocale = "es"): string[] {
   if (mide(palabra) <= ancho) return [palabra];
   const trozos: string[] = [];
   let trozo = "";
-  for (const { segment } of new Intl.Segmenter("es").segment(palabra)) {
+  for (const { segment } of new Intl.Segmenter(locale).segment(palabra)) {
     if (trozo && mide(trozo + segment) > ancho) {
       trozos.push(trozo);
       trozo = "";
@@ -60,9 +70,9 @@ function trocea(palabra: string, ancho: number, mide: (t: string) => number): st
   return [...trozos, trozo];
 }
 
-function envuelve(texto: string, ancho: number, mide: (t: string) => number): string[] {
+function envuelve(texto: string, ancho: number, mide: (t: string) => number, locale: UiLocale = "es"): string[] {
   // «11 %» no se separa.
-  const palabras = texto.replace(/(\d) (?=[%€$°])/g, "$1\u00a0").split(" ").filter(Boolean).flatMap((p) => trocea(p, ancho, mide));
+  const palabras = texto.replace(/(\d) (?=[%€$°])/g, "$1\u00a0").split(" ").filter(Boolean).flatMap((p) => trocea(p, ancho, mide, locale));
   const lineas: string[] = [];
   for (const p of palabras) {
     const ultima = lineas.at(-1);
@@ -73,16 +83,16 @@ function envuelve(texto: string, ancho: number, mide: (t: string) => number): st
 }
 
 /** Líneas que caben en `ancho`, repartidas para que la última no se quede con una palabra suelta. */
-export function enLineas(texto: string, ancho: number, mide: (t: string) => number): string[] {
-  const lineas = envuelve(texto, ancho, mide);
+export function enLineas(texto: string, ancho: number, mide: (t: string) => number, locale: UiLocale = "es"): string[] {
+  const lineas = envuelve(texto, ancho, mide, locale);
   if (lineas.length < 2) return lineas;
   let [poco, justo] = [ancho / 2, ancho];
   while (justo - poco > 4) {
     const medio = (poco + justo) / 2;
-    if (envuelve(texto, medio, mide).length > lineas.length) poco = medio;
+    if (envuelve(texto, medio, mide, locale).length > lineas.length) poco = medio;
     else justo = medio;
   }
-  const repartidas = envuelve(texto, justo, mide);
+  const repartidas = envuelve(texto, justo, mide, locale);
   // Con menos ancho se podría haber partido una palabra que antes cabía entera.
   return repartidas.join(" ") === lineas.join(" ") ? repartidas : lineas;
 }
@@ -116,13 +126,13 @@ function ponRotulo(medir: Medir, x: number, y: number, cuerpo: number, puntos: s
 }
 
 /** Intenta componerlo a una escala: 1, lo más grande; 0, el mínimo legible. */
-function prueba(c: Contenido, formato: Formato, medir: Medir, escala: number): Trazo[] | undefined {
+function prueba(c: Contenido, formato: Formato, medir: Medir, escala: number, locale: UiLocale = "es"): Trazo[] | undefined {
   const { ancho, alto } = FORMATOS[formato];
   const util = ancho - 2 * MARGEN;
   const dentro = util - 2 * RELLENO;
   const parrafo = (texto: string, [max, min]: [number, number], peso: number, interlinea: number, cabe: number, color: string): Parrafo => {
     const cuerpo = Math.round(min + (max - min) * escala);
-    return { lineas: enLineas(texto, cabe, (t) => medir(t, peso, cuerpo)), cuerpo, peso, interlinea, color };
+    return { lineas: enLineas(texto, cabe, (t) => medir(t, peso, cuerpo), locale), cuerpo, peso, interlinea, color };
   };
   const cuerpos = CUERPOS[formato];
   const [fraseMax, fraseMin] = cuerpos.frase;
@@ -132,7 +142,7 @@ function prueba(c: Contenido, formato: Formato, medir: Medir, escala: number): T
   const fuente = c.fuente ? parrafo(c.fuente, cuerpos.fuente, 500, INTERLINEA.fuente, dentro, COLOR.suave) : undefined;
 
   // El veredicto llena el ancho de la ficha: en dos líneas si hay sitio y en una si hay mucho que contar.
-  const palabra = enMinuscula(c.label);
+  const palabra = enMinuscula(c.label, locale);
   const enUna = escala < 0.4;
   const espacio = 0.24;
   const anchoA100 = enUna
@@ -148,7 +158,7 @@ function prueba(c: Contenido, formato: Formato, medir: Medir, escala: number): T
 
   const anchoLogo = anchoRotulo(medir, LOGO_CUERPO);
   const pie: Parrafo = {
-    lineas: enLineas(PIE, Math.min(460, util - anchoLogo - 40), (t) => medir(t, 500, PIE_CUERPO)),
+    lineas: enLineas(pieDe(locale), Math.min(460, util - anchoLogo - 40), (t) => medir(t, 500, PIE_CUERPO), locale),
     cuerpo: PIE_CUERPO, peso: 500, interlinea: INTERLINEA.pie, color: COLOR.suave,
   };
   const yPie = alto - MARGEN - altoDe(pie) + 6;
@@ -184,11 +194,11 @@ function prueba(c: Contenido, formato: Formato, medir: Medir, escala: number): T
 }
 
 /** La letra más grande con la que cabe todo. Sin resultado, ni la frase sola cabe con letra legible. */
-export function componer(c: Contenido, formato: Formato, medir: Medir): Composicion | undefined {
+export function componer(c: Contenido, formato: Formato, medir: Medir, locale: UiLocale = "es"): Composicion | undefined {
   const corto: Contenido = { frase: c.frase, label: c.label };
   for (const contenido of [c, corto]) {
     for (let paso = 20; paso >= 0; paso--) {
-      const trazos = prueba(contenido, formato, medir, paso / 20);
+      const trazos = prueba(contenido, formato, medir, paso / 20, locale);
       if (trazos) return { trazos, recortada: contenido === corto };
     }
   }

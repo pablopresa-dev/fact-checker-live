@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Speaker } from "@fcl/shared";
+import type { Speaker, UiLocale } from "@fcl/shared";
 import { CallAudioError, startCallAudio } from "../lib/call-audio";
 import { startMic, type Mic } from "../lib/mic";
 import { prepareAudio, type AudioInput } from "../lib/pcm";
 import { Transcriber, TranscriptionLimit } from "../lib/transcriber";
-import { SPEAKER_NAME, type Channel, type ListenStatus, type Place } from "./model";
+import { speakerName, type Channel, type ListenStatus, type Place } from "./model";
 
 /** Sound level per channel, outside React: ten updates a second must not redraw the page. */
 export class Levels {
@@ -24,6 +24,7 @@ interface Options {
   languageCodes: readonly string[];
   /** Names the transcription should get right. */
   vocabulary: readonly string[];
+  locale?: UiLocale;
   onText(kind: "final" | "interim", text: string, speaker?: Speaker, speechEnd?: number): void;
   onError(message: string): void;
   onAuthError(): void;
@@ -34,20 +35,40 @@ type ChannelStatus = Exclude<ListenStatus, "paused">;
 const speakerOf = (channel: Channel): Speaker | undefined => (channel === "mesa" ? undefined : channel);
 
 /** What went wrong and what to do about it, in the person's words. */
-function explain(err: unknown, step: "call" | "mic" | Channel): string {
+function explain(err: unknown, step: "call" | "mic" | Channel, locale: UiLocale = "es"): string {
+  const en = locale === "en";
   if (err instanceof CallAudioError) {
     // These messages already say what to do.
-    return err.code === "unsupported" ? `${err.message} También puedes usar «En persona».` : err.message;
+    if (err.code === "unsupported") {
+      return `${err.message} ${en ? "You can also use “In person”." : "También puedes usar «En persona»."}`;
+    }
+    return err.message;
   }
   if (err instanceof TranscriptionLimit) return err.message;
   if (step === "mic") {
     const name = err instanceof DOMException ? err.name : "";
-    if (name === "NotAllowedError") return "El navegador no tiene permiso para usar el micrófono. Actívalo en el icono junto a la dirección y vuelve a intentarlo.";
-    if (name === "NotFoundError") return "No encuentro ningún micrófono. Conecta uno y vuelve a intentarlo.";
-    if (name === "NotReadableError") return "Otra aplicación está usando el micrófono. Ciérrala o elige otro micrófono y vuelve a intentarlo.";
-    return "No se pudo abrir el micrófono. Vuelve a intentarlo.";
+    if (name === "NotAllowedError") {
+      return en
+        ? "The browser doesn't have permission to use the microphone. Allow it from the icon next to the address bar and try again."
+        : "El navegador no tiene permiso para usar el micrófono. Actívalo en el icono junto a la dirección y vuelve a intentarlo.";
+    }
+    if (name === "NotFoundError") {
+      return en
+        ? "No microphone found. Connect one and try again."
+        : "No encuentro ningún micrófono. Conecta uno y vuelve a intentarlo.";
+    }
+    if (name === "NotReadableError") {
+      return en
+        ? "Another app is using the microphone. Close it or choose another microphone and try again."
+        : "Otra aplicación está usando el micrófono. Ciérrala o elige otro micrófono y vuelve a intentarlo.";
+    }
+    return en ? "Couldn't open the microphone. Try again." : "No se pudo abrir el micrófono. Vuelve a intentarlo.";
   }
-  if (step === "call") return "No se pudo escuchar la llamada. Vuelve a compartirla.";
+  if (step === "call") return en ? "Couldn't listen to the call. Share it again." : "No se pudo escuchar la llamada. Vuelve a compartirla.";
+  if (en) {
+    const what = step === "mesa" ? "transcription" : step === "yo" ? "transcription of your voice" : "transcription of the call";
+    return `Couldn't start ${what}. Check your connection and try again.`;
+  }
   const what = step === "mesa" ? "la transcripción" : step === "yo" ? "la transcripción de tu voz" : "la transcripción de la llamada";
   return `No se pudo empezar ${what}. Comprueba la conexión y vuelve a intentarlo.`;
 }
@@ -81,7 +102,7 @@ export function useListening(options: Options) {
   const attempt = useRef(0);
   /** Changes when a session is forgotten: its last sentences must not reach the next one. */
   const session = useRef(0);
-  const { languageCodes, vocabulary } = options;
+  const { languageCodes, vocabulary, locale = "es" } = options;
 
   useEffect(() => {
     for (const t of transcribers.current.values()) t.setLanguageCodes(languageCodes);
@@ -91,6 +112,10 @@ export function useListening(options: Options) {
   useEffect(() => {
     for (const t of transcribers.current.values()) t.setVocabulary(vocabulary);
   }, [vocabulary]);
+
+  useEffect(() => {
+    for (const t of transcribers.current.values()) t.setLocale(locale);
+  }, [locale]);
 
   const closeChannel = useCallback(
     (channel: Channel) => {
@@ -110,7 +135,7 @@ export function useListening(options: Options) {
     const from = session.current;
     const speaker = speakerOf(channel);
     const current = () => transcribers.current.get(channel) === t;
-    const prefix = speaker ? `${SPEAKER_NAME[speaker]}: ` : "";
+    const currentLocale = () => opt.current.locale ?? "es";
     const t: Transcriber = new Transcriber(
       {
         onAuthError: () => current() && opt.current.onAuthError(),
@@ -132,22 +157,28 @@ export function useListening(options: Options) {
           if (s === "stopped") return quotaStop.current();
           setChannels((c) => ({ ...c, [channel]: s }));
         },
-        onError: (m) => from === session.current && opt.current.onError(prefix + m),
+        onError: (m) => {
+          if (from !== session.current) return;
+          const prefix = speaker ? `${speakerName(speaker, currentLocale())}: ` : "";
+          opt.current.onError(prefix + m);
+        },
       },
       opt.current.languageCodes,
       opt.current.vocabulary,
+      currentLocale(),
     );
     transcribers.current.set(channel, t);
     try {
       await t.start();
     } catch (err) {
-      throw new StepError(explain(err, channel));
+      throw new StepError(explain(err, channel, currentLocale()));
     }
   }, []);
 
   const openShare = useCallback(async () => {
     let ended = false;
     let handle: AudioInput | undefined;
+    const currentLocale = opt.current.locale ?? "es";
     try {
       handle = await startCallAudio(
         (b64, rms) => {
@@ -164,11 +195,18 @@ export function useListening(options: Options) {
           setShareLost(true);
         },
         setShareLive,
+        currentLocale,
       );
     } catch (err) {
-      throw new StepError(explain(err, "call"));
+      throw new StepError(explain(err, "call", currentLocale));
     }
-    if (ended) throw new StepError("Se dejó de compartir la llamada antes de empezar. Vuelve a compartirla.");
+    if (ended) {
+      throw new StepError(
+        currentLocale === "en"
+          ? "Call sharing stopped before starting. Share it again."
+          : "Se dejó de compartir la llamada antes de empezar. Vuelve a compartirla.",
+      );
+    }
     return handle;
   }, [closeChannel, levels]);
 
@@ -249,7 +287,7 @@ export function useListening(options: Options) {
             levels.push(micChannel, rms);
           }, ctx, running => { if (!stale()) setMicLive(running); });
         } catch (err) {
-          throw new StepError(explain(err, "mic"));
+          throw new StepError(explain(err, "mic", opt.current.locale ?? "es"));
         }
         if (stale()) return input.stop(), false;
         mic.current = input;
@@ -263,7 +301,8 @@ export function useListening(options: Options) {
         if (stale()) return false;
         halt();
         if (!hadShare) unshare();
-        setFailure(err instanceof StepError ? err.message : "No se pudo iniciar la escucha. Vuelve a intentarlo.");
+        const fallback = (opt.current.locale ?? "es") === "en" ? "Couldn't start listening. Try again." : "No se pudo iniciar la escucha. Vuelve a intentarlo.";
+        setFailure(err instanceof StepError ? err.message : fallback);
         return false;
       }
     },
@@ -287,7 +326,8 @@ export function useListening(options: Options) {
         unshare();
         setShareLost(true);
       }
-      setFailure(err instanceof StepError ? err.message : "No se pudo iniciar la escucha. Vuelve a intentarlo.");
+      const fallback = (opt.current.locale ?? "es") === "en" ? "Couldn't start listening. Try again." : "No se pudo iniciar la escucha. Vuelve a intentarlo.";
+      setFailure(err instanceof StepError ? err.message : fallback);
     }
   }, [closeChannel, openChannel, openShare, unshare]);
 

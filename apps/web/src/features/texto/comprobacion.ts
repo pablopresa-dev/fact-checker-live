@@ -1,4 +1,4 @@
-import type { Claim, ClientMsg, ServerMsg } from "@fcl/shared";
+import type { Claim, ClientMsg, ServerMsg, UiLocale } from "@fcl/shared";
 import { ServerLink, storedCode } from "../../lib/server.ts";
 import { inputIssue, sentences } from "./texto.ts";
 
@@ -20,32 +20,51 @@ export type Connect = (
   fail: (problem: string) => void,
 ) => { send: (msg: ClientMsg) => void; close: () => void };
 
-const disconnected = "Sin conexión con el servidor. Comprueba tu conexión a internet y vuelve a intentarlo.";
-const silent = "El servidor no ha respondido a tiempo. Puedes volver a intentarlo.";
+const disconnectedOf = (locale: UiLocale) =>
+  locale === "en"
+    ? "No connection to the server. Check your internet connection and try again."
+    : "Sin conexión con el servidor. Comprueba tu conexión a internet y vuelve a intentarlo.";
+const silentOf = (locale: UiLocale) =>
+  locale === "en"
+    ? "The server didn't respond in time. You can try again."
+    : "El servidor no ha respondido a tiempo. Puedes volver a intentarlo.";
 
-const connectServer: Connect = (receive, fail) => {
+const connectServer = (locale: UiLocale): Connect => (receive, fail) => {
+  const en = locale === "en";
   const link = new ServerLink(
     receive,
-    () => link.send({ type: "hello", mode: "auto" }),
+    () => link.send({ type: "hello", mode: "auto", ...(locale === "en" && { locale }) }),
     (online) => {
       // ServerLink reports 4401 and schedules normal retries after onStatus.
       // Give the invitation error priority and cancel any pending reconnect.
-      if (!online) queueMicrotask(() => fail(disconnected));
+      if (!online) queueMicrotask(() => fail(disconnectedOf(locale)));
     },
-    () => fail(storedCode()
-      ? "Tu invitación ha caducado o el código no es válido. Abre una invitación válida para continuar."
-      : "Necesitas una invitación para comprobar el texto. Abre el enlace de tu invitación."),
+    () =>
+      fail(
+        storedCode()
+          ? en
+            ? "Your invitation has expired or the code isn't valid. Open a valid invitation to continue."
+            : "Tu invitación ha caducado o el código no es válido. Abre una invitación válida para continuar."
+          : en
+            ? "You need an invitation to check text. Open your invitation link."
+            : "Necesitas una invitación para comprobar el texto. Abre el enlace de tu invitación.",
+      ),
+    () => locale,
   );
   return link;
 };
 
 export function queued(claim: Claim): boolean {
-  return claim.status === "candidate" && !!claim.note?.startsWith("En cola");
+  return claim.status === "candidate" && !!(claim.note?.startsWith("En cola") || claim.note?.startsWith("Queued"));
 }
 
 /** One connection per submission. Never replay a partially sent text on reconnect. */
-export function checkText(text: string, update: (state: Progress) => void, connect: Connect = connectServer) {
-  const issue = inputIssue(text);
+export function checkText(text: string, update: (state: Progress) => void, connect?: Connect, locale: UiLocale = "es") {
+  const en = locale === "en";
+  const disconnected = disconnectedOf(locale);
+  const silent = silentOf(locale);
+  const openConnection = connect ?? connectServer(locale);
+  const issue = inputIssue(text, undefined, locale);
   const parts = issue ? [] : sentences(text);
   const rows = new Map<string, Claim>();
   let link: ReturnType<Connect> | undefined;
@@ -138,7 +157,9 @@ export function checkText(text: string, update: (state: Progress) => void, conne
       case "ready": {
         if (phase !== "connecting") return;
         const rate = msg.config.maxVerifyPerMin;
-        if (!(rate > 0)) return fail("Las comprobaciones están desactivadas en el servidor.");
+        if (!(rate > 0)) {
+          return fail(en ? "Fact-checking is disabled on the server." : "Las comprobaciones están desactivadas en el servidor.");
+        }
         interval = Math.ceil(60_000 / rate);
         sendNext();
         return;
@@ -165,12 +186,18 @@ export function checkText(text: string, update: (state: Progress) => void, conne
         return;
       }
       case "notice":
-        if (msg.level === "error") return fail("El servidor no ha podido analizar el texto. Vuelve a intentarlo.");
+        if (msg.level === "error") {
+          return fail(en ? "The server couldn't analyze the text. Try again." : "El servidor no ha podido analizar el texto. Vuelve a intentarlo.");
+        }
         // Today's limit: nothing else is going to be checked.
-        if (/límite de hoy/i.test(msg.text)) return fail(msg.text);
+        if (/límite de hoy|today's limit|daily limit/i.test(msg.text)) return fail(msg.text);
         // It comes with the end of the connection, and here nobody waits to try again.
-        if (/límite de esta red/i.test(msg.text)) return fail("Esta red ha alcanzado su límite. Prueba de nuevo más tarde.");
-        if (/muchas peticiones/i.test(msg.text)) return fail("Hay muchas peticiones. Espera unos segundos y vuelve a intentarlo.");
+        if (/límite de esta red|network has reached its limit/i.test(msg.text)) {
+          return fail(en ? "This network has reached its limit. Try again later." : "Esta red ha alcanzado su límite. Prueba de nuevo más tarde.");
+        }
+        if (/muchas peticiones|too many requests/i.test(msg.text)) {
+          return fail(en ? "Too many requests. Wait a few seconds and try again." : "Hay muchas peticiones. Espera unos segundos y vuelve a intentarlo.");
+        }
         if (msg.level === "warn" && /detector/i.test(msg.text)) return fail(silent);
         notice = msg.text;
         show(phase);
@@ -190,7 +217,7 @@ export function checkText(text: string, update: (state: Progress) => void, conne
     show("connecting");
     schedule(() => fail(silent), 12_000);
     try {
-      link = connect(receive, fail);
+      link = openConnection(receive, fail);
     } catch {
       fail(disconnected);
     }

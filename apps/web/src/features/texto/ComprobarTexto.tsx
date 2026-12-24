@@ -4,9 +4,10 @@ import { Dialog } from "../../components/Dialog";
 import { Joining } from "../../components/Logo";
 import { useSoundFeedback } from "../../components/useSoundFeedback";
 import { Fact } from "../../components/Verdict";
+import { localeTag, useLocale } from "../../lib/i18n";
 import { receiveShare } from "./compartir";
 import { checkText, queued, type Connect, type Progress } from "./comprobacion";
-import { inputIssue, lengthOf } from "./texto";
+import { MAX_CHARACTERS, inputIssue, lengthOf } from "./texto";
 
 interface Example {
   text: string;
@@ -20,6 +21,7 @@ interface Props {
 
 /** The link of the cover and its dialog. It also takes the text that Android shares with the app. */
 export function ComprobarTexto({ ejemplo }: Props) {
+  const en = useLocale() === "en";
   const [draft, setDraft] = useState<string | undefined>(ejemplo?.text);
   const [shared, setShared] = useState(false);
 
@@ -41,6 +43,7 @@ export function ComprobarTexto({ ejemplo }: Props) {
     };
   }, [ejemplo]);
 
+  const title = en ? "Check a text" : "Comprobar un texto";
   return (
     <>
       <button
@@ -52,11 +55,11 @@ export function ComprobarTexto({ ejemplo }: Props) {
           setDraft(ejemplo?.text ?? "");
         }}
       >
-        Comprobar un texto
+        {title}
       </button>
       {draft !== undefined ? (
         // A click outside must not lose what was written.
-        <Dialog title="Comprobar un texto" className="text-check" light={false} onClose={() => setDraft(undefined)}>
+        <Dialog title={title} className="text-check" light={false} onClose={() => setDraft(undefined)}>
           <Check initial={draft} shared={shared} ejemplo={ejemplo} />
         </Dialog>
       ) : null}
@@ -68,16 +71,24 @@ const NONE: Claim[] = [];
 const waiting = (c: Claim) => c.status === "candidate" || c.status === "checking";
 
 function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean; ejemplo?: Example }) {
+  const locale = useLocale();
+  const en = locale === "en";
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const status = useRef<HTMLDivElement>(null);
   const run = useRef<ReturnType<typeof checkText>>(undefined);
   const [text, setText] = useState(initial);
   const [progress, setProgress] = useState<Progress>();
-  const [feedback, setFeedback] = useState(shared && !initial ? "El texto compartido ya no está disponible. Pégalo aquí." : "");
+  const [feedback, setFeedback] = useState(
+    shared && !initial
+      ? en
+        ? "The shared text is no longer available. Paste it here."
+        : "El texto compartido ya no está disponible. Pégalo aquí."
+      : "",
+  );
   const [pasting, setPasting] = useState(false);
   const length = lengthOf(text);
-  const issue = inputIssue(text, length);
+  const issue = inputIssue(text, length, locale);
   const busy = !!progress && progress.phase !== "finished" && progress.phase !== "failed";
   useSoundFeedback(progress?.claims ?? NONE);
 
@@ -91,10 +102,20 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
       if (!field.current || field.current.value !== text) return;
       if (value.trim()) {
         setText(value);
-        setFeedback("Texto pegado.");
-      } else setFeedback("El portapapeles está vacío. Copia un texto y vuelve a intentarlo.");
+        setFeedback(en ? "Text pasted." : "Texto pegado.");
+      } else {
+        setFeedback(
+          en
+            ? "The clipboard is empty. Copy some text and try again."
+            : "El portapapeles está vacío. Copia un texto y vuelve a intentarlo.",
+        );
+      }
     } catch {
-      setFeedback("No se ha podido leer el portapapeles. Mantén pulsado el campo y elige Pegar, o usa Ctrl+V o ⌘+V.");
+      setFeedback(
+        en
+          ? "Couldn't read the clipboard. Press and hold the field to Paste, or use Ctrl+V or ⌘+V."
+          : "No se ha podido leer el portapapeles. Mantén pulsado el campo y elige Pegar, o usa Ctrl+V o ⌘+V.",
+      );
     } finally {
       setPasting(false);
       field.current?.focus();
@@ -104,7 +125,7 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
   const start = () => {
     if (issue || pasting || busy) return;
     run.current?.cancel();
-    run.current = checkText(text, setProgress, ejemplo?.connect);
+    run.current = checkText(text, setProgress, ejemplo?.connect, locale);
     requestAnimationFrame(() => {
       status.current?.closest("dialog")?.scrollTo(0, 0);
       status.current?.focus({ preventScroll: true });
@@ -129,32 +150,58 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
           {claims.length ? (
             <p>
               <strong>
-                {claims.length === 1 ? "Hay 1 dato que se puede comprobar." : `Hay ${claims.length} datos que se pueden comprobar.`}
+                {en
+                  ? claims.length === 1
+                    ? "There is 1 checkable claim."
+                    : `There are ${claims.length} checkable claims.`
+                  : claims.length === 1
+                    ? "Hay 1 dato que se puede comprobar."
+                    : `Hay ${claims.length} datos que se pueden comprobar.`}
               </strong>
             </p>
           ) : null}
           {busy ? (
             <p className="reading">
               <Joining />
-              {phase === "connecting"
-                ? "Conectando con el servidor…"
-                : phase === "reading"
-                  ? `${again ? "Repasando" : "Buscando datos en"} la frase ${sent} de ${total}…`
-                  : phase === "waiting"
-                    ? again
-                      ? `Esperando turno para repasar la frase ${sent} de ${total}…`
-                      : `${sent} de ${total} frases leídas. Esperando turno para la siguiente…`
-                    : "Consultando las fuentes…"}
+              {en
+                ? phase === "connecting"
+                  ? "Connecting to the server…"
+                  : phase === "reading"
+                    ? `${again ? "Rechecking" : "Looking for claims in"} sentence ${sent} of ${total}…`
+                    : phase === "waiting"
+                      ? again
+                        ? `Waiting to recheck sentence ${sent} of ${total}…`
+                        : `${sent} of ${total} sentences read. Waiting for the next…`
+                      : "Checking sources…"
+                : phase === "connecting"
+                  ? "Conectando con el servidor…"
+                  : phase === "reading"
+                    ? `${again ? "Repasando" : "Buscando datos en"} la frase ${sent} de ${total}…`
+                    : phase === "waiting"
+                      ? again
+                        ? `Esperando turno para repasar la frase ${sent} de ${total}…`
+                        : `${sent} de ${total} frases leídas. Esperando turno para la siguiente…`
+                      : "Consultando las fuentes…"}
             </p>
           ) : null}
-          {phase === "finished" && !claims.length ? <p>Aquí no hay datos que se puedan comprobar: son opiniones o falta contexto.</p> : null}
+          {phase === "finished" && !claims.length ? (
+            <p>
+              {en
+                ? "There are no checkable claims here: they're opinions or lack context."
+                : "Aquí no hay datos que se puedan comprobar: son opiniones o falta contexto."}
+            </p>
+          ) : null}
           {notice && notice !== problem ? <p>{notice}</p> : null}
           {problem ? <p className="warns">{problem}</p> : null}
         </div>
         {claims.map((c) => (
           <article key={c.id}>
             <Fact
-              claim={failed && waiting(c) ? { ...c, status: "error", note: "Comprobación interrumpida.", question: undefined } : c}
+              claim={
+                failed && waiting(c)
+                  ? { ...c, status: "error", note: en ? "Check interrupted." : "Comprobación interrumpida.", question: undefined }
+                  : c
+              }
               all={claims}
               canCheck={phase === "finished" && (c.status === "candidate" || c.status === "error") && !queued(c)}
               onCheck={() => run.current?.checkOne(c.id)}
@@ -165,7 +212,7 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
         ))}
         {empty.length ? (
           <section className="text-empty">
-            <h3>Sin datos que comprobar</h3>
+            <h3>{en ? "No claims to check" : "Sin datos que comprobar"}</h3>
             <ul>
               {empty.map((sentence) => <li key={sentence}>{sentence}</li>)}
             </ul>
@@ -173,16 +220,20 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
         ) : null}
         <div className="actions">
           {busy ? (
-            <button type="button" className="btn" onClick={() => edit(text, "Comprobación cancelada.")}>
-              Cancelar
+            <button
+              type="button"
+              className="btn"
+              onClick={() => edit(text, en ? "Check canceled." : "Comprobación cancelada.")}
+            >
+              {en ? "Cancel" : "Cancelar"}
             </button>
           ) : (
             <>
               <button type="button" className="main" onClick={() => (problem ? start() : edit(""))}>
-                {problem ? "Reintentar" : "Otro texto"}
+                {problem ? (en ? "Retry" : "Reintentar") : en ? "Another text" : "Otro texto"}
               </button>
               <button type="button" className="btn" onClick={() => edit(text)}>
-                Editar texto
+                {en ? "Edit text" : "Editar texto"}
               </button>
             </>
           )}
@@ -199,7 +250,7 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
       }}
     >
       <label>
-        <span className="field-label">Pega un mensaje o escribe un titular</span>
+        <span className="field-label">{en ? "Paste a message or type a headline" : "Pega un mensaje o escribe un titular"}</span>
         <textarea
           ref={field}
           data-first
@@ -222,32 +273,43 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
       </label>
       <div className="row text-tools">
         <button type="button" className="btn" onClick={() => void paste()} disabled={pasting}>
-          {pasting ? "Pegando…" : "Pegar"}
+          {pasting ? (en ? "Pasting…" : "Pegando…") : en ? "Paste" : "Pegar"}
         </button>
         {text ? (
-          <button type="button" className="quiet" onClick={() => edit("", "Texto borrado.")}>
-            Borrar
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => edit("", en ? "Text cleared." : "Texto borrado.")}
+          >
+            {en ? "Clear" : "Borrar"}
           </button>
         ) : null}
         {ejemplo && text !== ejemplo.text ? (
           <button type="button" className="quiet" onClick={() => edit(ejemplo.text)}>
-            Usar el ejemplo
+            {en ? "Use example" : "Usar el ejemplo"}
           </button>
         ) : null}
-        <span id={`${id}-count`}>{length.toLocaleString("es-ES", { useGrouping: "always" })} / 2.000</span>
+        <span id={`${id}-count`}>
+          {length.toLocaleString(localeTag(locale), { useGrouping: "always" })} /{" "}
+          {MAX_CHARACTERS.toLocaleString(localeTag(locale), { useGrouping: "always" })}
+        </span>
       </div>
       <p id={`${id}-help`} role="status" className="hint">
         {text && issue
           ? issue
           : `${feedback} ${
               ejemplo
-                ? "Es un ejemplo: no se envía nada."
-                : "Al pulsar «Comprobar», el texto se envía a nuestro servidor y a Google, y lo que se pueda comprobar se busca. No se usa el micrófono ni se guarda."
+                ? en
+                  ? "This is an example: nothing is sent."
+                  : "Es un ejemplo: no se envía nada."
+                : en
+                  ? "When you press “Check”, the text is sent to our server and Google, and any checkable claims are looked up. No microphone is used and nothing is saved."
+                  : "Al pulsar «Comprobar», el texto se envía a nuestro servidor y a Google, y lo que se pueda comprobar se busca. No se usa el micrófono ni se guarda."
             }`.trim()}
       </p>
       <div className="actions">
         <button type="submit" className="main" disabled={!!issue || pasting}>
-          Comprobar
+          {en ? "Check" : "Comprobar"}
         </button>
       </div>
     </form>

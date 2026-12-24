@@ -1,5 +1,6 @@
-import { TOPIC_TEXT, type Claim, type Guess, type Label } from "@fcl/shared";
+import type { Claim, Guess, Label, UiLocale } from "@fcl/shared";
 import { GUESSES, labelOf, plural, type Place } from "../../components/model";
+import { localeTag, topicText } from "../../lib/i18n";
 import { cuentan, type SavedClaim, type SavedSession } from "./datos";
 
 /** The sums of «En números». Pure, and always in the time zone of the device. */
@@ -8,6 +9,11 @@ import { cuentan, type SavedClaim, type SavedSession } from "./datos";
 export const MINIMO = 5;
 
 export const LUGAR_TEXTO: Record<Place, string> = { persona: "En persona", llamada: "En llamada" };
+const LUGAR_TEXTO_EN: Record<Place, string> = { persona: "In person", llamada: "On a call" };
+
+export function lugarTexto(place: Place, locale: UiLocale = "es"): string {
+  return locale === "en" ? LUGAR_TEXTO_EN[place] : LUGAR_TEXTO[place];
+}
 
 export interface Cuenta extends Record<Guess, number> {
   sin_datos: number;
@@ -48,9 +54,10 @@ export function porcentajes(cuenta: Cuenta): Record<Guess, number> {
 }
 
 /** The figure of a segment. Something that exists is never «0 %». */
-export function cifra(cuenta: Cuenta, v: Guess): string {
+export function cifra(cuenta: Cuenta, v: Guess, locale: UiLocale = "es"): string {
   if (cuenta.total < MINIMO) return String(cuenta[v]);
   const percent = porcentajes(cuenta)[v];
+  if (locale === "en") return cuenta[v] && !percent ? "<1%" : `${percent}%`;
   return cuenta[v] && !percent ? "<1 %" : `${percent} %`;
 }
 
@@ -60,10 +67,39 @@ const ADJETIVO: Record<Guess, [string, string]> = {
   contradicho: ["falsa", "falsas"],
 };
 
+const ADJETIVO_EN: Record<Guess, string> = {
+  respaldado: "true",
+  en_parte: "debatable",
+  contradicho: "false",
+};
+
 const enumerar = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`);
+const enumerateEn = (parts: string[]) =>
+  parts.length < 2 ? parts.join("") : parts.length === 2 ? `${parts[0]} and ${parts[1]}` : `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
 
 /** The conclusion, in one sentence. */
-export function conclusion(n: Cuenta): string {
+export function conclusion(n: Cuenta, locale: UiLocale = "es"): string {
+  if (locale === "en") {
+    if (!n.total) {
+      if (!n.sin_datos) return "No claims have been checked.";
+      return n.sin_datos === 1
+        ? "There wasn't enough data to check the only claim."
+        : `There wasn't enough data to check any of the ${n.sin_datos} claims.`;
+    }
+    const only = GUESSES.find((v) => n[v] === n.total);
+    if (only) {
+      return n.total === 1
+        ? `The only checked claim was ${ADJETIVO_EN[only]}.`
+        : `All ${n.total} checked claims were ${ADJETIVO_EN[only]}.`;
+    }
+    const order = [...GUESSES.filter((v) => n[v]), ...GUESSES.filter((v) => !n[v])];
+    const parts = order.map((v, i) => {
+      if (!n[v]) return `none ${ADJETIVO_EN[v]}`;
+      const one = n[v] === 1;
+      return `${n[v]} ${i ? "" : one ? "was " : "were "}${ADJETIVO_EN[v]}`;
+    });
+    return `Out of ${n.total} checked claims, ${enumerateEn(parts)}.`;
+  }
   if (!n.total) {
     if (!n.sin_datos) return "No hay ninguna frase comprobada.";
     return n.sin_datos === 1 ? "No hubo datos para comprobar la única frase." : `No hubo datos para comprobar ninguna de las ${n.sin_datos} frases.`;
@@ -80,7 +116,8 @@ export function conclusion(n: Cuenta): string {
   return `De ${n.total} frases comprobadas, ${enumerar(parts)}.`;
 }
 
-export const frasesTexto = (n: number) => plural(n, "frase", "frases");
+export const frasesTexto = (n: number, locale: UiLocale = "es") =>
+  locale === "en" ? plural(n, "claim", "claims") : plural(n, "frase", "frases");
 
 // ---------- dates ----------
 
@@ -103,11 +140,11 @@ function inicioDelDia(now: number, days = 0): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - days).getTime();
 }
 
-export function nombreDia(at: number, now: number): string {
-  if (diaDe(at) === diaDe(now)) return "Hoy";
-  if (diaDe(at) === diaDe(inicioDelDia(now, 1))) return "Ayer";
+export function nombreDia(at: number, now: number, locale: UiLocale = "es"): string {
+  if (diaDe(at) === diaDe(now)) return locale === "en" ? "Today" : "Hoy";
+  if (diaDe(at) === diaDe(inicioDelDia(now, 1))) return locale === "en" ? "Yesterday" : "Ayer";
   const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
-  const text = new Intl.DateTimeFormat("es-ES", {
+  const text = new Intl.DateTimeFormat(localeTag(locale), {
     ...(sameYear ? { weekday: "long" } : { year: "numeric" }),
     day: "numeric",
     month: "long",
@@ -144,28 +181,30 @@ export interface Grupo {
   cuenta: Cuenta;
 }
 
-export const nombreSesion = (s: SavedSession) => s.title ?? LUGAR_TEXTO[s.place];
+export const nombreSesion = (s: SavedSession, locale: UiLocale = "es") => s.title ?? lugarTexto(s.place, locale);
 
-const alfabetico = (a: Grupo, b: Grupo) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base", numeric: true });
+const alfabetico = (locale: UiLocale) => (a: Grupo, b: Grupo) =>
+  a.nombre.localeCompare(b.nombre, locale, { sensitivity: "base", numeric: true });
 /** What says the least goes last. */
 const alFinal = (g: Grupo) => (g.clave === "" ? 2 : g.clave === "otros" ? 1 : 0);
 
-export function agrupar(sesiones: SavedSession[], por: Por, now: number): Grupo[] {
+export function agrupar(sesiones: SavedSession[], por: Por, now: number, locale: UiLocale = "es"): Grupo[] {
+  const en = locale === "en";
   const groups = new Map<string, Omit<Grupo, "cuenta">>();
   for (const f of frasesDe(sesiones)) {
     const { frase, sesion } = f;
     const [clave, nombre, detalle] = ((): [string, string, string?] => {
       switch (por) {
         case "tema":
-          return frase.topic ? [frase.topic, TOPIC_TEXT[frase.topic]] : ["", "Sin tema"];
+          return frase.topic ? [frase.topic, topicText(frase.topic, locale)] : ["", en ? "No topic" : "Sin tema"];
         case "conversacion":
-          return [sesion.id, nombreSesion(sesion), `${nombreDia(sesion.startedAt, now)}, ${horaDe(sesion.startedAt)}`];
+          return [sesion.id, nombreSesion(sesion, locale), `${nombreDia(sesion.startedAt, now, locale)}, ${horaDe(sesion.startedAt)}`];
         case "dia":
-          return [diaDe(frase.at), nombreDia(frase.at, now)];
+          return [diaDe(frase.at), nombreDia(frase.at, now, locale)];
         case "persona":
-          return frase.who ? [frase.who.normalize("NFC").toLocaleLowerCase("es"), frase.who] : ["", "Sin asignar"];
+          return frase.who ? [frase.who.normalize("NFC").toLocaleLowerCase(locale), frase.who] : ["", en ? "Unassigned" : "Sin asignar"];
         case "lugar":
-          return [sesion.place, LUGAR_TEXTO[sesion.place]];
+          return [sesion.place, lugarTexto(sesion.place, locale)];
       }
     })();
     const group = groups.get(clave);
@@ -173,16 +212,17 @@ export function agrupar(sesiones: SavedSession[], por: Por, now: number): Grupo[
     else groups.set(clave, { clave, nombre, frases: [f], ...(detalle && { detalle }) });
   }
   const list = [...groups.values()].map((g): Grupo => ({ ...g, cuenta: contar(g.frases) }));
+  const cmp = alfabetico(locale);
   switch (por) {
     case "tema":
-      return list.sort((a, b) => alFinal(a) - alFinal(b) || b.cuenta.total - a.cuenta.total || alfabetico(a, b));
+      return list.sort((a, b) => alFinal(a) - alFinal(b) || b.cuenta.total - a.cuenta.total || cmp(a, b));
     case "conversacion":
       return list.sort((a, b) => b.frases[0]!.sesion.startedAt - a.frases[0]!.sesion.startedAt);
     case "dia":
       return list.sort((a, b) => b.clave.localeCompare(a.clave));
     // Never by result: this is not a ranking of people.
     case "persona":
-      return list.sort((a, b) => alFinal(a) - alFinal(b) || alfabetico(a, b));
+      return list.sort((a, b) => alFinal(a) - alFinal(b) || cmp(a, b));
     case "lugar":
       return list.sort((a, b) => b.clave.localeCompare(a.clave));
   }
@@ -194,8 +234,9 @@ export function agrupar(sesiones: SavedSession[], por: Por, now: number): Grupo[
  * Up to two, about topics and never about people. Only between topics with enough claims, and only when one stands out:
  * with a tie there is nothing to say.
  */
-export function observaciones(sesiones: SavedSession[]): string[] {
-  const topics = agrupar(sesiones, "tema", 0).filter((g) => alFinal(g) === 0 && g.cuenta.total >= MINIMO);
+export function observaciones(sesiones: SavedSession[], locale: UiLocale = "es"): string[] {
+  const en = locale === "en";
+  const topics = agrupar(sesiones, "tema", 0, locale).filter((g) => alFinal(g) === 0 && g.cuenta.total >= MINIMO);
   if (topics.length < 2) return [];
   const remark = (start: string, v: Guess): string[] => {
     // Cross products: 1/3 and 2/6 must be a tie.
@@ -203,15 +244,21 @@ export function observaciones(sesiones: SavedSession[]): string[] {
     const [first, second] = [...topics].sort(compare);
     if (!first || !second || !first.cuenta[v] || compare(first, second) === 0) return [];
     const n = first.cuenta[v];
+    if (en) return [`${start}: ${first.nombre}, ${n} of ${first.cuenta.total} ${ADJETIVO_EN[v]}.`];
     return [`${start}: ${first.nombre}, ${n} de ${first.cuenta.total} ${ADJETIVO[v][n === 1 ? 0 : 1]}.`];
   };
-  return [...remark("Donde más matices hubo", "en_parte"), ...remark("Donde más se acertó", "respaldado")];
+  return [
+    ...remark(en ? "Most nuance" : "Donde más matices hubo", "en_parte"),
+    ...remark(en ? "Most accurate" : "Donde más se acertó", "respaldado"),
+  ];
 }
 
 /** The guesses made before seeing the verdict. Where there was no data, there was nothing to guess. */
-export function pronosticos(sesiones: SavedSession[]): string | undefined {
+export function pronosticos(sesiones: SavedSession[], locale: UiLocale = "es"): string | undefined {
   const guessed = frasesDe(sesiones).filter(({ frase }) => frase.guess && frase.label !== "sin_datos");
   if (!guessed.length) return undefined;
   const right = guessed.filter(({ frase }) => frase.guess === frase.label).length;
-  return `Antes de ver el dato acertaste ${right} de ${guessed.length}.`;
+  return locale === "en"
+    ? `Before seeing the verdict, you got ${right} of ${guessed.length} right.`
+    : `Antes de ver el dato acertaste ${right} de ${guessed.length}.`;
 }

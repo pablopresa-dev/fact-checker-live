@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LABEL_TEXT, type Claim, type Guess } from "@fcl/shared";
+import type { Claim, Guess } from "@fcl/shared";
 import { PuntoDeEncuentro, type EstadoEncuentro } from "../features/encuentro/PuntoDeEncuentro";
 import { Barra } from "../features/numeros/Barra";
 import { conclusion, cuentaDe } from "../features/numeros/calculo";
@@ -7,6 +7,7 @@ import { cuentan } from "../features/numeros/datos";
 import { GuardarResultados } from "../features/numeros/GuardarResultados";
 import { QuienLoDijo, type Personas } from "../features/numeros/QuienLoDijo";
 import { fraseGuardado, type Guardado } from "../features/numeros/useGuardado";
+import { labelText, useLocale } from "../lib/i18n";
 import { Ordered, spanText } from "./History";
 import { Logo } from "./Logo";
 import { labelOf, plural, type Place } from "./model";
@@ -34,6 +35,8 @@ interface Props {
 }
 
 export function Summary({ claims, span, place, personas, guardado, encuentro, connected, alerts, onGround, onNumbers, onBack, onNew }: Props) {
+  const locale = useLocale();
+  const en = locale === "en";
   const [reporting, setReporting] = useState(false);
   /** The verdict chosen in the bar: the list shows only its claims. */
   const [only, setOnly] = useState<Guess>();
@@ -66,10 +69,18 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
         </h1>
         <div className="top-right">
           <button type="button" className="quiet" onClick={onBack}>
-            Volver<span className="wide-only">&nbsp;a la conversación</span>
+            {en ? (
+              <>
+                Back<span className="wide-only">&nbsp;to conversation</span>
+              </>
+            ) : (
+              <>
+                Volver<span className="wide-only">&nbsp;a la conversación</span>
+              </>
+            )}
           </button>
           <button type="button" className="quiet" onClick={onNew}>
-            Empezar otra
+            {en ? "Start another" : "Empezar otra"}
           </button>
         </div>
       </header>
@@ -77,14 +88,30 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
 
       <section className="result" aria-labelledby="result">
         <h2 id="result" ref={title} tabIndex={-1}>
-          {done.length ? conclusion(count) : "No hay ningún dato comprobado en esta conversación."}
+          {done.length
+            ? conclusion(count, locale)
+            : en
+              ? "No claims were checked in this conversation."
+              : "No hay ningún dato comprobado en esta conversación."}
         </h2>
-        {count.total ? <Barra nombre="En esta conversación" cuenta={count} grande elegido={only} onElegir={choose} /> : null}
+        {count.total ? <Barra nombre={en ? "In this conversation" : "En esta conversación"} cuenta={count} grande elegido={only} onElegir={choose} /> : null}
         <p>
-          {count.total && count.sin_datos ? `Y ${count.sin_datos} sin datos, fuera de los porcentajes. ` : ""}
-          {rectified ? `${plural(rectified, "se rectificó y no cuenta", "se rectificaron y no cuentan")}. ` : ""}
-          {pending ? `${plural(pending, "sigue", "siguen")} sin comprobar. ` : ""}
-          {spanText(claims.length, span)} {fraseGuardado(guardado)}
+          {count.total && count.sin_datos
+            ? en
+              ? `And ${count.sin_datos} with not enough data, excluded from percentages. `
+              : `Y ${count.sin_datos} sin datos, fuera de los porcentajes. `
+            : ""}
+          {rectified
+            ? en
+              ? `${rectified} rectified and not counted. `
+              : `${plural(rectified, "se rectificó y no cuenta", "se rectificaron y no cuentan")}. `
+            : ""}
+          {pending
+            ? en
+              ? `${pending} still unchecked. `
+              : `${plural(pending, "sigue", "siguen")} sin comprobar. `
+            : ""}
+          {spanText(claims.length, span, locale)} {fraseGuardado(guardado, locale)}
         </p>
       </section>
 
@@ -94,11 +121,17 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
         <section className="said-list" aria-labelledby="said-list">
           <div className="side">
             <h2 id="said-list" ref={list} tabIndex={-1}>
-              {only ? `${LABEL_TEXT[only]}: ${shown.length} de ${done.length}` : "Datos comprobados"}
+              {only
+                ? en
+                  ? `${labelText(only, locale)}: ${shown.length} of ${done.length}`
+                  : `${labelText(only, locale)}: ${shown.length} de ${done.length}`
+                : en
+                  ? "Checked claims"
+                  : "Datos comprobados"}
             </h2>
             {only ? (
               <button type="button" onClick={() => setOnly(undefined)}>
-                Ver todos
+                {en ? "Show all" : "Ver todos"}
               </button>
             ) : null}
           </div>
@@ -111,17 +144,19 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
       <div className="actions">
         {claims.length && !reporting ? (
           <button type="button" className="btn" onClick={() => setReporting(true)}>
-            Preparar informe
+            {en ? "Prepare report" : "Preparar informe"}
           </button>
         ) : null}
         <button type="button" className="btn" id="to-numbers" onClick={onNumbers}>
-          En números
+          {en ? "In numbers" : "En números"}
         </button>
       </div>
       {reporting ? (
         <>
           <Report claims={claims} span={span} place={place} />
-          <p className="hint">Si vuelves a la conversación, el informe se empieza de nuevo.</p>
+          <p className="hint">
+            {en ? "If you go back to the conversation, the report starts over." : "Si vuelves a la conversación, el informe se empieza de nuevo."}
+          </p>
         </>
       ) : null}
     </main>

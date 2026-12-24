@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { LABEL_TEXT, type Claim, type Label, type Speaker } from "@fcl/shared";
+import type { Claim, Label, Speaker, UiLocale } from "@fcl/shared";
 import { QuienLoDijo, type Personas } from "../features/numeros/QuienLoDijo";
 import { fraseGuardado, type Guardado } from "../features/numeros/useGuardado";
+import { labelText, useLocale } from "../lib/i18n";
 import { Logo } from "./Logo";
-import { SPEAKER_NAME, labelOf, plural, whoSaid, type Place } from "./model";
+import { labelOf, plural, speakerName, whoSaid, type Place } from "./model";
 import type { Span } from "./report-text";
 import { Choice } from "./Settings";
 import { Status } from "./Status";
@@ -27,13 +28,12 @@ const COLUMNS: Column[] = ["contradicho", "en_parte", "respaldado"];
 const groupOf = (c: Claim): Group => (c.status === "done" ? labelOf(c) : "pendiente");
 const isColumn = (g: Group): g is Column => g !== "sin_datos" && g !== "pendiente";
 
-const VOICES = [["todos", "Todas las voces"], ["yo", SPEAKER_NAME.yo], ["llamada", SPEAKER_NAME.llamada]] as const;
-const VIEWS = [["columnas", "Por conclusión"], ["orden", "En orden"]] as const;
-
-export function spanText(claims: number, span?: Span): string {
-  const count = plural(claims, "dato", "datos");
+export function spanText(claims: number, span?: Span, locale: UiLocale = "es"): string {
+  const en = locale === "en";
+  const count = plural(claims, en ? "claim" : "dato", en ? "claims" : "datos");
   if (!span) return `${count}.`;
   const minutes = Math.round((span.to - span.from) / 60_000);
+  if (en) return `${minutes < 1 ? "Less than a minute" : plural(minutes, "minute", "minutes")}, ${count}.`;
   return `${minutes < 1 ? "Menos de un minuto" : plural(minutes, "minuto", "minutos")}, ${count}.`;
 }
 
@@ -76,11 +76,12 @@ function useEntries({ all, fc }: Pick<EntriesProps, "all" | "fc">, onAct?: (c: C
 
 /** One after another, with the time in front. */
 export function Ordered({ claims, who: whoOf, details, ...rest }: EntriesProps) {
+  const locale = useLocale();
   const entry = useEntries(rest);
   return (
     <ol className="ordered">
       {claims.map((c) => {
-        const who = whoSaid(c);
+        const who = whoSaid(c, locale);
         return (
           <li key={c.id} className={`entry ${toneOf(c)}`}>
             <Time claim={c} />
@@ -120,6 +121,8 @@ interface Props {
 
 /** The whole conversation. It keeps listening meanwhile. */
 export function History({ fc, listening, claims, place, personas, guardado, view, onView, onClose }: Props) {
+  const locale = useLocale();
+  const en = locale === "en";
   const [voice, setVoice] = useState<Speaker | "todos">("todos");
   const [column, setColumn] = useState<Column>("contradicho");
   const title = useRef<HTMLHeadingElement>(null);
@@ -160,14 +163,23 @@ export function History({ fc, listening, claims, place, personas, guardado, view
       requestAnimationFrame(() => document.getElementById(`entry-${follow.id}`)?.focus({ preventScroll: true }));
   }, [claims, view]);
 
+  const voices = [
+    ["todos", en ? "All voices" : "Todas las voces"],
+    ["yo", speakerName("yo", locale)],
+    ["llamada", speakerName("llamada", locale)],
+  ] as const;
+  const views = [
+    ["columnas", en ? "By verdict" : "Por conclusión"],
+    ["orden", en ? "In order" : "En orden"],
+  ] as const;
   const heard = claims.filter((c) => voice === "todos" || c.speaker === voice || c.attribution === "dudosa");
   const of = (g: Group) => heard.filter((c) => groupOf(c) === g);
-  const asides = [["sin_datos", LABEL_TEXT.sin_datos], ["pendiente", "Pendientes"]] as const;
+  const asides = [["sin_datos", labelText("sin_datos", locale)], ["pendiente", en ? "Pending" : "Pendientes"]] as const;
 
   const quien = (c: Claim) => <QuienLoDijo claim={c} place={place} personas={personas} />;
 
   const item = (c: Claim, className: string) => {
-    const who = whoSaid(c);
+    const who = whoSaid(c, locale);
     return (
       <article key={c.id} id={`entry-${c.id}`} tabIndex={-1} className={`entry ${className}`}>
         <p className="who">
@@ -191,23 +203,31 @@ export function History({ fc, listening, claims, place, personas, guardado, view
         </h1>
         <div className="top-right">
           <button type="button" className="quiet" onClick={onClose}>
-            Volver<span className="wide-only">&nbsp;a la conversación</span>
+            {en ? (
+              <>
+                Back<span className="wide-only">&nbsp;to conversation</span>
+              </>
+            ) : (
+              <>
+                Volver<span className="wide-only">&nbsp;a la conversación</span>
+              </>
+            )}
           </button>
         </div>
       </header>
       <div className="head">
         <div>
           <h2 ref={title} tabIndex={-1}>
-            Esta conversación
+            {en ? "This conversation" : "Esta conversación"}
           </h2>
           <p>
             <Status fc={fc} listening={listening} />
-            {spanText(heard.length, fc.span)} {fraseGuardado(guardado)}
+            {spanText(heard.length, fc.span, locale)} {fraseGuardado(guardado, locale)}
           </p>
         </div>
         <div className="head-right">
-          {place === "llamada" ? <Choice name="Quién lo dijo" options={VOICES} value={voice} onChange={setVoice} /> : null}
-          <Choice name="Cómo verlo" options={VIEWS} value={view} onChange={onView} />
+          {place === "llamada" ? <Choice name={en ? "Who said it" : "Quién lo dijo"} options={voices} value={voice} onChange={setVoice} /> : null}
+          <Choice name={en ? "View" : "Cómo verlo"} options={views} value={view} onChange={onView} />
         </div>
       </div>
 
@@ -215,14 +235,14 @@ export function History({ fc, listening, claims, place, personas, guardado, view
         heard.length ? (
           <Ordered claims={heard} all={claims} fc={fc} details={quien} />
         ) : (
-          <p className="who">Nada por ahora.</p>
+          <p className="who">{en ? "Nothing so far." : "Nada por ahora."}</p>
         )
       ) : (
         <>
           <Choice
             className="tabs"
-            name="Conclusión"
-            options={COLUMNS.map((l) => [l, `${LABEL_TEXT[l]} ${of(l).length}`] as const)}
+            name={en ? "Verdict" : "Conclusión"}
+            options={COLUMNS.map((l) => [l, `${labelText(l, locale)} ${of(l).length}`] as const)}
             value={column}
             onChange={setColumn}
           />
@@ -230,9 +250,9 @@ export function History({ fc, listening, claims, place, personas, guardado, view
             {COLUMNS.map((l) => (
               <section key={l} className={`${l} ${l === column ? "current" : ""}`}>
                 <h3>
-                  {LABEL_TEXT[l]} <span>{of(l).length}</span>
+                  {labelText(l, locale)} <span>{of(l).length}</span>
                 </h3>
-                {of(l).length ? of(l).map((c) => item(c, "card")) : <p className="who">Nada por ahora.</p>}
+                {of(l).length ? of(l).map((c) => item(c, "card")) : <p className="who">{en ? "Nothing so far." : "Nada por ahora."}</p>}
               </section>
             ))}
           </div>
