@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Claim } from "@fcl/shared";
 import { Banner } from "./Banner";
 import { Copy } from "./Copy";
-import { plural, type Place } from "./model";
+import { closed, plural, type Place } from "./model";
 import { DEFAULT_TITLE, claimWarnings, personalData, renderReport, reportName, splitClaims, statusText, type ReportFormat, type Span } from "./report-text";
 
 const FORMATS: [ReportFormat, string][] = [
@@ -193,7 +193,7 @@ function Pick({ claim: c, heard, warnings, checked, onChange }: PickProps) {
       <label className="pick">
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-describedby={warnings.length ? id : undefined} />
         <span>
-          <b>{statusText(c)}:</b> {c.claim}
+          <b>{statusText(c)}:</b> {closed(c.claim)}
           {heard ? <span className="hint">Se ha oído: «{c.quote}»</span> : null}
         </span>
       </label>

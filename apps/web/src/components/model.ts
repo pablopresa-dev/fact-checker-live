@@ -24,7 +24,7 @@ export interface TranscriptLine {
 }
 
 export const MODES: Record<Mode, { name: string; hint: string }> = {
-  radar: { name: "Radar", hint: "Te avisa solo cuando algo es falso o debatible." },
+  radar: { name: "Radar", hint: "Te avisa solo cuando algo es falso o debatible. Lo verdadero se queda en «Antes»." },
   auto: { name: "Todo", hint: "Te enseña cada dato que comprueba, también los verdaderos." },
   manual: { name: "Botón", hint: "No comprueba nada hasta que pulsas «¿Es verdad?»." },
 };
@@ -68,7 +68,7 @@ export const GAP_TEXT: Record<PassageGap, string> = {
 export function rectifiedText(c: Claim, all: Claim[]): string | undefined {
   if (!c.correctedBy) return undefined;
   const later = all.find((x) => x.id === c.correctedBy);
-  return later ? `Corregido después: ${later.claim}` : "Corregido después.";
+  return later ? `Corregido después: ${closed(later.claim)}` : "Corregido después.";
 }
 
 /** What the card said before the deep check, the second check's verdict included when it disagreed. */
@@ -98,6 +98,15 @@ export const UNCONFIRMED_TEXT: Record<Unconfirmed, string> = {
 export const isUseful = (c: Claim) => c.status !== "skipped";
 
 export const labelOf = (c: Claim): Label => c.label ?? "sin_datos";
+
+/** True, and nobody asked: it interrupts nobody, neither big nor with a sound. It waits in «Antes». */
+export const isQuiet = (c: Claim) => c.status === "done" && c.label === "respaldado" && !c.surface;
+
+/** A claim as it is painted, always closed. Some arrive with a full stop and some without; the claim itself stays as it came. */
+export function closed(text: string): string {
+  const t = text.trim();
+  return !t || /[.!?…]$/.test(t) ? t : `${t.replace(/[,;:]$/, "")}.`;
+}
 
 /** A claim without a verdict, in words. */
 export function pendingText(c: Claim): string {

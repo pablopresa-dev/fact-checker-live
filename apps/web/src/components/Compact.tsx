@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Banner } from "./Banner";
 import { Logo } from "./Logo";
-import { factOf, labelOf, whoSaid, type Place } from "./model";
+import { factOf, isQuiet, labelOf, whoSaid, type Place } from "./model";
 import { SearchSuggestions } from "./Sources";
 import { Status, Voices } from "./Status";
 import type { FactCheck } from "./useFactCheck";
@@ -22,7 +22,10 @@ interface Props {
 /** A glance while looking at something else. The same view lives in the floating window and in the page. */
 export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: Props) {
   // "Sin datos" only deserves the glance when somebody asked for it.
-  const [latest, ...older] = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos" || c.second);
+  const shown = fc.verdicts.filter((c) => c.surface || c.label !== "sin_datos" || c.second);
+  // What interrupts nobody does not take the big place either: it goes with the previous ones.
+  const latest = shown.find((c) => !isQuiet(c));
+  const older = shown.filter((c) => c !== latest);
   const paused = listening.status === "paused";
   const busy = fc.server !== "open" || fc.asking;
   const who = latest && whoSaid(latest);
@@ -54,7 +57,7 @@ export function Compact({ fc, listening, place, onToggle, shareAgain, alerts }: 
               <Disagreement claim={latest} />
             </div>
           ) : (
-            <p className="hint">{paused ? "Nada se envía mientras está en pausa." : "Aquí saldrá el último dato comprobado."}</p>
+            <p className="hint">{paused ? "Nada se envía mientras está en pausa." : older.length ? "Nada que avisar por ahora." : "Aquí saldrá el último dato comprobado."}</p>
           )}
         </section>
         {latest?.searchSuggestions ? <SearchSuggestions html={latest.searchSuggestions} /> : null}

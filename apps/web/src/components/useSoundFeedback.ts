@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { Claim } from "@fcl/shared";
 import { playVerdict, unlockAudio } from "../lib/sounds.ts";
+import { isQuiet } from "./model.ts";
 
-/** Each verdict sounds once, or never when it arrived in silence. */
+/** Each verdict sounds once, or never when it arrived in silence or interrupts nobody. */
 export function createFeedbackTracker() {
   const completed = new Set<string>();
   let mounted = false;
@@ -10,7 +11,7 @@ export function createFeedbackTracker() {
     for (const claim of claims) {
       if (claim.status !== "done" || completed.has(claim.id)) continue;
       completed.add(claim.id);
-      if (mounted && claim.label) playVerdict(claim.label);
+      if (mounted && claim.label && !isQuiet(claim)) playVerdict(claim.label);
     }
     mounted = true;
   };

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefVocabulary, type Claim, type ClientMsg, type Mode, type PublicConfig, type ServerMsg, type SessionBrief, type Speaker } from "@fcl/shared";
 import { useCierre } from "../features/encuentro/useCierre";
 import { ServerLink, storedCode } from "../lib/server";
-import type { Notice, ServerStatus, TranscriptLine } from "./model";
+import { isQuiet, type Notice, type ServerStatus, type TranscriptLine } from "./model";
 
 const BUTTON_WINDOW_MS = 60_000;
 
@@ -234,6 +234,8 @@ export function useFactCheck(mode: Mode) {
     all,
     verdicts,
     cards: all.filter((c) => c.surface && !dismissed.has(c.id)),
+    /** What goes straight to «Antes», without having been the big card. */
+    quiet: all.filter((c) => isQuiet(c) && !dismissed.has(c.id)),
     checking: all.filter((c) => c.status === "checking").length,
     canCheck: (c: Claim) =>
       server === "open" && !lost.has(c.id) && (c.status === "candidate" || c.status === "error" || c.status === "skipped"),

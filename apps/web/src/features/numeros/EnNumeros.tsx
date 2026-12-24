@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { LABEL_TEXT, TOPIC_TEXT, type Guess, type Label } from "@fcl/shared";
 import { Logo } from "../../components/Logo";
-import { GUESSES, LABEL_ICON, plural, type Place } from "../../components/model";
+import { GUESSES, LABEL_ICON, closed, plural, type Place } from "../../components/model";
 import { useBackStep } from "../../components/useBackStep";
 import { almacenLocal, ponerSiempre, type Almacen } from "./almacen";
 import { Barra } from "./Barra";
@@ -107,7 +107,7 @@ function Veredicto({ label, frases, now }: { label: Label; frases: Frase[]; now:
       <ul>
         {shown.map(({ frase, sesion }) => (
           <li key={`${sesion.id} ${frase.id}`}>
-            <p>{frase.claim}</p>
+            <p>{closed(frase.claim)}</p>
             <small>{[frase.who, frase.topic && TOPIC_TEXT[frase.topic], nombreSesion(sesion), nombreDia(frase.at, now)].filter(Boolean).join(" · ")}</small>
           </li>
         ))}

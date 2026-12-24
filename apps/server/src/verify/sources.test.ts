@@ -52,7 +52,7 @@ test("official records and human fact-checkers come before press, and press befo
     cand("elmundo.es"),
   ]);
   assert.deepEqual(sites(picked), ["maldita.es", "ine.es", "elpais.com", "elmundo.es"]);
-  assert.deepEqual(picked.map((s) => s.tag), ["Verificador", "Oficial", "Izq", "Der"]);
+  assert.deepEqual(picked.map((s) => s.tag), ["Verificador", "Oficial", "Izquierda", "Derecha"]);
 });
 
 test("every cited chunk is ranked: a fifth official source is not lost behind four earlier weak ones", () => {
@@ -231,6 +231,7 @@ test("the extended catalogue classifies official, press and partisan outlets ins
 });
 
 test("weak and blocked sites get a clear tag, and fact-checkers keep theirs", () => {
+  assert.deepEqual(classifySource("ejemplo-desconocido.net"), { lean: "otro" }, "nothing known, no badge");
   assert.deepEqual(classifySource("youtube.com"), { lean: "otro", tag: "Vídeo" });
   assert.deepEqual(classifySource("m.youtube.com"), { lean: "otro", tag: "Vídeo" });
   for (const host of ["facthem.es", "facthem.eu", "debatesinmentiras.com", "verdadpolitica.es", "datosclaros.es", "testpolitica.com", "politicaelectoral.com"]) {

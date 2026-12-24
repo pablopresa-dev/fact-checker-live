@@ -78,9 +78,13 @@ test("sound is off until asked for, never plays over an open microphone, and giv
   track([{ ...done, id: "c" }]);
   assert.equal(frequencies.length, 2);
   assert.ok(frequencies[0]! > frequencies[1]!);
+  track([{ ...done, id: "d", label: "respaldado", surface: false }]);
+  assert.equal(frequencies.length, 2, "what is true and nobody asked for makes no sound");
+  track([{ ...done, id: "e", label: "respaldado", surface: true }]);
+  assert.equal(frequencies.splice(2).length, 3, "it does when it is on the big card");
   playVerdict("en_parte");
   playVerdict("respaldado");
   playVerdict("sin_datos");
   assert.equal(frequencies.length, 8);
-  assert.equal(disconnected, 16);
+  assert.equal(disconnected, 22);
 });

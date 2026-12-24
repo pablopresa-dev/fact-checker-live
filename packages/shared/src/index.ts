@@ -2,7 +2,7 @@
 import type { CommonGround, Topic, WrapUpWant } from "./cierre.ts";
 
 /** How the app decides what to show.
- * - radar: checks in the background; only claims the sources contradict or qualify get a big card. Default.
+ * - radar: checks in the background; only claims the sources contradict or qualify get a big card. What is true stays in the list. Default.
  * - auto: every verified claim gets a big card.
  * - manual: detects claims but verifies nothing until the button is pressed (cheapest).
  */
@@ -42,7 +42,7 @@ export interface Source {
   stance?: QuoteStance;
   /** Editorial / institutional classification (Ground News style). */
   lean?: SourceLean;
-  /** Short human-readable badge (e.g. 'Vocento · Der', 'Prensa local', 'Cine'). */
+  /** Short human-readable badge (e.g. 'Izquierda', 'Prensa local', 'Cine'). Missing when nothing is known about the site. */
   tag?: string;
 }
 

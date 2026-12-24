@@ -17,7 +17,7 @@ navegador ── micro → PCM 16 kHz (100 ms) ──WS + token temporal──�
 
 | Modo | Qué hace | Cuándo |
 | --- | --- | --- |
-| **Radar** (por defecto) | Comprueba en segundo plano lo que pasa el umbral. Solo **interrumpe** (tarjeta grande y vibración) si las fuentes lo **contradicen** o lo dejan **en parte**. Lo respaldado se queda en el historial. | Comidas normales: casi nunca molesta. |
+| **Radar** (por defecto) | Comprueba en segundo plano lo que pasa el umbral. Solo **interrumpe** (tarjeta grande y vibración) si las fuentes lo **contradicen** o lo dejan **en parte**. Lo respaldado se queda en «Antes», sin avisar. | Comidas normales: casi nunca molesta. |
 | **Todo** | Cada dato comprobado sale en grande. | Para probar y para debates. |
 | **Botón** | Detecta, pero no comprueba nada hasta pulsar «¿Es verdad?». | Mínimo gasto. |
 

@@ -1,7 +1,7 @@
 import { LABEL_TEXT, type Claim, type Label, type Source } from "@fcl/shared";
 import { APP_NAME } from "../name";
 import { contar } from "../features/numeros/calculo";
-import { LABELS, STANCE_TEXT, UNCONFIRMED_TEXT, beforeText, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
+import { LABELS, STANCE_TEXT, UNCONFIRMED_TEXT, beforeText, closed, factOf, labelOf, plural, rectifiedText, whoSaid } from "./model";
 import { COUNT_WORDS, summaryOrder } from "./summary-text";
 
 /** The report of a session. Pure: nothing here sends, saves or copies anything. */
@@ -106,7 +106,7 @@ function sourceBlocks(label: string, sources: Source[]): Block[] {
 /** Everything the report says about a claim. `others`: the claims it may mention, only those that go in. */
 function claimBlocks(c: Claim, others: Claim[], { voices, heard }: Pick<ReportChoice, "voices" | "heard">): Block[] {
   const label = labelOf(c);
-  const blocks: Block[] = [{ t: "h3", text: `${statusText(c)}: ${clean(c.claim)}`, ...(c.status === "done" && { label }) }];
+  const blocks: Block[] = [{ t: "h3", text: `${statusText(c)}: ${closed(clean(c.claim))}`, ...(c.status === "done" && { label }) }];
   if (voices) blocks.push(...p(whoSaid(c), "Quién lo dijo"));
   if (heard && clean(c.quote)) blocks.push({ t: "p", label: "Se ha oído", text: "" }, { t: "quote", text: clean(c.quote) });
   blocks.push(...p(rectifiedText(c, others)));

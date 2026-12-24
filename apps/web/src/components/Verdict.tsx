@@ -6,7 +6,7 @@ import { BotonCompartir } from "../features/tarjeta/Compartir";
 import { porQueNo } from "../features/tarjeta/contenido";
 import { Copy } from "./Copy";
 import { Joining, Logo } from "./Logo";
-import { GAP_TEXT, UNCONFIRMED_TEXT, deepText, factOf, labelOf, pendingText, rectifiedText, whoSaid } from "./model";
+import { GAP_TEXT, UNCONFIRMED_TEXT, closed, deepText, factOf, labelOf, pendingText, rectifiedText, whoSaid } from "./model";
 import { SearchSuggestions, SourcesList, kindsOf } from "./Sources";
 
 const time = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
@@ -18,7 +18,7 @@ export const Time = ({ claim: c }: { claim: Claim }) => (
   <time dateTime={new Date(c.createdAt).toISOString()}>{time.format(c.createdAt)}</time>
 );
 
-export const Cite = ({ claim: c, as: Tag = "p" }: { claim: Claim; as?: "p" | "h2" | "span" }) => <Tag className="cite">«{c.claim}»</Tag>;
+export const Cite = ({ claim: c, as: Tag = "p" }: { claim: Claim; as?: "p" | "h2" | "span" }) => <Tag className="cite">«{closed(c.claim)}»</Tag>;
 
 /** The verdict as the end of the name of the app: «De hecho: falso.» Without a verdict there is no fact to announce. */
 export function Verdict({ claim: c }: { claim: Claim }) {

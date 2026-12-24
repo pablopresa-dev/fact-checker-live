@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Claim } from "@fcl/shared";
+import { closed } from "../../web/src/components/model.ts";
 import { FORMATOS, componer, enLineas, type Composicion, type Formato, type Medir } from "../../web/src/features/tarjeta/composicion.ts";
 import { PIE, contenidoDe, enPalabras, nombraAAlguien, porQueNo, textoConEnlaces, type Contenido } from "../../web/src/features/tarjeta/contenido.ts";
 
@@ -22,6 +23,22 @@ test("el contenido de la tarjeta, por veredicto", () => {
     assert.equal(enPalabras(c), `Solo usamos el 10 % del cerebro.\nDe hecho: ${palabra}\nUsamos casi todo el cerebro.\nFuente: Scientific American\n${PIE}`);
     for (const f of FORMATO) assert.ok(textos(componer(c, f, medir)!).includes(palabra));
   }
+});
+
+test("todas las frases se pintan cerradas, y el dato no cambia", () => {
+  for (const [dicha, pintada] of [
+    ["España tiene más de 48 millones de habitantes", "España tiene más de 48 millones de habitantes."],
+    ["La siesta fue inventada por los romanos.", "La siesta fue inventada por los romanos."],
+    ["Vive en EE. UU.", "Vive en EE. UU."],
+    ["¿Llueve más en Londres?", "¿Llueve más en Londres?"],
+    ["Dijo «basta» ", "Dijo «basta»."],
+    ["Sube un 10 %,", "Sube un 10 %."],
+    ["", ""],
+  ] as const) assert.equal(closed(dicha), pintada);
+  const c = claim({ claim: "La siesta es romana" });
+  assert.equal(contenidoDe(c)!.frase, "La siesta es romana.");
+  assert.ok(textoConEnlaces(c)!.startsWith("La siesta es romana.\n"));
+  assert.equal(c.claim, "La siesta es romana");
 });
 
 test("sin el dato quedan la frase, el veredicto y la fuente", () => {

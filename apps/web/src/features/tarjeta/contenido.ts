@@ -1,4 +1,5 @@
 import { LABEL_TEXT, type Claim, type Label } from "@fcl/shared";
+import { closed } from "../../components/model";
 import { safeUrl } from "../../components/report-text";
 import { APP_NAME } from "../../name";
 
@@ -57,7 +58,7 @@ export function contenidoDe(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN): Con
   const dato = conDato ? limpia(c.summary ?? "") : "";
   const mas = fuentes.length - 1;
   return {
-    frase: limpia(c.claim),
+    frase: closed(limpia(c.claim)),
     label: c.label as Veredicto,
     ...(dato && { dato }),
     fuente: `Fuente: ${fuentes[0]!.nombre}${mas ? ` y ${mas} más` : ""}`,
@@ -74,7 +75,7 @@ export function textoConEnlaces(c: Claim, conDato: boolean = DATO_EN_LA_IMAGEN):
   const dato = conDato ? limpia(c.summary ?? "") : "";
   const fuentes = fuentesDe(c);
   return [
-    limpia(c.claim),
+    closed(limpia(c.claim)),
     `${APP_NAME}: ${enMinuscula(c.label!)}`,
     ...(dato ? [dato] : []),
     "",

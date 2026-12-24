@@ -2,7 +2,8 @@ import type { Source, SourceLean } from "@fcl/shared";
 
 export interface SourceClassification {
   lean: SourceLean;
-  tag: string;
+  /** Missing when nothing is known about the site: a badge that says nothing is not worth showing. */
+  tag?: string;
 }
 
 const OFFICIAL_EXACT = new Set([
@@ -273,7 +274,7 @@ function matchesSet(host: string, set: Set<string>): boolean {
 
 export function classifySource(titleOrUrl: string): SourceClassification {
   const host = normalizeHost(titleOrUrl);
-  if (!host) return { lean: "otro", tag: "Fuente" };
+  if (!host) return { lean: "otro" };
 
   if (matchesSet(host, VIDEO_DOMAINS)) return { lean: "otro", tag: "Vídeo" };
   if (matchesSet(host, AI_CHECKER_DOMAINS)) return { lean: "otro", tag: "Verificador IA" };
@@ -290,9 +291,9 @@ export function classifySource(titleOrUrl: string): SourceClassification {
   ) {
     return { lean: "oficial", tag: "Oficial" };
   }
-  if (matchesSet(host, VOCENTO_DOMAINS)) return { lean: "derecha", tag: "Centro-Der · Regional" };
-  if (matchesSet(host, RIGHT_DOMAINS)) return { lean: "derecha", tag: "Der" };
-  if (matchesSet(host, LEFT_DOMAINS)) return { lean: "izquierda", tag: "Izq" };
+  if (matchesSet(host, VOCENTO_DOMAINS)) return { lean: "derecha", tag: "Centroderecha · Regional" };
+  if (matchesSet(host, RIGHT_DOMAINS)) return { lean: "derecha", tag: "Derecha" };
+  if (matchesSet(host, LEFT_DOMAINS)) return { lean: "izquierda", tag: "Izquierda" };
   if (matchesSet(host, CENTER_DOMAINS)) {
     if (host.includes("wikipedia.org")) return { lean: "centro", tag: "Enciclopedia" };
     if (HUMAN_FACT_CHECKERS.test(host)) {
@@ -316,7 +317,7 @@ export function classifySource(titleOrUrl: string): SourceClassification {
   }
   if (host.endsWith(".org")) return { lean: "especializado", tag: "Organización" };
 
-  return { lean: "otro", tag: "Fuente" };
+  return { lean: "otro" };
 }
 
 /** True for spam, forums and social networks, which are never shown as sources. */
@@ -333,7 +334,7 @@ export function isBlockedSource(host: string): boolean {
 export type SourceTier = 1 | 2 | 3 | 4;
 
 export function sourceTier(cls: SourceClassification): SourceTier {
-  if (LOW_PRIORITY_TAGS.has(cls.tag)) return 4;
+  if (cls.tag && LOW_PRIORITY_TAGS.has(cls.tag)) return 4;
   if (cls.lean === "oficial" || cls.tag === "Verificador") return 1;
   if ((cls.lean === "izquierda" || cls.lean === "centro" || cls.lean === "derecha") && cls.tag !== "Enciclopedia") return 2;
   return 3;

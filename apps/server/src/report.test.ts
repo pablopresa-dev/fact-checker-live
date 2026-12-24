@@ -146,7 +146,7 @@ test("a doubtful voice is never given to one side, and a correction names the la
   assert.equal(whoSaid(claim("a", { speaker: "llamada" })), "La llamada");
   assert.equal(whoSaid(claim("a")), undefined);
   const later = claim("b");
-  assert.equal(rectifiedText(claim("a", { correctedBy: "b" }), [later]), "Corregido después: Afirmación b");
+  assert.equal(rectifiedText(claim("a", { correctedBy: "b" }), [later]), "Corregido después: Afirmación b.");
   assert.equal(rectifiedText(claim("a", { correctedBy: "b" }), []), "Corregido después.");
   assert.equal(rectifiedText(later, []), undefined);
 });

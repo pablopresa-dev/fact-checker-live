@@ -7,7 +7,7 @@ import { Compact } from "./components/Compact";
 import { History, type HistoryView } from "./components/History";
 import { Home } from "./components/Home";
 import { Invite } from "./components/Invite";
-import { isUseful, type Language, type Place, type ServerStatus } from "./components/model";
+import { isQuiet, isUseful, type Language, type Place, type ServerStatus } from "./components/model";
 import { Session } from "./components/Session";
 import { Settings } from "./components/Settings";
 import { Summary } from "./components/Summary";
@@ -48,6 +48,7 @@ const STATES = {
   candidata: "Sin comprobar",
   error: "Error al comprobar",
   escuchando: "Escuchando, sin datos",
+  "solo-verdadero": "Escuchando, todo verdadero",
   conectando: "Conectando",
   pausado: "En pausa",
   "sin-conexion": "Sin conexión",
@@ -116,7 +117,7 @@ const claim = (text: string, extra: Partial<Claim>): Claim => ({
 const at = (minute: number) => new Date(2026, 11, 20, 21, minute).getTime();
 const said = (label: Claim["label"], minute: number, speaker: Claim["speaker"], text: string, summary: string, pages: Page[], extra: Partial<Claim> = {}) =>
   claim(text, {
-    label, summary, createdAt: at(minute), from: "fast",
+    label, summary, createdAt: at(minute), from: "fast", surface: label !== "respaldado",
     ...(place === "llamada" && { speaker }),
     sources: pages.map((p) => ({ ...PAGES[p], quote: undefined, stance: undefined })),
     ...extra,
@@ -207,6 +208,8 @@ const byState = (): Claim[] => {
     case "cortada":
     case "compacto":
       return SAID;
+    case "solo-verdadero":
+      return SAID.filter(isQuiet);
     default:
       return [];
   }
@@ -285,7 +288,8 @@ function useSample(first: Claim[], server: ServerStatus = "open"): FactCheck {
       : [],
     all,
     verdicts: all.filter((c) => c.status === "done").sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)),
-    cards: all.filter((c) => !gone.includes(c.id)),
+    cards: all.filter((c) => !isQuiet(c) && !gone.includes(c.id)),
+    quiet: all.filter((c) => isQuiet(c) && !gone.includes(c.id)),
     checking: all.filter((c) => c.status === "checking").length,
     canCheck: (c) => c.status === "candidate" || c.status === "error",
     canDeepen: (c) => c.status === "done" && !c.completing && c.deep?.status !== "running" && c.deep?.status !== "done",

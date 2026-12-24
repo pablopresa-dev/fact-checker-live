@@ -9,7 +9,7 @@ import { BriefButton } from "./Brief";
 import { Compact } from "./Compact";
 import { History, type HistoryView } from "./History";
 import { Logo } from "./Logo";
-import { MODES, factOf, isUseful, labelOf, plural, type Place } from "./model";
+import { MODES, closed, factOf, isUseful, labelOf, plural, type Place } from "./model";
 import { Settings, SettingsMenu, type SettingsProps } from "./Settings";
 import { Hearing, Level, Voices } from "./Status";
 import { useBackStep } from "./useBackStep";
@@ -67,8 +67,10 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
   const auto = asked ?? newest ?? fc.cards.find((c) => c.status === "checking") ?? fc.cards[0];
   const autoKey = `${auto?.id}:${auto?.status}`;
   const [pick, setPick] = useState<{ id: string; over: string }>();
-  const lead = (pick?.over === autoKey ? fc.cards.find((c) => c.id === pick.id) : undefined) ?? auto;
-  const others = fc.cards.filter((c) => c !== lead);
+  // What is true arrives straight in «Antes»: it is only big when somebody picks it.
+  const shownNow = fc.all.filter((c) => fc.cards.includes(c) || fc.quiet.includes(c));
+  const lead = (pick?.over === autoKey ? shownNow.find((c) => c.id === pick.id) : undefined) ?? auto;
+  const others = shownNow.filter((c) => c !== lead);
 
   const big = useRef<HTMLElement>(null);
   /** Where the focus has to go when the big card changes: to it, or after the one that left it. */
@@ -137,7 +139,7 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
       {floating.win ? null : (
         <p className="sr-only" role="status">
           {newest
-            ? `${LABEL_TEXT[labelOf(newest)]}: ${newest.claim} ${factOf(newest) ?? ""}${newest.second ? ` Una segunda comprobación no coincide: ${LABEL_TEXT[newest.second.label]}.` : ""}`
+            ? `${LABEL_TEXT[labelOf(newest)]}: ${closed(newest.claim)} ${factOf(newest) ?? ""}${newest.second ? ` Una segunda comprobación no coincide: ${LABEL_TEXT[newest.second.label]}.` : ""}`
             : ""}
         </p>
       )}
@@ -191,8 +193,8 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
           </main>
         ) : (
           <main>
-            {lead ? (
-              <div className="cols">
+            <div className={lead || others.length ? "cols" : undefined}>
+              {lead ? (
                 <section className="lead" ref={big} tabIndex={-1} aria-label="El dato">
                   <Lead
                     key={`${lead.id}:${lead.status}`}
@@ -212,6 +214,30 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
                     }}
                   />
                 </section>
+              ) : (
+                <section className="sheet empty" ref={big} tabIndex={-1}>
+                  <h2>
+                    {listening.status === "live" && !lost ? (
+                      <span className="levels" aria-hidden="true">
+                        <Level levels={listening.levels} channel={call ? "llamada" : undefined} />
+                        <Level levels={listening.levels} channel={call ? "yo" : undefined} />
+                      </span>
+                    ) : null}
+                    {lost ? "Sin conexión" : paused ? "En pausa" : listening.status === "live" ? "Escuchando" : "Conectando…"}
+                  </h2>
+                  <p>
+                    {lost
+                      ? "En cuanto vuelva, sigo comprobando lo que se diga."
+                      : !paused
+                      ? MODES[settings.mode].hint
+                      : call && listening.sharing()
+                        ? "Sigues compartiendo la llamada con esta página, pero no se envía nada."
+                        : "El micrófono está cerrado y no se envía nada."}
+                  </p>
+                  {fc.verdicts.length && !others.length ? <p>Ya hay {plural(fc.verdicts.length, "dato comprobado", "datos comprobados")} en el Historial.</p> : null}
+                </section>
+              )}
+              {lead || others.length ? (
                 <section>
                   <div className="side">
                     <h2>Antes</h2>
@@ -236,30 +262,8 @@ export function Session({ fc, listening, place, settings, personas, guardado, pr
                     <p className="who">Aquí van quedando los datos anteriores.</p>
                   )}
                 </section>
-              </div>
-            ) : (
-              <section className="sheet empty" ref={big} tabIndex={-1}>
-                <h2>
-                  {listening.status === "live" && !lost ? (
-                    <span className="levels" aria-hidden="true">
-                      <Level levels={listening.levels} channel={call ? "llamada" : undefined} />
-                      <Level levels={listening.levels} channel={call ? "yo" : undefined} />
-                    </span>
-                  ) : null}
-                  {lost ? "Sin conexión" : paused ? "En pausa" : listening.status === "live" ? "Escuchando" : "Conectando…"}
-                </h2>
-                <p>
-                  {lost
-                    ? "En cuanto vuelva, sigo comprobando lo que se diga."
-                    : !paused
-                    ? MODES[settings.mode].hint
-                    : call && listening.sharing()
-                      ? "Sigues compartiendo la llamada con esta página, pero no se envía nada."
-                      : "El micrófono está cerrado y no se envía nada."}
-                </p>
-                {fc.verdicts.length ? <p>Ya hay {plural(fc.verdicts.length, "dato comprobado", "datos comprobados")} en el Historial.</p> : null}
-              </section>
-            )}
+              ) : null}
+            </div>
             {debug}
           </main>
         )}
