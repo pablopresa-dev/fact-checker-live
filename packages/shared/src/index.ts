@@ -254,3 +254,4 @@ export const LABEL_TEXT: Record<Label, string> = {
   contradicho: "Falso",
   sin_datos: "Sin datos",
 };
+export * from "./cierre.ts";

@@ -1,0 +1,216 @@
+import { TOPIC_TEXT, type Guess } from "@fcl/shared";
+import { plural, type Place } from "../../components/model";
+import type { SavedClaim, SavedSession } from "./datos";
+
+/** The sums of «En números». Pure, and always in the time zone of the device. */
+
+/** The order of every bar. "sin_datos" is told apart: it never takes part in a percentage. */
+export const VEREDICTOS: Guess[] = ["respaldado", "en_parte", "contradicho"];
+
+/** With fewer, a percentage says more than there is: numbers are shown instead. */
+export const MINIMO = 5;
+
+export const LUGAR_TEXTO: Record<Place, string> = { persona: "En persona", llamada: "En llamada" };
+
+export interface Cuenta extends Record<Guess, number> {
+  sin_datos: number;
+  /** Those with a verdict: the 100 % of the bar. */
+  total: number;
+}
+
+export interface Frase {
+  frase: SavedClaim;
+  sesion: SavedSession;
+}
+
+export const frasesDe = (sesiones: SavedSession[]): Frase[] =>
+  sesiones.flatMap((sesion) => sesion.claims.map((frase) => ({ frase, sesion })));
+
+export function contar(frases: Frase[]): Cuenta {
+  const n: Cuenta = { respaldado: 0, en_parte: 0, contradicho: 0, sin_datos: 0, total: 0 };
+  for (const { frase } of frases) {
+    n[frase.label]++;
+    if (frase.label !== "sin_datos") n.total++;
+  }
+  return n;
+}
+
+/** Whole percentages that add up to 100: what rounding down leaves goes to the largest remainders. */
+export function porcentajes(cuenta: Cuenta): Record<Guess, number> {
+  const out: Record<Guess, number> = { respaldado: 0, en_parte: 0, contradicho: 0 };
+  if (!cuenta.total) return out;
+  for (const v of VEREDICTOS) out[v] = Math.floor((cuenta[v] * 100) / cuenta.total);
+  const rest = 100 - VEREDICTOS.reduce((sum, v) => sum + out[v], 0);
+  const remainder = (v: Guess) => (cuenta[v] * 100) % cuenta.total;
+  for (const v of [...VEREDICTOS].sort((a, b) => remainder(b) - remainder(a)).slice(0, rest)) out[v]++;
+  return out;
+}
+
+/** The figure of a segment. Something that exists is never «0 %». */
+export function cifra(cuenta: Cuenta, v: Guess): string {
+  if (cuenta.total < MINIMO) return String(cuenta[v]);
+  const percent = porcentajes(cuenta)[v];
+  return cuenta[v] && !percent ? "<1 %" : `${percent} %`;
+}
+
+const ADJETIVO: Record<Guess, [string, string]> = {
+  respaldado: ["verdadera", "verdaderas"],
+  en_parte: ["debatible", "debatibles"],
+  contradicho: ["falsa", "falsas"],
+};
+
+const enumerar = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`);
+
+/** The conclusion, in one sentence. */
+export function conclusion(n: Cuenta): string {
+  if (!n.total) {
+    if (!n.sin_datos) return "No hay ninguna frase comprobada.";
+    return n.sin_datos === 1 ? "No hubo datos para comprobar la única frase." : `No hubo datos para comprobar ninguna de las ${n.sin_datos} frases.`;
+  }
+  const only = VEREDICTOS.find((v) => n[v] === n.total);
+  if (only) return n.total === 1 ? `La única frase comprobada era ${ADJETIVO[only][0]}.` : `Las ${n.total} frases comprobadas eran ${ADJETIVO[only][1]}.`;
+  // «Ninguna» closes the sentence, so that the verb always goes with a number.
+  const order = [...VEREDICTOS.filter((v) => n[v]), ...VEREDICTOS.filter((v) => !n[v])];
+  const parts = order.map((v, i) => {
+    if (!n[v]) return `ninguna ${ADJETIVO[v][0]}`;
+    const one = n[v] === 1;
+    return `${n[v]} ${i ? "" : one ? "era " : "eran "}${ADJETIVO[v][one ? 0 : 1]}`;
+  });
+  return `De ${n.total} frases comprobadas, ${enumerar(parts)}.`;
+}
+
+export const frasesTexto = (n: number) => plural(n, "frase", "frases");
+
+// ---------- dates ----------
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** `2026-12-24`, on the device's calendar. */
+export function diaDe(at: number): string {
+  const d = new Date(at);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+export function horaDe(at: number): string {
+  const d = new Date(at);
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** Midnight at the start of the day that was `days` days before. By calendar: not every day has 24 hours. */
+function inicioDelDia(now: number, days = 0): number {
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - days).getTime();
+}
+
+export function nombreDia(at: number, now: number): string {
+  if (diaDe(at) === diaDe(now)) return "Hoy";
+  if (diaDe(at) === diaDe(inicioDelDia(now, 1))) return "Ayer";
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  const text = new Intl.DateTimeFormat("es-ES", {
+    ...(sameYear ? { weekday: "long" } : { year: "numeric" }),
+    day: "numeric",
+    month: "long",
+  }).format(at);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// ---------- filters ----------
+
+export interface Filtro {
+  /** Today and the days before it, or everything. */
+  dias: 7 | 30 | null;
+  lugar: Place | null;
+}
+
+export function filtrar(sesiones: SavedSession[], { dias, lugar }: Filtro, now: number): SavedSession[] {
+  const from = dias === null ? -Infinity : inicioDelDia(now, dias - 1);
+  return sesiones
+    .filter((s) => !lugar || s.place === lugar)
+    .map((s) => ({ ...s, claims: s.claims.filter((c) => c.at >= from) }))
+    .filter((s) => s.claims.length);
+}
+
+// ---------- groups ----------
+
+export type Por = "tema" | "conversacion" | "dia" | "persona" | "lugar";
+
+export interface Grupo {
+  /** Empty for what has no topic or nobody assigned. */
+  clave: string;
+  nombre: string;
+  detalle?: string;
+  frases: Frase[];
+  cuenta: Cuenta;
+}
+
+export const nombreSesion = (s: SavedSession) => s.title ?? LUGAR_TEXTO[s.place];
+
+const alfabetico = (a: Grupo, b: Grupo) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base", numeric: true });
+/** What says the least goes last. */
+const alFinal = (g: Grupo) => (g.clave === "" ? 2 : g.clave === "otros" ? 1 : 0);
+
+export function agrupar(sesiones: SavedSession[], por: Por, now: number): Grupo[] {
+  const groups = new Map<string, Omit<Grupo, "cuenta">>();
+  for (const f of frasesDe(sesiones)) {
+    const { frase, sesion } = f;
+    const [clave, nombre, detalle] = ((): [string, string, string?] => {
+      switch (por) {
+        case "tema":
+          return frase.topic ? [frase.topic, TOPIC_TEXT[frase.topic]] : ["", "Sin tema"];
+        case "conversacion":
+          return [sesion.id, nombreSesion(sesion), `${nombreDia(sesion.startedAt, now)}, ${horaDe(sesion.startedAt)}`];
+        case "dia":
+          return [diaDe(frase.at), nombreDia(frase.at, now)];
+        case "persona":
+          return frase.who ? [frase.who.normalize("NFC").toLocaleLowerCase("es"), frase.who] : ["", "Sin asignar"];
+        case "lugar":
+          return [sesion.place, LUGAR_TEXTO[sesion.place]];
+      }
+    })();
+    const group = groups.get(clave);
+    if (group) group.frases.push(f);
+    else groups.set(clave, { clave, nombre, frases: [f], ...(detalle && { detalle }) });
+  }
+  const list = [...groups.values()].map((g): Grupo => ({ ...g, cuenta: contar(g.frases) }));
+  switch (por) {
+    case "tema":
+      return list.sort((a, b) => alFinal(a) - alFinal(b) || b.cuenta.total - a.cuenta.total || alfabetico(a, b));
+    case "conversacion":
+      return list.sort((a, b) => b.frases[0]!.sesion.startedAt - a.frases[0]!.sesion.startedAt);
+    case "dia":
+      return list.sort((a, b) => b.clave.localeCompare(a.clave));
+    // Never by result: this is not a ranking of people.
+    case "persona":
+      return list.sort((a, b) => alFinal(a) - alFinal(b) || alfabetico(a, b));
+    case "lugar":
+      return list.sort((a, b) => b.clave.localeCompare(a.clave));
+  }
+}
+
+// ---------- remarks ----------
+
+/**
+ * Up to two, about topics and never about people. Only between topics with enough claims, and only when one stands out:
+ * with a tie there is nothing to say.
+ */
+export function observaciones(sesiones: SavedSession[]): string[] {
+  const topics = agrupar(sesiones, "tema", 0).filter((g) => alFinal(g) === 0 && g.cuenta.total >= MINIMO);
+  if (topics.length < 2) return [];
+  const remark = (start: string, v: Guess): string[] => {
+    // Cross products: 1/3 and 2/6 must be a tie.
+    const compare = (a: Grupo, b: Grupo) => b.cuenta[v] * a.cuenta.total - a.cuenta[v] * b.cuenta.total;
+    const [first, second] = [...topics].sort(compare);
+    if (!first || !second || !first.cuenta[v] || compare(first, second) === 0) return [];
+    const n = first.cuenta[v];
+    return [`${start}: ${first.nombre}, ${n} de ${first.cuenta.total} ${ADJETIVO[v][n === 1 ? 0 : 1]}.`];
+  };
+  return [...remark("Donde más matices hubo", "en_parte"), ...remark("Donde más se acertó", "respaldado")];
+}
+
+/** The guesses made before seeing the verdict. Where there was no data, there was nothing to guess. */
+export function pronosticos(sesiones: SavedSession[]): string | undefined {
+  const guessed = frasesDe(sesiones).filter(({ frase }) => frase.guess && frase.label !== "sin_datos");
+  if (!guessed.length) return undefined;
+  const right = guessed.filter(({ frase }) => frase.guess === frase.label).length;
+  return `Antes de ver el dato acertaste ${right} de ${guessed.length}.`;
+}
