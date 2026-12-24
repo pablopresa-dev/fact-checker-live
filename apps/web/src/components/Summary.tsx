@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Claim, Guess } from "@fcl/shared";
-import { PuntoDeEncuentro, type EstadoEncuentro } from "../features/encuentro/PuntoDeEncuentro";
+import { PuntoDeEncuentro } from "../features/encuentro/PuntoDeEncuentro";
 import { Barra } from "../features/numeros/Barra";
 import { conclusion, cuentaDe } from "../features/numeros/calculo";
 import { cuentan } from "../features/numeros/datos";
@@ -8,38 +8,34 @@ import { GuardarResultados } from "../features/numeros/GuardarResultados";
 import { QuienLoDijo, type Personas } from "../features/numeros/QuienLoDijo";
 import { fraseGuardado, type Guardado } from "../features/numeros/useGuardado";
 import { labelText, useLocale } from "../lib/i18n";
-import { Ordered, spanText } from "./History";
+import { Ordered, spanText, type EntryActions } from "./History";
 import { Logo } from "./Logo";
 import { labelOf, plural, type Place } from "./model";
 import { Report } from "./Report";
-import type { Span } from "./report-text";
 import { summaryOrder } from "./summary-text";
 import { useBackStep } from "./useBackStep";
+import type { FactCheck } from "./useFactCheck";
 
 interface Props {
+  fc: EntryActions & Pick<FactCheck, "span" | "server" | "ground" | "wrapUp">;
   claims: Claim[];
-  /** From the first thing heard to the last one. */
-  span?: Span;
   place: Place;
   personas: Personas;
   guardado: Guardado;
-  encuentro: EstadoEncuentro;
-  /** There is a connection to look for the common ground through. */
-  connected: boolean;
   /** Notices and connection problems, common to every screen. */
   alerts?: ReactNode;
-  onGround: () => void;
   onNumbers: () => void;
   onBack: () => void;
   onNew: () => void;
 }
 
-export function Summary({ claims, span, place, personas, guardado, encuentro, connected, alerts, onGround, onNumbers, onBack, onNew }: Props) {
+export function Summary({ fc, claims, place, personas, guardado, alerts, onNumbers, onBack, onNew }: Props) {
+  const { span } = fc;
   const locale = useLocale();
   const en = locale === "en";
   const [reporting, setReporting] = useState(false);
   /** The verdict chosen in the bar: the list shows only its claims. */
-  const [only, setOnly] = useState<Guess>();
+  const [filter, setFilter] = useState<{ label: Guess; follow?: string }>();
   const title = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLHeadingElement>(null);
   const done = summaryOrder(claims);
@@ -47,6 +43,9 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
   const count = cuentaDe(claims);
   const pending = claims.length - done.length;
   const rectified = done.length - counted.length;
+  // A deep check can change the verdict. Keep the open card mounted even if it leaves its group.
+  const followed = filter?.follow && done.find((c) => c.id === filter.follow);
+  const only = followed && labelOf(followed) !== filter?.label ? undefined : filter?.label;
   const shown = only ? done.filter((c) => counted.includes(c) && labelOf(c) === only) : done;
 
   useBackStep(true, onBack);
@@ -57,7 +56,7 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
 
   const choose = (label: Guess) => {
     const next = label === only ? undefined : label;
-    setOnly(next);
+    setFilter(next && { label: next });
     if (next) list.current?.scrollIntoView({ block: "start" });
   };
 
@@ -115,7 +114,7 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
         </p>
       </section>
 
-      <PuntoDeEncuentro claims={claims} estado={encuentro} conectado={connected} principal={!reporting} onBuscar={onGround} />
+      <PuntoDeEncuentro claims={claims} estado={fc.ground} conectado={fc.server === "open"} principal={!reporting} onBuscar={() => fc.wrapUp("ground")} />
 
       {done.length ? (
         <section className="said-list" aria-labelledby="said-list">
@@ -130,12 +129,18 @@ export function Summary({ claims, span, place, personas, guardado, encuentro, co
                   : "Datos comprobados"}
             </h2>
             {only ? (
-              <button type="button" onClick={() => setOnly(undefined)}>
+              <button type="button" onClick={() => setFilter(undefined)}>
                 {en ? "Show all" : "Ver todos"}
               </button>
             ) : null}
           </div>
-          <Ordered claims={shown} all={claims} who={(c) => <QuienLoDijo claim={c} place={place} personas={personas} />} />
+          <Ordered
+            claims={shown}
+            all={claims}
+            fc={fc}
+            onAct={(c) => only && setFilter({ label: only, follow: c.id })}
+            who={(c) => <QuienLoDijo claim={c} place={place} personas={personas} />}
+          />
         </section>
       ) : null}
 

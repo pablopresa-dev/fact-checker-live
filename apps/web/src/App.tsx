@@ -214,15 +214,12 @@ export function App() {
       <>
         <div hidden={numbers}>
           <Summary
+            fc={fc}
             claims={useful}
-            span={fc.span}
             place={place}
             personas={personas}
             guardado={guardado}
-            encuentro={fc.ground}
-            connected={fc.server === "open"}
             alerts={alerts}
-            onGround={() => wrapUp("ground")}
             onNumbers={openNumbers}
             onBack={() => setScreen("session")}
             onNew={() => {

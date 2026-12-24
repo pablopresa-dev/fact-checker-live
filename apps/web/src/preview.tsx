@@ -7,7 +7,7 @@ import { Compact } from "./components/Compact";
 import { History, type HistoryView } from "./components/History";
 import { Home } from "./components/Home";
 import { Invite } from "./components/Invite";
-import { isQuiet, isUseful, type Language, type Place, type ServerStatus } from "./components/model";
+import { canDeepenClaim, isQuiet, isUseful, type Language, type Place, type ServerStatus } from "./components/model";
 import { Session } from "./components/Session";
 import { Settings } from "./components/Settings";
 import { Summary } from "./components/Summary";
@@ -283,14 +283,18 @@ function useSample(first: Claim[], server: ServerStatus = "open"): FactCheck {
     change(id, { status: "done", label: "sin_datos", summary: undefined });
     setOrder((list) => [id, ...list.filter((x) => x !== id)]);
   };
+  const deepBusy = all.some((c) => c.deep?.status === "running");
+  const canDeepen = (c: Claim) => server === "open" && !deepBusy && canDeepenClaim(c);
   /** The three endings: without sources it clears nothing up, «toda la vida» gets another verdict and the rest the same one. */
   const deepen = async (id: string) => {
     const c = claims.find((x) => x.id === id);
-    if (!c) return;
+    if (!c || !canDeepen(c)) return;
     change(id, { deep: { status: "running" } });
     await wait(2800);
     if (!c.sources.length)
-      return change(id, { deep: { status: "kept", note: "Se han leído páginas completas, pero no aclaran el dato. Se mantiene el veredicto." } });
+      return change(id, { deep: { status: "kept", note: previewLocale === "en"
+        ? "The full pages didn’t settle the question. The verdict stands."
+        : "Se han leído páginas completas, pero no aclaran el dato. Se mantiene el veredicto." } });
     const label = c.claim.includes("toda la vida") ? "contradicho" : c.label;
     change(id, {
       label, from: "deep", second: undefined, doubtful: undefined,
@@ -310,7 +314,7 @@ function useSample(first: Claim[], server: ServerStatus = "open"): FactCheck {
     quiet: all.filter((c) => isQuiet(c) && !gone.includes(c.id)),
     checking: all.filter((c) => c.status === "checking").length,
     canCheck: (c) => c.status === "candidate" || c.status === "error",
-    canDeepen: (c) => c.status === "done" && !c.completing && c.deep?.status !== "running" && c.deep?.status !== "done",
+    canDeepen,
     topics: undefined, ground,
     wrapUp: (...want) => {
       if (!want.includes("ground")) return;
@@ -448,14 +452,11 @@ function SummaryScreen({ fc }: { fc: FactCheck }) {
   const { claims, personas, guardado, wrap } = useExtras(fc);
   return wrap(
     <Summary
+      fc={fc}
       claims={claims}
-      span={fc.span}
       place={place}
       personas={personas}
       guardado={guardado}
-      encuentro={fc.ground}
-      connected
-      onGround={() => fc.wrapUp("ground")}
       onNumbers={() => window.location.assign(go({ vista: "numeros", datos: "ejemplo" }))}
       onBack={() => window.location.assign(go({ vista: "sesion", modo: place }))}
       onNew={() => window.location.assign(go({ vista: "portada", modo: place }))}

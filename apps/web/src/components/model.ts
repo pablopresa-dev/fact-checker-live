@@ -176,6 +176,10 @@ export const labelOf = (c: Claim): Label => c.label ?? "sin_datos";
 /** True, and nobody asked: it interrupts nobody, neither big nor with a sound. It waits in «Antes». */
 export const isQuiet = (c: Claim) => c.status === "done" && c.label === "respaldado" && !c.surface;
 
+/** A failed or inconclusive deep check can be retried. A completed one cannot. */
+export const canDeepenClaim = (c: Claim) =>
+  c.status === "done" && !c.completing && c.deep?.status !== "running" && c.deep?.status !== "done";
+
 /** A claim as it is painted, always closed. Some arrive with a full stop and some without; the claim itself stays as it came. */
 export function closed(text: string): string {
   const t = text.trim();

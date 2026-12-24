@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefVocabulary, type Claim, type ClientMsg, type Mode, type PublicConfig, type ServerMsg, type SessionBrief, type Speaker, type UiLocale } from "@fcl/shared";
 import { useCierre } from "../features/encuentro/useCierre";
 import { ServerLink, storedCode } from "../lib/server";
-import { isQuiet, type Notice, type ServerStatus, type TranscriptLine } from "./model";
+import { canDeepenClaim, isQuiet, type Notice, type ServerStatus, type TranscriptLine } from "./model";
 
 const BUTTON_WINDOW_MS = 60_000;
 
@@ -18,6 +18,7 @@ export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   /** Claims from an earlier connection: the server no longer knows them, so it cannot check them again. */
   const [lost, setLost] = useState<Set<string>>(new Set());
+  const [pendingDeep, setPendingDeep] = useState<string>();
   const [lines, setLines] = useState<TranscriptLine[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [detecting, setDetecting] = useState(false);
@@ -67,6 +68,7 @@ export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
           const c = msg.claim;
           // 0 means the server had no finished sentence yet, not an old one.
           if (c.segSeq && c.segSeq <= sessionFrom.current) return;
+          if (c.deep?.status === "running") setPendingDeep(undefined);
           if (c.status === "done" && !doneAt.current.has(c.id)) {
             doneAt.current.set(c.id, Date.now());
             if (c.surface && c.label !== "respaldado") navigator.vibrate?.(c.label === "contradicho" ? [80, 60, 80] : 60);
@@ -109,6 +111,7 @@ export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
     const onStatus = (connected: boolean, resumed?: boolean) => {
       setServer(connected ? "open" : "lost");
       if (!connected) {
+        setPendingDeep(undefined);
         setDetecting(false);
         setAsking(false);
         cortar();
@@ -189,7 +192,22 @@ export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
   }, []);
 
   const check = useCallback((claimId: string) => link.current?.send({ type: "check_claim", claimId }), []);
-  const deepen = useCallback((claimId: string) => link.current?.send({ type: "check_deep", claimId }), []);
+  // The server runs one deep check at a time. Cover the gap before it sends the running card.
+  const deepBusy = pendingDeep !== undefined || all.some((c) => c.deep?.status === "running");
+  const canDeepen = (c: Claim) =>
+    !!config?.deep && server === "open" && !lost.has(c.id) && !deepBusy && canDeepenClaim(c);
+  const deepen = (claimId: string) => {
+    const c = claims[claimId];
+    if (!c || !canDeepen(c)) return;
+    setPendingDeep(claimId);
+    link.current?.send({ type: "check_deep", claimId });
+  };
+  useEffect(() => {
+    if (!pendingDeep) return;
+    // A rate limit can return just a notice, and repeated notices are suppressed for five seconds.
+    const timer = setTimeout(() => setPendingDeep(undefined), 5_000);
+    return () => clearTimeout(timer);
+  }, [pendingDeep]);
   const setBrief = useCallback((next: SessionBrief | null) => link.current?.send({ type: "set_brief", brief: next }), []);
   /** Off the screen, and the server stops whatever it was still checking for it. */
   const dismiss = useCallback((id: string) => {
@@ -212,6 +230,7 @@ export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
     disagreed.current.clear();
     setBriefInUse(null);
     setClaims({});
+    setPendingDeep(undefined);
     setLost(new Set());
     setDismissed(new Set());
     setLines([]);
@@ -244,9 +263,7 @@ export function useFactCheck(mode: Mode, locale: UiLocale = "es") {
     checking: all.filter((c) => c.status === "checking").length,
     canCheck: (c: Claim) =>
       server === "open" && !lost.has(c.id) && (c.status === "candidate" || c.status === "error" || c.status === "skipped"),
-    canDeepen: (c: Claim) =>
-      !!config?.deep && server === "open" && !lost.has(c.id) && c.status === "done" && !c.completing
-      && c.deep?.status !== "running" && c.deep?.status !== "done",
+    canDeepen,
     topics: temas, ground: encuentro, wrapUp: pedir,
     brief, vocabulary, setBrief, span: span.current,
     latencyOf, notify, heard, typed, ask, check, deepen, dismiss, enter, reset,

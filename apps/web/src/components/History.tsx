@@ -37,30 +37,32 @@ export function spanText(claims: number, span?: Span, locale: UiLocale = "es"): 
   return `${minutes < 1 ? "Menos de un minuto" : plural(minutes, "minuto", "minutos")}, ${count}.`;
 }
 
+export type EntryActions = Pick<FactCheck, "canCheck" | "check" | "canDeepen" | "deepen">;
+
 interface EntriesProps {
   claims: Claim[];
   all: Claim[];
-  fc?: Pick<FactCheck, "canCheck" | "check" | "canDeepen" | "deepen">;
+  fc: EntryActions;
   /** Who said it, for whoever wants to note it down: under the claim, or with the details. */
   who?: (claim: Claim) => ReactNode;
   details?: (claim: Claim) => ReactNode;
 }
 
-/** Which entries have their details open, and what each one can do. The summary, without `fc`, only shows them. */
+/** Which entries have their details open, and what each one can do. */
 function useEntries({ all, fc }: Pick<EntriesProps, "all" | "fc">, onAct?: (c: Claim) => void) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   return (claim: Claim) => ({
     claim,
     all,
-    canCheck: !!fc?.canCheck(claim),
-    canDeepen: !!fc?.canDeepen(claim),
+    canCheck: fc.canCheck(claim),
+    canDeepen: fc.canDeepen(claim),
     onCheck: () => {
       onAct?.(claim);
-      fc?.check(claim.id);
+      fc.check(claim.id);
     },
     onDeepen: () => {
       onAct?.(claim);
-      fc?.deepen(claim.id);
+      fc.deepen(claim.id);
     },
     open: open.has(claim.id),
     onOpen: (on: boolean) =>
@@ -75,9 +77,9 @@ function useEntries({ all, fc }: Pick<EntriesProps, "all" | "fc">, onAct?: (c: C
 }
 
 /** One after another, with the time in front. */
-export function Ordered({ claims, who: whoOf, details, ...rest }: EntriesProps) {
+export function Ordered({ claims, who: whoOf, details, onAct, ...rest }: EntriesProps & { onAct?: (c: Claim) => void }) {
   const locale = useLocale();
-  const entry = useEntries(rest);
+  const entry = useEntries(rest, onAct);
   return (
     <ol className="ordered">
       {claims.map((c) => {
