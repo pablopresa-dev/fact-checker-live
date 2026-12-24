@@ -72,3 +72,17 @@
 {"text": "el Rey pidió perdón por el viaje a Botsuana en dos mil doce", "checkable": true, "sintetico": true, "caso": "perdon como hecho, no como rectificacion"}
 {"text": "perdona, pero el embalse está al cuarenta por ciento", "checkable": true, "sintetico": true, "caso": "desacuerdo, no rectificacion"}
 {"text": "el desempleo juvenil ronda el veintiséis por ciento, perdón, y la inflación el tres", "checkable": true, "sintetico": true, "caso": "dos cifras sin relacion"}
+{"text": "desde que entró el nuevo alcalde la limpieza ha empeorado y el transporte lo mismo", "checkable": true, "sintetico": true, "caso": "elipsis: lo mismo", "esperadas": [["limpieza", "empeor"], ["transporte", "empeor"]]}
+{"text": "con la pandemia cayó el turismo y la hostelería también", "checkable": true, "sintetico": true, "caso": "elipsis: también", "esperadas": [["turismo", "ca"], ["hosteleria", "ca"]]}
+{"text": "ni bajó la inflación ni subieron los sueldos el año pasado", "checkable": true, "sintetico": true, "caso": "elipsis: ni ni", "esperadas": [["inflacion", "no"], ["sueldos", "no"]]}
+{"text": "en Andalucía faltan médicos de familia y en Extremadura igual", "checkable": true, "sintetico": true, "caso": "elipsis: otro lugar", "esperadas": [["andalucia", "medicos"], ["extremadura", "medicos"]]}
+{"text": "la natalidad no se ha recuperado desde la crisis y los matrimonios tampoco", "checkable": true, "sintetico": true, "caso": "elipsis: tampoco", "esperadas": [["natalidad", "no"], ["matrimonios", "no"]]}
+{"context": "los alquileres han subido mucho desde dos mil veintidós", "text": "y las hipotecas lo mismo", "checkable": true, "sintetico": true, "caso": "elipsis apoyada en el contexto", "esperadas": [["hipotecas", "sub"]]}
+{"text": "vaya desastre de gestión, la deuda aumentó y el déficit también", "checkable": true, "sintetico": true, "caso": "opinion con dos hechos", "esperadas": [["deuda", "aument"], ["deficit", "aument"]]}
+{"text": "aumentó la población, bajó el desempleo y se construyeron menos viviendas que en dos mil siete", "checkable": true, "sintetico": true, "caso": "tres hechos seguidos", "esperadas": [["poblacion"], ["desempleo"], ["viviendas"]]}
+{"text": "en diez años han subido la luz, el gas, la gasolina, el aceite y los alquileres", "checkable": true, "sintetico": true, "caso": "cinco hechos seguidos", "esperadas": [["luz"], ["gas"], ["gasolina"], ["aceite"], ["alquileres"]]}
+{"text": "Bajó la natalidad. Subieron los divorcios. Cerraron los cines del centro.", "checkable": true, "sintetico": true, "caso": "frases cortas seguidas", "esperadas": [["natalidad"], ["divorcios"], ["cines"]]}
+{"text": "Zapatero congeló las pensiones y bajó el sueldo a los funcionarios", "checkable": true, "sintetico": true, "caso": "mismo sujeto y dos hechos", "esperadas": [["pensiones"], ["funcionarios"]]}
+{"text": "el recibo del agua subió doce euros, un ocho por ciento", "checkable": true, "sintetico": true, "caso": "una sola afirmacion con dos cifras", "esperadas": [["agua"]]}
+{"text": "la música de ahora es horrible y el cine lo mismo", "checkable": false, "sintetico": true, "caso": "dos opiniones en paralelo", "esperadas": []}
+{"text": "van a bajar los impuestos y a construir más trenes el año que viene", "checkable": false, "sintetico": true, "caso": "dos promesas seguidas", "esperadas": []}
