@@ -612,6 +612,10 @@ pre.preview { overflow: auto; padding: 18px; font: 14px/1.5 ui-monospace, monosp
   .tabs button { padding: 0 2px; }
   .aside { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 460px) {
+  /* Ver por: tres opciones arriba y dos abajo, con espacio para «Conversación». */
+  .num-campo .choice:has(> :nth-child(5)) button { flex-basis: 27%; }
+}
 @media (max-width: 800px) {
   .top { gap: 8px; padding-top: max(12px, env(safe-area-inset-top)); }
   .top-right { gap: 0; margin-right: -11px; }

@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import type { Claim, ClientMsg, ServerMsg } from "@fcl/shared";
 import { inputIssue, lengthOf, onlyLink, sentences } from "../../web/src/features/texto/texto.ts";
 import { checkText, type Connect, type Progress } from "../../web/src/features/texto/comprobacion.ts";
+import { receiveShare } from "../../web/src/features/texto/compartir.ts";
 import { Session } from "./session.ts";
 
 test("frases en español, cifras, siglas, abreviaturas, comillas y enlaces", () => {
@@ -272,4 +273,36 @@ test("Compartir solo intercepta su POST, separa envíos, borra al recoger y cadu
   assert.equal(await collect(first), "privado A");
   t.mock.timers.tick(60_000);
   assert.equal(await collect(expired), "");
+});
+
+test("Compartir usa su propio alcance y, al actualizar, recoge el texto del registro antiguo", async (t) => {
+  const origin = "https://beta.example";
+  const id = "0".repeat(36);
+  const worker = (text: string) => ({ postMessage: (_: unknown, [port]: MessagePort[]) => port!.postMessage(text) });
+  const globals = ["navigator", "location", "history"] as const;
+  const before = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  t.after(() => globals.forEach((name, i) => {
+    if (before[i]) Object.defineProperty(globalThis, name, before[i]);
+    else Reflect.deleteProperty(globalThis, name);
+  }));
+  for (const [active, controller, expected] of [
+    [worker("nuevo"), worker("antiguo"), "nuevo"], [null, worker("antiguo"), "antiguo"], [null, null, ""],
+  ] as const) {
+    const removed: string[] = [];
+    const scopes: unknown[] = [];
+    const registration = (scope: string) => ({ scope: origin + scope, unregister: async () => removed.push(scope) });
+    const values = {
+      navigator: { serviceWorker: {
+        controller,
+        register: async (_: string, options: { scope: string }) => { scopes.push(options.scope); return { active }; },
+        getRegistrations: async () => [registration("/compartir-texto"), registration("/"), registration("/otra/")],
+      } },
+      location: { origin, hash: "#texto=" + id, pathname: "/", search: "" },
+      history: { state: null, replaceState() {} },
+    };
+    for (const name of globals) Object.defineProperty(globalThis, name, { configurable: true, value: values[name] });
+    assert.equal(await new Promise<string>((resolve) => { receiveShare(resolve); }), expected);
+    assert.deepEqual(scopes, ["/compartir-texto"]);
+    assert.deepEqual(removed, ["/"]);
+  }
 });
