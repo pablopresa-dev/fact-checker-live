@@ -426,6 +426,9 @@ dialog .actions .btn { margin-top: 0; }
 .text-tools > span { margin-left: auto; color: var(--soft); font-size: 16px; font-variant-numeric: tabular-nums; }
 .text-status { display: grid; gap: 6px; margin-top: 12px; }
 .text-check article { margin-top: 26px; }
+.text-empty { margin-top: 26px; color: var(--soft); font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+.text-empty h3 { font-size: inherit; font-weight: 700; }
+.text-empty ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .text-check article .cite { margin-bottom: 12px; font-size: clamp(20px, 2vw, 25px); }
 .text-check .sheet { padding: clamp(18px, 2.4vw, 30px); }
 .text-check .sheet .verdict { font-size: clamp(30px, 3.2vw, 42px); }

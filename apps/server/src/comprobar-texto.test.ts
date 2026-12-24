@@ -83,6 +83,7 @@ test("respeta el ritmo publicado, cuenta varias comprobaciones por frase y esper
   h.busy(true);
   t.mock.timers.tick(6_000);
   assert.equal(h.sent.length, 2);
+  h.claim("c", { segSeq: 2 });
   h.busy(false);
   t.mock.timers.tick(300);
   t.mock.timers.tick(1);
@@ -138,8 +139,73 @@ test("el silencio y los errores nunca se convierten en un resultado vacío", (t)
   assert.equal(empty.state().phase, "reading");
   empty.busy(false);
   t.mock.timers.tick(300);
+  assert.equal(empty.state().phase, "waiting");
+  t.mock.timers.tick(10_000);
+  empty.busy(true);
+  empty.busy(false);
+  t.mock.timers.tick(300);
   assert.equal(empty.state().phase, "finished");
   assert.equal(empty.state().claims.length, 0);
+});
+
+test("repasa una vez, con otro seq y al mismo ritmo, solo la frase que no dio nada", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness(t, "Uno. Dos. Tres.");
+  const answer = (id?: string) => {
+    h.busy(true);
+    if (id) h.claim(id, { status: "done", segSeq: h.sent.length });
+    h.busy(false);
+    t.mock.timers.tick(300);
+  };
+  answer("a");
+  t.mock.timers.tick(10_000);
+  answer();
+  assert.deepEqual([h.state().phase, h.state().again, h.state().sent], ["waiting", true, 2]);
+  t.mock.timers.tick(9_699);
+  assert.equal(h.sent.length, 2);
+  t.mock.timers.tick(1);
+  assert.deepEqual([h.state().phase, h.state().sent, h.state().total], ["reading", 2, 3]);
+  answer("b");
+  t.mock.timers.tick(10_000);
+  assert.deepEqual([h.state().again, h.state().sent], [false, 3]);
+  answer("c");
+  assert.deepEqual(h.sent, ["Uno.", "Dos.", "Dos.", "Tres."].map((text, i) => ({ type: "text_input", text, seq: i + 1 })));
+  assert.equal(h.state().phase, "finished");
+  assert.deepEqual(h.state().empty, []);
+  assert.equal(h.state().claims.length, 3);
+});
+
+test("la frase que sigue sin dar nada sale al terminar; las cortadas por límite o error, no", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const read = (h: ReturnType<typeof harness>, id?: string) => {
+    h.busy(true);
+    if (id) h.claim(id, { status: "done", segSeq: h.sent.length });
+    h.busy(false);
+    t.mock.timers.tick(300);
+  };
+  const h = harness(t, "Uno. Dos. Uno.");
+  read(h, "a");
+  t.mock.timers.tick(10_000);
+  read(h);
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(h.state().empty, []);
+  read(h);
+  t.mock.timers.tick(10_000);
+  read(h); // Repetida: el servidor la une a la ficha de la primera.
+  assert.equal(h.sent.length, 4);
+  assert.deepEqual([h.state().phase, h.state().sent, h.state().empty], ["finished", 3, ["Dos."]]);
+
+  for (const notice of [
+    { type: "notice", level: "warn", text: "Se ha alcanzado el límite de hoy." },
+    { type: "notice", level: "error", text: "No he podido revisar esta parte." },
+  ] as const) {
+    const cut = harness(t, "Uno. Dos.");
+    cut.busy(true);
+    cut.receive(notice);
+    cut.busy(false);
+    t.mock.timers.tick(20_000);
+    assert.deepEqual([cut.state().phase, cut.sent.length, cut.state().empty], ["failed", 1, []]);
+  }
 });
 
 test("una sola ficha por id, con reserva explícita y segunda comprobación", (t) => {
@@ -183,7 +249,13 @@ test("sesión real con detector y verificador de prueba, sin micro ni transcripc
   t.mock.timers.tick(10_000);
   await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(300);
-  assert.deepEqual(read, ["|El océano ocupa el 71 %.", "El océano ocupa el 71 %.|Es mucha agua."]);
+  t.mock.timers.tick(10_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(300);
+  assert.equal(read.length, 3);
+  assert.deepEqual(read.slice(0, 2), ["|El océano ocupa el 71 %.", "El océano ocupa el 71 %.|Es mucha agua."]);
+  assert.match(read[2]!, /\|Es mucha agua\.$/);
+  assert.deepEqual(state.empty, ["Es mucha agua."]);
   assert.equal(state.phase, "finished");
   assert.equal(state.claims[0]?.label, "respaldado");
 });

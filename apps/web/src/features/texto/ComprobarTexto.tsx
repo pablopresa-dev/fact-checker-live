@@ -121,7 +121,7 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
   };
 
   if (progress) {
-    const { phase, claims, problem, notice, sent, total } = progress;
+    const { phase, claims, problem, notice, sent, total, again, empty } = progress;
     const failed = phase === "failed";
     return (
       <>
@@ -139,9 +139,11 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
               {phase === "connecting"
                 ? "Conectando con el servidor…"
                 : phase === "reading"
-                  ? `Buscando datos en la frase ${sent} de ${total}…`
+                  ? `${again ? "Repasando" : "Buscando datos en"} la frase ${sent} de ${total}…`
                   : phase === "waiting"
-                    ? `${sent} de ${total} frases leídas. Esperando turno para la siguiente…`
+                    ? again
+                      ? `Esperando turno para repasar la frase ${sent} de ${total}…`
+                      : `${sent} de ${total} frases leídas. Esperando turno para la siguiente…`
                     : "Consultando las fuentes…"}
             </p>
           ) : null}
@@ -161,6 +163,14 @@ function Check({ initial, shared, ejemplo }: { initial: string; shared: boolean;
             />
           </article>
         ))}
+        {empty.length ? (
+          <section className="text-empty">
+            <h3>Sin datos que comprobar</h3>
+            <ul>
+              {empty.map((sentence) => <li key={sentence}>{sentence}</li>)}
+            </ul>
+          </section>
+        ) : null}
         <div className="actions">
           {busy ? (
             <button type="button" className="btn" onClick={() => edit(text, "Comprobación cancelada.")}>

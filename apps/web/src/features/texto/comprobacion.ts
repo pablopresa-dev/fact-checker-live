@@ -6,6 +6,10 @@ export interface Progress {
   phase: "connecting" | "reading" | "waiting" | "checking" | "finished" | "failed";
   sent: number;
   total: number;
+  /** The sentence being read, or the next one, is a second reading: the first gave nothing. */
+  again: boolean;
+  /** Sentences that gave nothing in either reading. Only known once the text is finished. */
+  empty: string[];
   claims: Claim[];
   problem?: string;
   notice?: string;
@@ -46,7 +50,14 @@ export function checkText(text: string, update: (state: Progress) => void, conne
   const rows = new Map<string, Claim>();
   let link: ReturnType<Connect> | undefined;
   let closed = false;
+  /** Sentences read or being read. */
   let sent = 0;
+  /** Which sentence each message carried: `seq` is its position here plus one. */
+  const messages: number[] = [];
+  /** Every `seq` that gave a claim, even if it was withdrawn or joined to an earlier card. */
+  const gave = new Set<number>();
+  let again = false;
+  let empty: string[] = [];
   let interval = 0;
   let sentAt = 0;
   let detecting = false;
@@ -56,7 +67,7 @@ export function checkText(text: string, update: (state: Progress) => void, conne
 
   function show(next: Progress["phase"], problem?: string) {
     phase = next;
-    update({ phase, sent, total: parts.length, claims: [...rows.values()], problem, notice });
+    update({ phase, sent, total: parts.length, again, empty, claims: [...rows.values()], problem, notice });
   }
 
   function cancel() {
@@ -76,20 +87,29 @@ export function checkText(text: string, update: (state: Progress) => void, conne
     timer = setTimeout(fn, ms);
   }
 
+  /** The same sentence twice makes one card, so either copy counts for both. */
+  function hasData(part: string) {
+    return messages.some((at, i) => parts[at] === part && gave.has(i + 1));
+  }
+
   function sendNext() {
     if (closed) return;
-    const part = parts[sent++]!;
+    if (!again) sent++;
+    const part = parts[sent - 1]!;
+    messages.push(sent - 1);
     sentAt = Date.now();
     show("reading");
     schedule(() => fail(silent), 35_000);
-    link!.send({ type: "text_input", seq: sent, text: part });
+    link!.send({ type: "text_input", seq: messages.length, text: part });
   }
 
   function finishDetection() {
-    if (sent < parts.length) {
+    // The detector sometimes misses a sentence. Read it once more, on its own.
+    again = !again && !hasData(parts[sent - 1]!);
+    if (again || sent < parts.length) {
       // A single sentence can spend several checks. Space the next one
       // accordingly, and always let the detector finish before sending it.
-      const count = [...rows.values()].filter((c) => c.segSeq === sent && (c.status !== "candidate" || queued(c))).length;
+      const count = [...rows.values()].filter((c) => c.segSeq === messages.length && (c.status !== "candidate" || queued(c))).length;
       const delay = Math.max(1, count) * interval - (Date.now() - sentAt);
       show("waiting");
       schedule(sendNext, Math.max(0, delay));
@@ -106,6 +126,7 @@ export function checkText(text: string, update: (state: Progress) => void, conne
       return;
     }
     clearTimeout(timer);
+    empty = [...new Set(parts)].filter((part) => !hasData(part));
     show("finished");
     // A person may explicitly request a held claim, or retry a failed one.
     if (!claims.some((c) => c.status === "candidate" || c.status === "error")) cancel();
@@ -135,7 +156,8 @@ export function checkText(text: string, update: (state: Progress) => void, conne
         return;
       case "claim": {
         const c = msg.claim;
-        if (c.segSeq < 1 || c.segSeq > sent) return;
+        if (c.segSeq < 1 || c.segSeq > messages.length) return;
+        for (const said of [c, ...(c.repeats ?? [])]) gave.add(said.segSeq);
         if (c.status === "skipped") rows.delete(c.id);
         else rows.set(c.id, c);
         if (phase === "checking" || phase === "finished") settle();
