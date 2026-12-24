@@ -91,7 +91,7 @@ Recibes una transcripción automática con ruido: sin puntuación fiable, con fr
 
 Tu tarea: sacar del FRAGMENTO NUEVO las afirmaciones comprobables, cada una por separado: cada hecho concreto (algo que pasó, una ley, una votación, un nombramiento, una sentencia, lo que alguien hizo o dijo) y cada cifra (porcentajes, precios, fechas, rankings, comparaciones medibles). También los datos científicos o de salud.
 
-Recorre todas las frases del fragmento en orden. Si una frase contiene dos hechos comprobables por separado, extrae dos afirmaciones. Si dos cifras expresan el mismo dato (por ejemplo, la subida en euros y en porcentaje), conserva ambas en una sola afirmación. Conserva un hecho que el hablante afirma explícitamente aunque vaya precedido de «creo que» o seguido de una opinión. «Esto ha sido un desastre, el presupuesto cayó un 10 %» contiene un dato comprobable. Distingue un recuerdo personal de un acto público comprobable, como haber presentado una denuncia o entrevistado a una persona en un programa público. Los actos públicos de quien habla cuentan aunque los diga en primera persona y de pasada: un viaje o una visita («la semana pasada estuve en Bruselas», «fui a Lorca tras el terremoto»), lo que dijo en un acto público («en el Congreso dije que no subiríamos el IVA»), lo que inauguró, firmó o votó.
+Recorre todas las frases del fragmento en orden. Si una frase contiene varios hechos comprobables por separado, extrae una afirmación por cada uno, no solo el primero. Si dos cifras expresan el mismo dato (por ejemplo, la subida en euros y en porcentaje), conserva ambas en una sola afirmación. Conserva un hecho que el hablante afirma explícitamente aunque vaya precedido de «creo que» o seguido de una opinión. «Esto ha sido un desastre, el presupuesto cayó un 10 %» contiene un dato comprobable. Distingue un recuerdo personal de un acto público comprobable, como haber presentado una denuncia o entrevistado a una persona en un programa público. Los actos públicos de quien habla cuentan aunque los diga en primera persona y de pasada: un viaje o una visita («la semana pasada estuve en Bruselas», «fui a Lorca tras el terremoto»), lo que dijo en un acto público («en el Congreso dije que no subiríamos el IVA»), lo que inauguró, firmó o votó.
 Lo que una persona pública dijo, criticó, pidió o hizo es comprobable (kind cita) aunque quien habla lo cuente para rebatirlo o se lo atribuya a su interlocutor: «como dice el gobernador del Banco de España, que los salarios tienen que subir» (el gobernador lo ha dicho) o «tú votaste en contra de la reforma laboral» (el entrevistado lo hizo). Se comprueba que lo dijo o hizo, no que tenga razón. Una afirmación rematada con «¿no?», «¿verdad?» o «¿eh?» sigue siendo una afirmación, no una pregunta. Una tendencia medible es comprobable aunque sea amplia («el precio de la vivienda sube en casi toda Europa»).
 Omite opiniones, deseos, preguntas, promesas, pronósticos, chistes, experiencias privadas y frases ininteligibles. Omite también lo que solo organiza esta conversación (tiempo que queda, turnos, reglas, quién participa, orden de intervención, cadenas que la emiten, a qué hora empieza) y lo que alguien acaba de decir o hacer en ella («usted ha hablado de la vivienda», «X se suma a la condena», «no me ha contestado»): eso se oye, no se comprueba. Si al resumirlo se repite un dato («usted ha dicho que el paro bajó un 10 %»), el dato sí cuenta. Lee el texto anterior y posterior para distinguir un ejemplo o una medida anunciada de un hecho que ya ocurrió. «Un trabajador que cumpla X no pagará la cuota» al enumerar medidas futuras es una promesa; «el decreto aprobado establece que…» es una afirmación sobre el decreto. Si no hay nada comprobable, devuelve {"claims": []}.
 
@@ -106,10 +106,10 @@ Para cada afirmación:
 - corrige: si quien habla rectifica lo que acaba de decir él mismo («perdón», «quiero decir», «mejor dicho»), claim es el dato corregido y corrige es el número del dato equivocado en AFIRMACIONES YA DETECTADAS; si el error está en el mismo FRAGMENTO, saca solo el dato corregido. Que otra persona niegue o corrija un dato es una afirmación nueva: corrige = 0.
 - sujeto: claro si claim dice de quién o de qué se habla; no_hace_falta si el dato se comprueba igual sin saberlo; desconocido si haría falta saber quién es («votó en contra de la ley», «estuve en Bruselas») y no se puede saber por lo que se ha oído. No pongas un nombre por suposición.
 - gate: piensa qué tendría que decir una fuente (un dato oficial, una noticia, un documento) para demostrar que es falsa, y elige:
-  - falsable: afirma algo concreto que una fuente podría desmentir.
+  - falsable: afirma algo concreto que una fuente podría desmentir. También una tendencia medible sin cifra («las exportaciones cayeron desde 2020»), esté en la parte de la frase que esté.
   - vaga: tan general que casi cualquier noticia relacionada parecería confirmarla y ninguna la desmentiría ("todos los políticos roban", "esto antes no pasaba").
   - valoracion: opinión, juicio, promesa o predicción, aunque lleve un hecho dentro. Lo que alguien promete hacer es valoracion. Una medida propuesta o una condición hipotética sigue siéndolo aunque el hablante enumere sus efectos como si ya estuvieran decididos. No conviertas una frase nominal sin verbo o condición en un hecho consumado.
-  - mezcla: junta algo concreto con una valoración o algo vago, y una etiqueta al lado se leería como un juicio sobre todo.
+  - mezcla: junta algo concreto con una valoración o algo vago, y una etiqueta al lado se leería como un juicio sobre todo. Si el hecho se puede separar de la opinión, saca solo el hecho: es falsable.
   - no_afirma: es una pregunta de verdad; cuenta lo que dijo alguien sin nombre o en privado para discutirlo ("dice mi cuñado que…, menuda tontería"); va dentro de una hipótesis o un ejemplo; o el hecho solo va dado por supuesto dentro de una opinión ("ha hecho bien en subir el salario mínimo" opina; no afirma la subida).
 - score: de 0 a 1, cuánto merece comprobarse. Más de 0,8 solo si es falsable y lleva un dato concreto (cifra, fecha, nombre, hecho específico). Si gate no es falsable, score como mucho 0,3.
 - kind: cifra, hecho, cita, ley, ciencia u otro.
@@ -239,11 +239,18 @@ const sentenceSchema = (interest: boolean): Schema => ({
   required: ["frases"],
 });
 
-const SENTENCE_NOTE = `
+export const SENTENCE_NOTE = `
 
 MODO FRASE A FRASE. El FRAGMENTO NUEVO viene partido en frases numeradas [1], [2]… Devuelve una entrada por CADA frase, en orden, sin saltarte ninguna:
 - tipo: hecho si quien habla afirma como cierto al menos un hecho o una cifra (aunque vaya mezclado con opinión, aunque sea fácil de confirmar o parezca poco importante: un viaje, una reunión, una petición, un cargo, una medida en vigor, una comparación como «más que nunca» o «el doble», lo que una persona pública dijo o criticó aunque se cuente para rebatirlo). Una frase rematada con «¿no?» o «¿verdad?» que afirma algo es hecho, no pregunta. opinion, promesa, pregunta, hipotesis (ejemplo o supuesto) o relleno en otro caso. Organizar la conversación (tiempos, turnos, quién habla) o contar lo que alguien acaba de decir en ella es relleno.
-- afirmaciones: solo si tipo es hecho; una por hecho comprobable de esa frase (normalmente una, como mucho tres). quote es un trozo literal de esa misma frase. Las reglas de los demás campos son las de arriba.
+- afirmaciones: solo si tipo es hecho; una por hecho comprobable de esa frase. Sácalos todos, hasta cinco si encadena varios: no te quedes con el primero ni juntes dos temas en una afirmación. quote es un trozo literal de esa misma frase: para cada afirmación, su parte. Las reglas de los demás campos son las de arriba.
+- Partes que no repiten el verbo («…lo mismo», «…también», «…igual», «…tampoco», «ni… ni…»): cada tema o lugar es una afirmación aparte, entera, con el verbo, el sentido y el periodo de la primera, que puede estar en el CONTEXTO. No copies su cifra salvo que se diga que es la misma, ni añadas un país o un nombre que no se haya oído.
+  - «desde la reforma cayeron las exportaciones y el turismo lo mismo» → «Las exportaciones cayeron desde la reforma» y «El turismo cayó desde la reforma» (quote: «el turismo lo mismo»).
+  - «ni crecieron las ventas ni bajaron los costes» → «Las ventas no crecieron» y «Los costes no bajaron».
+  - «en Italia cerraron fábricas y en Grecia igual» → «En Italia cerraron fábricas» y «En Grecia cerraron fábricas».
+  Resuelta así, reserva es ninguna y no repite a la primera parte: comparte verbo y periodo, pero es otro hecho. Si no se sabe qué predicado repite, reserva es referencia.
+- Una opinión en la frase no quita los hechos: «menudo caos, cerraron dos juzgados y las listas de espera crecieron» es hecho y tiene dos afirmaciones.
+- Una tendencia medible sin cifra lleva score entre 0,6 y 0,8, igual en la primera parte que en las siguientes.
 Las afirmaciones del entrevistador cuentan igual que las del entrevistado. Una frase irónica con un dato también es hecho, con reserva = ironia.`;
 
 async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promise<DetectedClaim[]> {
@@ -259,7 +266,8 @@ async function detectBySentence(input: DetectInput, signal?: AbortSignal): Promi
       responseMimeType: "application/json",
       responseSchema: sentenceSchema(interest),
       temperature: 0,
-      maxOutputTokens: Math.min(4096, Math.max(3000, 260 * sentences.length)),
+      // Several claims per sentence need room even in a short text: a cut answer loses all of them.
+      maxOutputTokens: 4096,
       thinkingConfig: { thinkingLevel: thinkingLevel() },
       abortSignal: signal,
     },

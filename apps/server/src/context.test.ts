@@ -171,7 +171,7 @@ test("the detector holds irony and open references, and the button never does", 
 });
 
 test("the prompt grows a little and copies no sentence of the evaluation cases", () => {
-  // The base rules were 8,239 characters before this change and are 9,158 after it.
+  // The base rules were 8,239 characters at first, 9,158 with references and corrections, and about 9,400 with parallel facts.
   assert.ok(DETECTOR_SYSTEM.length < 9_500, `${DETECTOR_SYSTEM.length}`);
   const rows = readFileSync(new URL("../../../eval/detector.es.jsonl", import.meta.url), "utf8").trim().split("\n")
     .map((l) => JSON.parse(l) as { text: string; context?: string; sintetico?: boolean });

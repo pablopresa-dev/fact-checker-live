@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "../config.ts";
 import { detectClaims } from "../detector.ts";
 import { errorMessage } from "../gemini.ts";
+import { matchExpected } from "./multiple.ts";
 
 if (process.argv[2] === "--comparar-jev") {
   const { compare } = await import("./compare.ts");
@@ -21,6 +22,8 @@ interface Row {
   checkable: boolean;
   /** What was said before, only to resolve references. */
   context?: string;
+  /** Rows with several facts: the words each expected claim must have. */
+  esperadas?: string[][];
 }
 
 const file = fileURLToPath(new URL("../../../../eval/detector.es.jsonl", import.meta.url));
@@ -37,6 +40,7 @@ const pct = (xs: number[], p: number) => {
 };
 
 let tp = 0, fp = 0, fn = 0, tn = 0, errors = 0;
+let expected = 0, matched = 0, extra = 0;
 const latencies: number[] = [];
 const mistakes: string[] = [];
 
@@ -48,6 +52,15 @@ for (const row of rows) {
     // A held claim waits for the button: it is not checked on its own.
     const best = Math.max(0, ...claims.filter((c) => !c.hold).map((c) => c.score));
     const predicted = best >= config.detectThreshold;
+    if (row.esperadas) {
+      const passing = claims.filter((c) => !c.hold && c.score >= config.detectThreshold).map((c) => c.claim);
+      const result = matchExpected(row.esperadas, passing);
+      expected += row.esperadas.length;
+      matched += row.esperadas.length - result.missing.length;
+      extra += result.extra.length;
+      if (result.missing.length) mistakes.push(`FALTA ${result.missing.map((w) => w.join("+")).join(" | ")}  ${row.text}`);
+      if (result.extra.length) mistakes.push(`SOBRA ${result.extra.join(" | ")}  ${row.text}`);
+    }
     if (predicted && row.checkable) tp++;
     else if (predicted && !row.checkable) {
       fp++;
@@ -67,5 +80,6 @@ const precision = tp / (tp + fp || 1);
 const recall = tp / (tp + fn || 1);
 console.log(`\nmodel=${config.detectorModel} threshold=${config.detectThreshold} n=${rows.length} errors=${errors}`);
 console.log(`precision=${(precision * 100).toFixed(0)}%  recall=${(recall * 100).toFixed(0)}%  (tp=${tp} fp=${fp} fn=${fn} tn=${tn})`);
+if (expected) console.log(`varias afirmaciones: cobertura=${((matched / expected) * 100).toFixed(0)}% (${matched}/${expected})  de más=${extra}`);
 console.log(`latency p50=${pct(latencies, 50)} ms  p90=${pct(latencies, 90)} ms  max=${Math.max(...latencies)} ms`);
 if (mistakes.length) console.log("\n" + mistakes.join("\n"));
