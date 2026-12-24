@@ -9,11 +9,25 @@ const SAMPLE_GAP_MS = 520;
 
 // Short, sober notification tones with fundamentals in 520–1050 Hz and a soft octave harmonic. Times are in seconds.
 const cues: Record<Label, Pulse[]> = {
-  contradicho: [[831, 0, .16, .25], [554, .115, .225, .27]],
-  en_parte: [[698, 0, .15, .24], [698, .125, .19, .24]],
-  respaldado: [[587, 0, .17, .24], [880, .11, .23, .26]],
-  sin_datos: [[622, 0, .19, .14]],
+  contradicho: [[831, 0, .16, .27], [554, .115, .225, .28]],
+  en_parte: [[698, 0, .15, .27], [698, .125, .19, .27]],
+  respaldado: [[587, 0, .17, .27], [880, .11, .23, .28]],
+  sin_datos: [[622, 0, .19, .16]],
 };
+
+/**
+ * Leaves one cue as it is and rounds off what two or three at once add up to, always under .85. A compressor would
+ * not do: Chrome's squashes the first note after it is created, which is the one of whoever has just turned it on.
+ */
+export function limitCurve(points = 2049) {
+  const curve = new Float32Array(points);
+  for (let i = 0; i < points; i++) {
+    const x = (2 * i) / (points - 1) - 1;
+    const over = Math.abs(x) - .5;
+    curve[i] = over <= 0 ? x : Math.sign(x) * (.5 + .35 * Math.tanh(over / .35));
+  }
+  return curve;
+}
 
 let context: AudioContext | undefined;
 let output: AudioNode | undefined;
@@ -52,18 +66,10 @@ function getOutput(): { ctx: AudioContext; out: AudioNode } | undefined {
   try {
     if (!context || context.state === "closed" || !(context instanceof AudioContext)) {
       context = new AudioContext();
-      if (typeof context.createDynamicsCompressor === "function") {
-        const limiter = context.createDynamicsCompressor();
-        limiter.threshold.value = -6;
-        limiter.knee.value = 6;
-        limiter.ratio.value = 12;
-        limiter.attack.value = 0.003;
-        limiter.release.value = 0.12;
-        limiter.connect(context.destination);
-        output = limiter;
-      } else {
-        output = context.destination;
-      }
+      const limiter = context.createWaveShaper();
+      limiter.curve = limitCurve();
+      limiter.connect(context.destination);
+      output = limiter;
     }
     return { ctx: context, out: output ?? context.destination };
   } catch {
@@ -87,7 +93,7 @@ function partial(ctx: AudioContext, out: AudioNode, hz: number, start: number, d
   oscillator.frequency.value = hz;
   envelope.gain.setValueAtTime(0, start);
   envelope.gain.linearRampToValueAtTime(volume, start + ATTACK);
-  envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
+  envelope.gain.exponentialRampToValueAtTime(.001, start + duration);
   oscillator.onended = () => {
     oscillator.disconnect();
     envelope.disconnect();

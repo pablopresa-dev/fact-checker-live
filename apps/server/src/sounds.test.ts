@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Claim } from "@fcl/shared";
 import { createFeedbackTracker } from "../../web/src/components/useSoundFeedback.ts";
-import { isSoundEnabled, playSoundSample, playVerdict, setSoundEnabled, unlockAudio } from "../../web/src/lib/sounds.ts";
+import { isSoundEnabled, limitCurve, playSoundSample, playVerdict, setSoundEnabled, unlockAudio } from "../../web/src/lib/sounds.ts";
 
 interface ScheduledNote {
   hz: number;
@@ -17,7 +17,7 @@ function setupAudio(t: TestContext, initialStorage: Record<string, string> = {})
   const storage = new Map<string, string>(Object.entries(initialStorage));
   const notes: ScheduledNote[] = [];
   let contexts = 0;
-  let compressors = 0;
+  let limiters = 0;
   let disconnected = 0;
   let resumeBehavior: "blocked" | "immediate" | number = "blocked";
   let lastContext: Context | undefined;
@@ -39,15 +39,10 @@ function setupAudio(t: TestContext, initialStorage: Record<string, string> = {})
       }
       this.state = "running";
     }
-    createDynamicsCompressor() {
-      compressors++;
+    createWaveShaper() {
+      limiters++;
       const node = {
-        kind: "compressor",
-        threshold: { value: 0 },
-        knee: { value: 0 },
-        ratio: { value: 0 },
-        attack: { value: 0 },
-        release: { value: 0 },
+        curve: null,
         connect: () => this.destination,
       };
       this.limiter = node;
@@ -120,7 +115,7 @@ function setupAudio(t: TestContext, initialStorage: Record<string, string> = {})
     storage,
     notes,
     get contexts() { return contexts; },
-    get compressors() { return compressors; },
+    get limiters() { return limiters; },
     get disconnected() { return disconnected; },
     get context() { return lastContext; },
     setResume(next: "blocked" | "immediate" | number) { resumeBehavior = next; },
@@ -164,7 +159,11 @@ test("sound is off by default, plays during an active session when enabled, and 
   env.setResume("immediate");
   await unlockAudio();
   assert.equal(env.contexts, 1);
-  assert.equal(env.compressors, 1, "master compressor prevents saturation if two cues overlap");
+  assert.equal(env.limiters, 1);
+  const curve = limitCurve();
+  const limited = (x: number) => curve[Math.round((x + 1) * (curve.length - 1) / 2)]!;
+  assert.ok(Math.abs(limited(.35) - .35) < .001, "one cue is not touched");
+  assert.ok(limited(.7) < .7 && limited(1) < .85 && limited(-1) > -.85, "several at once never saturate");
 
   setSoundEnabled(false);
   assert.equal(env.storage.get("soundEnabled"), "false");
