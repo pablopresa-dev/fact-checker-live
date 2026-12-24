@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { test } from "node:test";
-import type { Claim, ClientMsg, ServerMsg } from "@fcl/shared";
+import type { Claim, ClientMsg, ServerMsg, UiLocale } from "@fcl/shared";
 import { WebSocket } from "ws";
 import { detectClaims } from "./detector.ts";
 import { createAppServer } from "./index.ts";
-import { Budget, DAILY_NOTICE, Limits, networkKey, NETWORK_NOTICE, searchBudget, settings } from "./limits.ts";
+import { Budget, chargeSearch, DAILY_NOTICE, dailyNotice, Limits, networkKey, NETWORK_NOTICE, networkNotice, searchBudget, settings } from "./limits.ts";
 import { validMessage } from "./protocol.ts";
 import { Session } from "./session.ts";
 import { fakeNetwork, geminiBody, json, withConfig } from "./verify/fakes.ts";
@@ -224,4 +224,75 @@ test("manual checks share the five slots, and only one deep check runs and consu
   deepen(1);
   assert.equal(deepCalls, 1);
   assert.match(notes.join(), /en marcha.*agotado/);
+});
+
+test("the daily share of each network has production defaults and no limit in development", () => {
+  assert.deepEqual([production.searchDaily, production.deepDaily, production.detectDaily], [500, 15, 5000]);
+  const local = settings({ IP_DEEP_PER_DAY: "2" });
+  assert.deepEqual([local.searchDaily, local.deepDaily, local.detectDaily], [Infinity, 2, Infinity]);
+});
+
+test("a network that spends its daily share stops alone, across sessions, until midnight UTC", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 86400000 - 1000 });
+  const limits = new Limits({ ...production, searchDaily: 1, deepDaily: 1, detectDaily: 1 });
+  const spend = {
+    search: (key: string, locale?: UiLocale) => limits.network(key).take("search", locale),
+    deep: (key: string, locale?: UiLocale) => new Budget(limits.network(key)).reserve("deep", true, locale),
+    detect: (key: string, locale?: UiLocale) => new Budget(limits.network(key)).reserve("detect", false, locale),
+  };
+  for (const [kind, take] of Object.entries(spend)) {
+    assert.equal(take("a"), undefined, kind);
+    assert.equal(take("a"), NETWORK_NOTICE, kind);
+    assert.equal(take("a", "en"), networkNotice("en"), kind);
+    assert.equal(take("b"), undefined, kind);
+  }
+  t.mock.timers.tick(1000);
+  for (const [kind, take] of Object.entries(spend)) assert.equal(take("a"), undefined, kind);
+});
+
+test("what the service refuses gets the daily notice and is not counted in the network", () => {
+  for (const kind of ["search", "deep", "detect"] as const) {
+    const max = { ...production, [kind]: 1, [`${kind}Daily`]: 1 };
+    const limits = new Limits(max);
+    assert.equal(limits.network("a").take(kind), undefined);
+    const b = limits.network("b");
+    assert.equal(b.take(kind), DAILY_NOTICE);
+    assert.equal(b.take(kind, "en"), dailyNotice("en"));
+    max[kind] = 2;
+    assert.equal(b.take(kind), undefined, `${kind}: the refusals left the share of the network intact`);
+    assert.equal(b.take(kind), NETWORK_NOTICE);
+  }
+});
+
+test("the card and the notice name the limit that ran out, in the language of the session", async t => {
+  withConfig(t, { verifyCache: false });
+  const run = async (limits: Limits, key: string, locale: UiLocale) => {
+    const cards = new Map<string, Claim>();
+    const notices: string[] = [];
+    const session = new Session(m => {
+      if (m.type === "claim") cards.set(m.claim.id, structuredClone(m.claim));
+      if (m.type === "notice") notices.push(m.text);
+    }, {
+      detect: async ({ fresh }) => [{ claim: fresh, quote: fresh, score: .99, kind: "cifra" }],
+      verify: async () => {
+        chargeSearch();
+        return { label: "sin_datos", verifier: "google", summary: "Sin datos", sources: [] };
+      },
+    }, { budget: new Budget(limits.network(key)) });
+    t.after(() => session.close());
+    session.handle({ type: "hello", mode: "auto", locale });
+    session.handle({ type: "text_input", text: "Hubo 41 visitantes.", seq: 1 });
+    await tick();
+    await tick();
+    const [card] = cards.values();
+    return { status: card?.status, note: card?.note, notices };
+  };
+  for (const locale of ["en", "es"] as const) {
+    const net = new Limits({ ...production, searchDaily: 1 });
+    assert.equal((await run(net, "a", locale)).status, "done");
+    assert.deepEqual(await run(net, "a", locale), { status: "error", note: networkNotice(locale), notices: [networkNotice(locale)] });
+    assert.equal((await run(net, "b", locale)).status, "done");
+    const service = new Limits({ ...production, search: 0 });
+    assert.deepEqual(await run(service, "a", locale), { status: "error", note: dailyNotice(locale), notices: [dailyNotice(locale)] });
+  }
 });
